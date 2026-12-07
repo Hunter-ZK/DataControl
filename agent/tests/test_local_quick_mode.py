@@ -111,6 +111,7 @@ def test_quick_rejects_provider_session_and_invalid_output_limit():
 
 
 def test_quick_empty_reasoning_response_is_not_fabricated(monkeypatch):
+    monkeypatch.setenv("DATACONTROL_AGENT_DEBUG_CAPTURE", "1")
     original = httpx.AsyncClient
     def client(*args, **kwargs):
         transport = httpx.MockTransport(lambda _: httpx.Response(

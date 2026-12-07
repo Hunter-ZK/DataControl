@@ -26,7 +26,7 @@ if _ENVIRONMENT in _PRODUCTION_ENVIRONMENTS:
         )
     if _configured_secret == _DEVELOPMENT_AUTH_SECRET or len(_configured_secret.encode("utf-8")) < 32:
         raise RuntimeError(
-            "DATACONTROL_AUTH_SECRET must be a unique secret of at least 32 UTF-8 bytes"
+            "DATACONTROL_AUTH_SECRET must not use the development default and must contain at least 32 UTF-8 bytes"
         )
     AUTH_SECRET = _configured_secret.encode("utf-8")
 else:

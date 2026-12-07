@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import subprocess
 import sys
 from pathlib import Path
@@ -37,11 +38,11 @@ def test_production_rejects_short_or_known_development_secret():
     for secret in ("short-secret", "datacontrol-dev-secret-change-me"):
         result = import_security(environment="production", secret=secret)
         assert result.returncode != 0
-        assert "unique secret of at least 32" in result.stderr
+        assert "at least 32 UTF-8 bytes" in result.stderr
 
 
 def test_production_accepts_a_unique_32_byte_secret():
-    result = import_security(environment="production", secret="A" * 48)
+    result = import_security(environment="production", secret=secrets.token_urlsafe(48))
     assert result.returncode == 0, result.stderr
 
 
