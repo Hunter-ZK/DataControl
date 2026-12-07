@@ -21,7 +21,9 @@ def measure(rows, expected):
     if not gold:
         return {"top5": ids, "noCandidate": not ids}
     reciprocal = next((1 / rank for rank, asset_id in enumerate(ids, 1) if asset_id in gold), 0.0)
-    return {"top5": ids, "recall@5": len(gold & set(ids)) / len(gold), "mrr@5": reciprocal}
+    matched = len(gold & set(ids))
+    return {"top5": ids, "recall@5": matched / len(gold), "mrr@5": reciprocal,
+            "precision_returned@5": matched / len(ids) if ids else 0.0}
 
 
 def evaluate(*, vectors=False):
@@ -56,7 +58,7 @@ def evaluate(*, vectors=False):
                 "positiveCases": len(positive), "negativeCases": len(negative),
                 **{mode: {
                     metric: round(sum(r[mode][metric] for r in positive) / len(positive), 4)
-                    for metric in ("recall@5", "mrr@5")
+                    for metric in ("recall@5", "mrr@5", "precision_returned@5")
                 } | {"negativeNoCandidate": sum(r[mode]["noCandidate"] for r in negative)}
                     for mode in ("literal", "smart")},
             }

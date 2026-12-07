@@ -86,3 +86,15 @@ def test_invalid_config_does_not_break_lexical(engine, monkeypatch):
     hits, status = SmartSearch(engine).search("证件类型和证件代码")
     assert status == "configuration_error"
     assert any(row["asset_id"] == "T1" for row in hits)
+
+
+def test_embedding_failure_degrades_without_hiding_state(engine):
+    class BrokenEmbedding(FakeEmbedding):
+        def embed(self, texts):
+            raise ValueError("local model unavailable")
+
+    build_vector_index(engine, FakeEmbedding())
+    hits, status = SmartSearch(engine, BrokenEmbedding()).search("证件类型和证件代码")
+    assert status == "unavailable"
+    assert any(row["asset_id"] == "T1" for row in hits)
+    assert all("vector" not in row["match_reasons"] for row in hits)

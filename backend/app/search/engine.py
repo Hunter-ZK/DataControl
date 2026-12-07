@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from backend.app.core.config import SEARCH_DB
@@ -26,7 +27,7 @@ class SearchEngine:
 
     def rebuild(self, documents: list[dict]):
         self.path.parent.mkdir(exist_ok=True)
-        with self.connect() as c:
+        with closing(self.connect()) as c, c:
             c.execute("DROP TABLE IF EXISTS asset_fts")
             c.execute(
                 "CREATE VIRTUAL TABLE asset_fts USING fts5("
@@ -111,7 +112,7 @@ class SearchEngine:
             "SELECT asset_id,asset_type,title,technical_name,body "
             f"FROM asset_fts WHERE {' AND '.join(where)}"
         )
-        with self.connect() as c:
+        with closing(self.connect()) as c, c:
             c.row_factory = sqlite3.Row
             rows = c.execute(sql, params).fetchall()
 
@@ -135,7 +136,7 @@ class SearchEngine:
         escaped = self._escape_like(query.strip())
         prefix = f"{escaped}%"
         contains = f"%{escaped}%"
-        with self.connect() as c:
+        with closing(self.connect()) as c, c:
             c.row_factory = sqlite3.Row
             rows = c.execute(
                 "SELECT asset_id,asset_type,title,technical_name FROM asset_fts "
