@@ -1,0 +1,86 @@
+import json
+
+import httpx
+
+from agent3.adapters.mcp.authz import static_authz_provider
+from agent3.adapters.mcp.tools import MCPToolAdapter
+from agent3.context.builder import ContextBuilder
+from agent3.contracts.authz import AuthzContext
+from agent3.metadata.datacontrol_http import PortalMetadataProvider
+from agent3.services.factory import build_demo_core
+from dataagent_gateway.runner import parse_event_stream
+
+
+def test_snapshot_is_canonical_and_immutable():
+    value = {"x": [{"a": 1}]}
+    snapshot = ContextBuilder.build(value)
+    value["x"][0]["a"] = 2
+    assert snapshot.to_dict()["x"] == [{"a": 1}]
+    assert snapshot.context_id == ContextBuilder.build({"x": [{"a": 1}]}).context_id
+
+
+def test_governed_source_required_fields_and_no_actual_latest():
+    adapter = MCPToolAdapter(build_demo_core(), static_authz_provider(AuthzContext.system()))
+    result = adapter.build_task_context("本期按地区统计贷款余额", task_type="metric_query",
+                                        metric_ids=["loan_balance"], dimensions=["region_code"],
+                                        time_values=["LATEST"])
+    assert result["status"] == "assembled", result["blockingGaps"]
+    assert result["metrics"][0]["mandatory_filters"][0]["field"] == "status"
+    table = result["tables"][0]
+    assert table["tableName"] == "dw.dwd_loan_snapshot"
+    assert {"status", "balance_amt", "dt", "region_code"}.issubset(
+        {col["name"] for col in table["columns"] if col["required"]})
+    assert result["dimensionLinks"][0]["field"] == "region_code"
+    assert result["semanticPreflight"]["valid"] is True
+    assert result["time"]["actualLatestKnown"] is False
+
+
+def test_missing_metric_and_dimension_are_not_guessed():
+    core = build_demo_core()
+    authz = AuthzContext.system()
+    missing = core.build_task_context(authz, "未知指标", task_type="metric_query",
+                                     metric_phrases=("不存在的指标",))
+    assert missing["status"] == "needs_clarification"
+    assert not missing["metrics"]
+    invalid = core.build_task_context(authz, "贷款余额按虚构地区", task_type="metric_query",
+                                      metric_ids=("loan_balance",), dimensions=("fake_region",))
+    assert "DIMENSION_UNRESOLVED" in {gap["code"] for gap in invalid["blockingGaps"]}
+    assert invalid["semanticPreflight"] is None
+
+
+def test_nonadditive_multiple_periods_preflight():
+    result = build_demo_core().build_task_context(AuthzContext.system(), "两个月贷款余额",
+        task_type="metric_query", metric_ids=("loan_balance",), time_values=("2026-01", "2026-02"))
+    assert "NON_ADDITIVE_OVER_TIME" in {gap["code"] for gap in result["blockingGaps"]}
+
+
+def test_portal_lookup_no_fuzzy_substitution_or_ambiguous_short_name():
+    def handler(request):
+        if request.url.path.endswith("/tables"):
+            keyword = request.url.params["keyword"]
+            rows = [{"assetId":"DS1","tableName":"dw.loan"}]
+            if keyword == "loan":
+                rows.append({"assetId":"DS2","tableName":"other.loan"})
+            return httpx.Response(200,json={"data":rows})
+        raise AssertionError("unresolved name must not trigger detail lookup")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        provider = PortalMetadataProvider("http://portal/api/v1",client=client)
+        assert provider.get_table(AuthzContext.system(),"loa") is None
+        assert provider.get_table(AuthzContext.system(),"loan") is None
+
+
+def test_context_gateway_projects_summary_not_raw_schema():
+    rows = [
+        {"type":"tool_call","callId":"c1","tool":"mcp__agent3__build_task_context","input":{}},
+        {"type":"tool_result","callId":"c1","status":"completed","result":json.dumps({
+            "contextId":"context-test","status":"needs_clarification","metrics":[],
+            "tables":[{"assetId":"DS1","tableName":"dw.loan","title":"贷款",
+                       "columns":[{"name":"raw_schema_marker"}]}],
+            "lineage":[],"blockingGaps":[{"code":"UNKNOWN_METRIC","subject":"指标","message":"待确认"}],
+        })},
+        {"type":"final","text":"需要确认指标。"},
+    ]
+    result = parse_event_stream("\n".join(json.dumps(x) for x in rows))
+    assert result["evidence"]["taskContext"]["status"] == "needs_clarification"
+    assert result["evidence"]["assets"][0]["assetId"] == "DS1"
+    assert "raw_schema_marker" not in json.dumps(result)

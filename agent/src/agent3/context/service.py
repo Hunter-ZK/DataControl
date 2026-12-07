@@ -127,7 +127,7 @@ class ContextService:
                         "title": text(str(item.get("title") or "")),
                         "technicalName": item.get("technicalName"), "matchReasons": item.get("matchReasons") or []})
                     key = item.get("assetId") if item["assetType"] == "TABLE" else item.get("parentAssetId")
-                    if key:
+                    if key and (task_type != "metric_query" or not selected):
                         add_table(str(key), "candidate")
             if not tables:
                 for item in self.metadata.search_tables(authz, question, limit=5):
@@ -195,7 +195,7 @@ class ContextService:
                 "roles": sorted(roles[name]), "columnCount": len(table.columns),
                 "columnsTruncated": len(fields) < len(table.columns),
                 "columns": [{"name": x.name, "dataType": x.data_type, "cnName": text(x.cn_name),
-                    "description": text(x.description), "assetId": x.asset_id,
+                    "description": text(x.description, limit=120), "assetId": x.asset_id,
                     "codeTableNo": x.code_table_no, "standardNo": x.standard_no,
                     "required": x.name.casefold() in required[name]} for x in fields]})
 

@@ -4,7 +4,7 @@ User asks to find tables, fields, metrics, code tables, word roots, standards or
 ## Method
 1. Use search_assets with the original business phrase.
 2. Rank by exact technical code/name match, then relevant description and asset type.
-3. Call get_asset only for shortlisted IDs to verify detail and relationship.
+3. For multi-field or multi-asset questions call build_task_context (task_type=discovery) to hydrate shortlisted tables, field evidence and recorded lineage. For a single asset call get_asset directly. A lineage edge is not a join contract; candidates are not confirmed usage.
 4. If ambiguous, present multiple grounded options rather than guessing.
 ## Answer
 Asset title, technical name, asset type, stable assetId, relevant use, direct asset link.

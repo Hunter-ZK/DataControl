@@ -256,6 +256,7 @@ def parse_event_stream(stdout: str) -> dict[str, Any]:
     period: dict[str, str] | None = None
     caliber: str | None = None
     warnings: list[str] = []
+    context_summary: dict[str, Any] | None = None
     clarification: dict[str, Any] | None = None
     semantic_plan: dict[str, Any] | None = None
     semantic_validation: dict[str, Any] | None = None
@@ -402,6 +403,26 @@ def parse_event_stream(stdout: str) -> dict[str, Any]:
                                 ],
                             }
                         )
+                elif tool == "build_task_context":
+                    context_summary = {
+                        "contextId": result.get("contextId"),
+                        "status": result.get("status"),
+                        "sourceCallId": call_id,
+                        "tableCount": len(result.get("tables", [])),
+                        "metricCount": len(result.get("metrics", [])),
+                        "lineageCount": len(result.get("lineage", [])),
+                        "blockingGaps": [
+                            {key: gap.get(key) for key in ("code", "subject", "message")}
+                            for gap in result.get("blockingGaps", [])[:12] if isinstance(gap, dict)
+                        ],
+                    }
+                    for row in result.get("tables", [])[:5]:
+                        if isinstance(row, dict) and row.get("assetId"):
+                            assets.append({"assetId": row["assetId"], "assetType": "TABLE",
+                                           "title": row.get("title") or row.get("tableName"),
+                                           "technicalName": row.get("tableName"), "sourceCallId": call_id})
+                    for warning in result.get("warnings", [])[:12]:
+                        warnings.append(str(warning))
                 elif tool == "search_assets":
                     for row in result.get("assets", [])[:40] if isinstance(result.get("assets"), list) else []:
                         if isinstance(row, dict) and row.get("assetId") and row.get("assetType"):
@@ -475,6 +496,7 @@ def parse_event_stream(stdout: str) -> dict[str, Any]:
         "semanticValidation": semantic_validation,
         "evidence": {
             "metrics": _dedupe_dicts(metrics, "code"),
+            "taskContext": context_summary,
             "assets": _dedupe_dicts(assets, "assetId"),
             "datasets": _dedupe_dicts(datasets, "tableName"),
             "codeValues": code_values,
