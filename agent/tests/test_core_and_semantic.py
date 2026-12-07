@@ -312,3 +312,25 @@ def test_p2_multi_metric_comparison_fails_closed():
                 time_values=("2026-08",),
             ),
         )
+
+
+def test_context_uses_compiler_dependencies_for_ratio_and_derived():
+    core = _p2_core()
+    authz = AuthzContext.system()
+    ratio = core.build_task_context(authz, '不良贷款率', task_type='metric_query',
+                                    metric_ids=('npl_ratio',), dimensions=('region_code',))
+    assert ratio['status'] == 'assembled', ratio['blockingGaps']
+    assert {item['id'] for item in ratio['metricDependencies']} == {'loan_balance', 'npl_balance'}
+    assert {item['name'] for item in ratio['tables'][0]['columns'] if item['required']} >= {'balance_amt', 'npl_balance', 'currency_cd', 'stat_month'}
+    derived = core.build_task_context(authz, '贷款余额同比增长率', task_type='metric_query',
+                                      metric_ids=('loan_balance_yoy',))
+    assert derived['status'] == 'assembled', derived['blockingGaps']
+    assert derived['metricDependencyLinks'] == [{'metricId': 'loan_balance_yoy', 'dependencyId': 'loan_balance'}]
+
+
+def test_context_does_not_treat_ambiguous_metric_as_selected():
+    result = _p2_core().build_task_context(AuthzContext.system(), '贷款增长',
+        task_type='metric_query', metric_phrases=('贷款增长',))
+    assert result['status'] == 'needs_clarification'
+    assert result['metrics'] == []
+    assert {'loan_balance', 'new_loan_amount'} <= {item['id'] for item in result['metricCandidates']}

@@ -111,8 +111,8 @@
 ### P1 — 领域上下文与标准可信 SQL
 
 依赖调整（负责人确认）：P0 工程/安全基础已具备后可并行推进单用户合成环境的 P1；完整权限和内网部署留至相应阶段，P0 实测仍需补齐。首个合成检索评估主题见 [P1.1 实现记录](P1.1-smart-retrieval.md)。
-- [ ] P1.1 统一元数据智能检索：文字增强、字段召回、RRF、可选本地向量、Portal/Agent 接入与合成评估已实施；代码版本 4efd9b1 的 [CI 17/17 通过](https://github.com/Hunter-ZK/DataControl/actions/runs/47764708414)，真实 Embedding 与本机验收待完成。
-- [ ] P1.2 Context Intelligence：首版 ContextBuilder/SchemaLinker/ContextService 与 MCP build_task_context 已实现；元数据回查、指标优先、字段链接、规则、血缘及缺口、证据区摘要；实际模型与本机验收待完成。
+- [ ] P1.1 统一元数据智能检索：文字增强、字段召回、RRF、可选本地向量、Portal/Agent 接入与合成评估已实施；代码版本 4efd9b1 的 [CI 17/17 通过](https://github.com/Hunter-ZK/DataControl/actions/runs/47764708414)，用户已反馈完成上一轮本机验收（未提供具体模型运行日志）；真实 Embedding 独立质量测试仍待完成。
+- [ ] P1.2 Context Intelligence：首版 ContextBuilder/SchemaLinker/ContextService 与 MCP build_task_context 已实现；元数据回查、指标优先、字段链接、规则、血缘及缺口、证据区摘要；已包含指标依赖证据与独立检查命令，首版 CI 17/17 通过；新增回归后以最新 CI 为准，实际模型与本机验收待完成。
 - [ ] P1.3 专业知识资产：元数据导入、术语、规则、关系、版本、人工构建的 Verified SQL；不建设真实明细知识库。
 - [ ] P1.4 持久化 Verified SQL、审核/失效；明确时间解释及规则优先级。
 - [ ] P1.5 标准指标路径贯通、MCP 工具契约、证据及规则验证；保留 AuthzContext，完整多用户身份与元数据权限移至 P3/P4。

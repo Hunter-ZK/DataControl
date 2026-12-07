@@ -84,3 +84,41 @@ def test_context_gateway_projects_summary_not_raw_schema():
     assert result["evidence"]["taskContext"]["status"] == "needs_clarification"
     assert result["evidence"]["assets"][0]["assetId"] == "DS1"
     assert "raw_schema_marker" not in json.dumps(result)
+
+
+def test_context_hydrates_portal_schema_and_keeps_lineage_distinct_from_join():
+    from agent3.semantic.registry import SemanticRegistry
+    from agent3.services.core import Agent3Core
+
+    def handler(request):
+        path = request.url.path
+        if path.endswith("/search"):
+            return httpx.Response(200, json={"data": {"items": [
+                {"assetId": "COL1", "assetType": "COLUMN", "title": "贷款余额",
+                 "technicalName": "dw.loan.balance", "parentAssetId": "DS1",
+                 "matchReasons": ["field"]}
+            ], "total": 1, "vectorStatus": "not_configured"}})
+        if path.endswith("/tables/DS1"):
+            return httpx.Response(200, json={"data": {
+                "assetId": "DS1", "tableName": "dw.loan", "bizName": "贷款",
+                "grain": "客户×月", "columns": [
+                    {"assetId": "COL1", "columnName": "balance", "cnName": "贷款余额",
+                     "dataType": "decimal(20,2)"},
+                    {"assetId": "COL2", "columnName": "region", "cnName": "地区",
+                     "dataType": "string", "codeTableNo": "CD_REGION"}
+                ]
+            }})
+        if path.endswith("/agent-assets/lineage/TABLE/DS1"):
+            return httpx.Response(200, json={"data": {"edges": [
+                {"srcAssetId": "DS1", "dstAssetId": "DS2", "evidence": "已登记加工链路"}
+            ]}})
+        raise AssertionError(str(request.url))
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        core = Agent3Core(metadata=PortalMetadataProvider("http://portal/api/v1", client=client),
+                          semantics=SemanticRegistry(()))
+        result = core.build_task_context(AuthzContext.system(), "贷款余额与地区", dimensions=("地区",))
+    assert result["status"] == "assembled", result["blockingGaps"]
+    assert result["tables"][0]["grain"] == "客户×月"
+    assert result["dimensionLinks"][0]["assetId"] == "COL2"
+    assert result["lineage"][0]["joinAuthorized"] is False
+    assert result["assetCandidates"][0]["assetId"] == "COL1"

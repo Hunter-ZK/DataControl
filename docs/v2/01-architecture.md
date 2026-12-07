@@ -67,7 +67,7 @@ flowchart TB
       direction LR
       META["元数据 / Schema / 关系检索"]:::improve
       RAG["混合元数据检索 / RAG 扩展"]:::improve
-      ASM["证据组装 / 冲突 / 预算"]:::todo
+      ASM["TaskContext / 字段链接 / 证据组装"]:::improve
     end
     subgraph SQL["Semantic & SQL Engine"]
       direction LR
@@ -88,7 +88,7 @@ flowchart TB
     direction LR
     DB["元数据事实库 / 派生文字索引"]:::done
     MD["语义模型 / 资产关系"]:::improve
-    KB["制度与知识库 / 向量索引"]:::todo
+    KB["业务元数据规则与案例 / 向量索引"]:::improve
     CASE["Verified SQL / 评估数据"]:::improve
     ART["任务 / 成果及版本存储"]:::improve
   end
@@ -167,7 +167,7 @@ flowchart TB
 - `agent/src/agent3/adapters/mcp/server.py` 使用 PoC 静态身份；不得作为内部多用户授权方案。
 - `MetricDefinition`、`QueryIR`、compiler 已有标准指标路径，多阶段复杂查询及跨源受治理关联待增强；时间策略（如 LATEST 与调度参数）需统一。
 - `agent/runtime-manifest.json` 仍标记 integrated=false、realModelAccepted=false；真实模型验收状态须本地重新核实。quick 模式绕开 MCP，仅适用于无专业工具的快速回答。
-- P1.1 增量实现：Portal/Agent 共享智能元数据检索，保留原文字模式；本地向量索引和 Embedding 适配可选，未配置/失效明确降级。详见 [P1.1 实现记录](P1.1-smart-retrieval.md)。完整 Context Engine、实际模型质量及内网部署仍未验收。
+- P1.1 增量实现：Portal/Agent 共享智能元数据检索，保留原文字模式；本地向量索引和 Embedding 适配可选，未配置/失效明确降级。详见 [P1.1 实现记录](P1.1-smart-retrieval.md)。P1.2 首版已接入 ContextService、ContextBuilder、字段链接及 MCP，详见 [P1.2 实现记录](P1.2-context-intelligence.md)。完整规则治理、实际模型质量及内网部署仍未验收。
 
 ## 4. 核心架构与共享契约
 

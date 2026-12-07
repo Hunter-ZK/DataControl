@@ -15,6 +15,7 @@ from agent3.knowledge.injection import scan_retrieved_evidence
 from agent3.knowledge.verified_sql import InMemoryVerifiedSQLStore
 from agent3.metadata.models import TableMetadata
 from agent3.metadata.provider import MetadataProvider
+from agent3.semantic.compiler import SemanticCompiler, SemanticCompileError
 from agent3.semantic.models import ComparisonKind, MetricDefinition, QueryIR
 from agent3.semantic.registry import SemanticRegistry
 from agent3.semantic.validator import SemanticPlanValidator
@@ -27,6 +28,7 @@ class ContextService:
         self.semantics = semantics
         self.verified_sql = verified_sql
         self.validator = SemanticPlanValidator(semantics, metadata)
+        self.compiler = SemanticCompiler(semantics, metadata)
 
     def build(self, authz: AuthzContext, question: str, *,
               task_type: str = "discovery", metric_phrases: tuple[str, ...] = (),
@@ -84,6 +86,35 @@ class ContextService:
         if task_type == "metric_query" and not selected:
             gap("METRIC_REQUIRED", "", "请确认指标ID或精确口径后再编译SQL。")
 
+        dependencies: dict[str, MetricDefinition] = {}
+        dependency_links: list[dict[str, str]] = []
+
+        def collect_dependencies(metric: MetricDefinition, path: tuple[str, ...]):
+            try:
+                children = self.compiler.dependencies(authz, metric)
+            except SemanticCompileError:
+                gap("METRIC_DEPENDENCY_UNRESOLVED", metric.id, "指标依赖或派生公式未治理。")
+                return
+            for child in children:
+                if child.id in path:
+                    gap("METRIC_DEPENDENCY_CYCLE", child.id, "指标依赖存在循环。")
+                    continue
+                if child.source_entity != metric.source_entity:
+                    gap("METRIC_DEPENDENCY_SOURCE_MISMATCH", child.id, "指标依赖来源不一致，不能自动关联。")
+                    continue
+                if child.id not in dependencies and len(dependencies) >= 15:
+                    gap("DEPENDENCY_BUDGET", child.id, "指标依赖超过上下文预算，请拆分任务。")
+                    continue
+                link = {"metricId": metric.id, "dependencyId": child.id}
+                if link not in dependency_links:
+                    dependency_links.append(link)
+                if child.id not in dependencies:
+                    dependencies[child.id] = child
+                    collect_dependencies(child, (*path, child.id))
+
+        for metric in selected.values():
+            collect_dependencies(metric, (metric.id,))
+
         tables: dict[str, TableMetadata] = {}
         roles: dict[str, set[str]] = {}
 
@@ -134,12 +165,13 @@ class ContextService:
                     add_table(item.full_name, "candidate")
         except (RuntimeError, ValueError):
             warnings.append("metadata_retrieval_unavailable")
-        if not tables:
+        if not tables and (task_type != "discovery" or table_names or dimensions or selected or not candidates):
             gap("NO_TABLE_EVIDENCE", "", "未定位可回查的表结构；不能据此生成字段或关联。")
 
         metrics = list(selected.values())
         required: dict[str, set[str]] = {name: set() for name in tables}
-        for metric in metrics:
+        governed = {**dependencies, **selected}
+        for metric in governed.values():
             names = {metric.measure, metric.time_field, *metric.grain,
                      *(item.field for item in metric.mandatory_filters)}
             table = tables.get(metric.source_entity)
@@ -219,15 +251,17 @@ class ContextService:
                     if "lineage_unavailable" not in warnings:
                         warnings.append("lineage_unavailable")
 
-        definitions = []
-        for metric in metrics:
+        def metric_definition(metric: MetricDefinition) -> dict:
             definition = asdict(metric)
             definition["name"] = text(metric.name)
             definition["caveats"] = text(metric.caveats)
             if scan_retrieved_evidence(str(asdict(metric))):
                 definition = {"id": metric.id, "source_entity": metric.source_entity,
                               "status": "requires_review"}
-            definitions.append(definition)
+            return definition
+
+        definitions = [metric_definition(metric) for metric in metrics]
+        dependency_definitions = [metric_definition(metric) for metric in dependencies.values()]
         examples = []
         for example in self.verified_sql.search(authz, question, limit=3):
             if not set(example.tables).intersection(tables):
@@ -244,6 +278,7 @@ class ContextService:
             "status": "needs_clarification" if gaps else "assembled",
             "researchPolicy": "internal_only", "retrievalState": retrieval_state,
             "tables": table_payload, "assetCandidates": candidates, "metrics": definitions,
+            "metricDependencies": dependency_definitions, "metricDependencyLinks": dependency_links,
             "metricCandidates": list(metric_candidates.values())[:10], "dimensionLinks": links,
             "lineage": lineage, "examples": examples, "blockingGaps": gaps, "warnings": warnings,
             "semanticPreflight": preflight,

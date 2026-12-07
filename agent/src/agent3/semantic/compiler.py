@@ -156,11 +156,12 @@ class SemanticCompiler:
         self._registry = registry
         self._metadata = metadata
 
-    def _dependencies(
+    def dependencies(
         self,
         authz: AuthzContext,
         metric: MetricDefinition,
     ) -> tuple[MetricDefinition, ...]:
+        """Resolve the same governed dependencies used by SQL compilation and context."""
         if metric.kind is MetricKind.RATIO:
             numerator = self._registry.get(authz, metric.numerator_metric_id)
             denominator = self._registry.get(authz, metric.denominator_metric_id)
@@ -194,7 +195,7 @@ class SemanticCompiler:
             )
 
         if metric.kind is MetricKind.RATIO:
-            numerator, denominator = self._dependencies(authz, metric)
+            numerator, denominator = self.dependencies(authz, metric)
             if numerator.source_entity != metric.source_entity or denominator.source_entity != metric.source_entity:
                 raise SemanticCompileError("ratio metric dependencies must share the governed source entity")
             numerator_expr = f"{numerator.aggregation.upper()}({_ident(numerator.measure)})"
@@ -235,7 +236,7 @@ class SemanticCompiler:
         if metric.kind is MetricKind.BASE:
             return self._conditional_aggregate(metric, condition), metric.mandatory_filters
         if metric.kind is MetricKind.RATIO:
-            numerator, denominator = self._dependencies(authz, metric)
+            numerator, denominator = self.dependencies(authz, metric)
             numerator_expr = self._conditional_aggregate(numerator, condition)
             denominator_expr = self._conditional_aggregate(denominator, condition)
             filters = _dedupe_filters(
@@ -263,7 +264,7 @@ class SemanticCompiler:
             raise SemanticCompileError(f"unknown source entity: {metric.source_entity}")
 
         required_columns = {metric.measure, metric.time_field}
-        for dependency in self._dependencies(authz, metric):
+        for dependency in self.dependencies(authz, metric):
             required_columns.add(dependency.measure)
             if dependency.source_entity != metric.source_entity:
                 raise SemanticCompileError(
@@ -394,14 +395,7 @@ class SemanticCompiler:
         return sql
 
     def _compile_derived(self, authz: AuthzContext, metric: MetricDefinition, ir: QueryIR) -> str:
-        match = _DERIVED_YOY.fullmatch(metric.formula.strip())
-        if not match:
-            raise SemanticCompileError(
-                f"derived metric '{metric.id}' has no supported governed compiler formula"
-            )
-        base = self._registry.get(authz, match.group("metric"))
-        if base is None:
-            raise SemanticCompileError(f"derived metric dependency is missing: {metric.id}")
+        (base,) = self.dependencies(authz, metric)
         if base.source_entity != metric.source_entity:
             raise SemanticCompileError("derived metric and base metric must share source entity")
         merged = QueryIR(
