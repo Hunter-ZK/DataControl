@@ -1,0 +1,450 @@
+# DataControl 2.0 开发文档与 P0–P4 推进计划
+
+> 版本：2.0-draft.1 | 日期：2026-12-07 | 状态：待评审
+>
+> 配套：[项目架构基线](01-architecture.md)。本轮只编制研发文档，未实施功能代码。
+> 代码基线：`feature/local-deepseek-llamacpp-20261030` @ `0b34b7db02edf509d2072149c12331e732826730`。
+> P0–P4 为 **2.0 新周期**，与历史 [10-plan.md](../10-plan.md) 的 P0–P4 区分。全部新阶段尚待启动；已有功能不能直接计入新阶段验收。
+
+## 1. 研发目标及工作方法
+
+单位内网自主部署、门户与 Agent 双核心；五项业务能力 C1 资产及口径、C2 可信 SQL、C3 复杂 SQL 排查、C4 数仓开发、C5 数据提取全流程。DeepSeek Harness 为主，允许其他开源 Harness 对照；自主长任务、关键节点人工确认；不连接生产数据库，不执行生产 SQL；独立沙箱允许模拟验证。
+
+研发采用评估驱动：真实脱敏/合成任务 → 当前能力测评 → 失败归因 → 组件复用/数据补充/代码开发/Skill 调整 → 回归评估 → 交付。代码与数据并行。项目负责人确认重大架构及业务规则，AI 负责常规工程，核心技术共同研讨、阅读和实践。不得为学习重写成熟算法，不全面更换已有 UI。
+
+## 2. 开源组件吸收与开发清单
+
+复用方式：库依赖（L）、选择性源码迁移/fork（M）、设计借鉴（D）、自有领域开发（O）。M 均需许可证与依赖审查、固定上游 commit、测试及维护责任；不是已经确定迁移。拒绝将其他完整数据中台作为必需运行服务。内网自管基础设施可独立运行。
+
+| ID | 功能及具体工作 | 参考 | 方向 | 阶段 |
+|---|---|---|---|---|
+| A01 | Excel/DDL/平台元数据采集、增量更新 | OpenMetadata/DataHub | M/D，统一资产契约 | P1 |
+| A02 | 资产标识、业务定义、所有者、版本 | OpenMetadata | D/O | P1 |
+| A03 | 精确、全文、语义混合搜索 | Qdrant/现有 Portal | L/O | P1 |
+| A04 | 关联键、基数、有效时间、适用范围 | Wren/DataHub | D/O | P1–P2 |
+| A05 | 表/字段血缘及依赖 | SQLGlot/OpenMetadata | L/D | P2 |
+| A06 | 术语、别名、上下位关系 | OpenMetadata | D/O | P1 |
+| A07 | 制度、规范、文档、审核生命周期 | DB-GPT/DataHub | M/D/O | P1 |
+| A08 | 持久 Verified SQL、需求与规则、审核及失效 | Wren/Vanna | D/O | P1 |
+| A09 | 统一资产上下文工具 | DataHub Context Kit | D/O，现有 MCP | P1 |
+| B01 | PDF/Word/Excel/SQL 解析 | DB-GPT、成熟解析库 | L/M | P1 |
+| B02 | 按章节条款切分，保留引用定位 | 成熟切分库 | L/O | P1 |
+| B03 | 本地 Embedding 及版本 | 成熟模型 | L | P1 |
+| B04 | 向量索引、增量更新与权限过滤 | Qdrant | L（候选） | P1 |
+| B05 | 关键词/向量融合、RRF、重排序 | Qdrant/DataAgent | L/M | P1 |
+| B06 | Schema Linking：表字段召回 | Spring AI Alibaba DataAgent | D/O | P1 |
+| B07 | 资产关系检索、多跳扩展 | DataHub/OpenMetadata | D/O | P1–P2 |
+| B08 | Evidence Assembly、统一上下文 | 原 Agent3.0/DataHub | M/O | P1 |
+| B09 | 规则优先级、适用期、冲突澄清 | 领域知识 | O | P1 |
+| B10 | 上下文预算、按需加载、缓存 | dsh/Deep Agents | L/D | P1/P3 |
+| C01 | 语义模型、指标粒度和维度 | Wren/MetricFlow | D/M/O | P1–P2 |
+| C02 | 语义 SQL 编译及覆盖评估 | Agent3 Compiler/Wren/MetricFlow | 保留，M/L 候选 | P2 |
+| C03 | Join Graph、多阶段聚合、受治理关联 | MetricFlow/Wren | M/D/O | P2 |
+| C04 | SQL AST/Scope/CTE | SQLGlot | L，薄适配 | P2 |
+| C05 | 字段来源及血缘 | SQLGlot | L/O | P2 |
+| C06 | SQL AST Diff、JOIN/聚合差异 | SQLGlot | L/O | P2 |
+| C07 | 方言、元数据、SQL 静态规则 | 现有 Validator/SQLGlot | L/O | P2 |
+| C08 | 金融统计粒度、跨期、去重校验 | 领域规则 | O | P2 |
+| C09 | 合成数据、隔离执行、结果比较 | DuckDB | L/O | P2 |
+| C10 | 建模、命名、DDL、ETL、DQ 草案 | DataWorks（设计参考）/Wren | D/O | P2 |
+| C11 | 复杂 SQL 排查、候选根因、反例 | SQLGlot/DB-GPT | L/O | P2 |
+| D01 | 通用 Agent Loop | DeepSeek Harness | L，保留 | P0 |
+| D02 | 规划、待办 | dsh/Deep Agents | L/D | P3 |
+| D03 | 子 Agent、上下文隔离 | dsh/Deep Agents | L/D，按需 | P3 |
+| D04 | Skill 加载及领域任务方法 | dsh/Deep Agents/Wren | L/O | 全阶段 |
+| D05 | 上下文压缩、结果卸载 | dsh/Deep Agents | L/D | P3 |
+| D06 | 持久任务/恢复/checkpoint | LangGraph 等机制 | D/L/O，不重写 Loop | P3 |
+| D07 | 人工澄清/审批 | Spring AI Alibaba DataAgent | D/O | P1/P3 |
+| D08 | 用户身份贯通及权限 | Vanna/现有 AuthzContext | D/O | P0–P1 |
+| D09 | 任务成果工作区与版本 | DataWorks（设计参考） | D/O | P3 |
+| D10 | 领域工具服务 | 现有 MCP/DataHub | L/O | P1–P3 |
+| E01 | 检索评估 Recall/Precision/证据 | Ragas | L/O | P0–P1 |
+| E02 | SQL 结构与结果准确性 | Spider 2.0/Pytest | D/L/O | P0–P2 |
+| E03 | 综合任务成果覆盖 | Spider 2.0/领域案例 | D/O | P3 |
+| E04 | Skill 消融及版本评估 | 现有 Evaluation | O | 全阶段 |
+| E05 | 沙箱隔离与资源限制 | DuckDB/成熟进程容器组件 | L/O | P2 |
+| E06 | 用户/资产/工具授权及审计 | Vanna/OpenMetadata | D/O | P0–P4 |
+| E07 | 知识版本、审核、失效 | DataHub/OpenMetadata | D/O | P1/P4 |
+| E08 | 回归、CI、供应链与离线发布 | Pytest/现有 CI | L/O | 全阶段 |
+
+具体系统级 S01–S22 详见[架构基线第5节](01-architecture.md#5-系统工程与安全规划)，不能集中推迟至 P4。源码参考链接见架构文档第8节。
+
+### 2.1 候选组件技术验证
+
+| 候选 | 必测 | 通过后 | 不通过 |
+|---|---|---|---|
+| Qdrant + 本地 Embedding | 中文/短码值混合检索、过滤、离线、延迟 | 纳入自管基础设施 | 保留原搜索，评估替代 |
+| OpenMetadata/DataHub 采集模块 | 可独立迁移、依赖、字段契约 | 迁移兼容模块 | 借鉴格式，不部署全产品 |
+| Wren AI / MetricFlow | 许可证、MaxCompute、粒度/Join/时间覆盖 | 选择性迁移或库复用 | 保留现有编译器 |
+| SQLGlot | CTE、Scope、字段血缘、Diff、MaxCompute 版本 | 薄适配增强 | 标记不支持，不静默转换 |
+| DuckDB | 方言及函数语义、沙箱隔离、结果集对照 | 受控执行 | 明确未验证 |
+| Deep Agents | 同模型、MCP、知识与任务下对照 | 保留可替换契约 | dsh 继续主用 |
+
+迁移登记建议 `third_party_manifest.yml`：name、upstream_repository、upstream_commit、license、integration_mode、imported_modules、local_modifications、security_review、maintainer、update_strategy、tests。此处仅为计划，不创建新的运行时依赖。
+
+## 3. P0–P4 新周期推进计划
+
+状态：全部待启动。每阶段分子任务，按依赖推进；每阶段有正式 Gate，未通过不得宣称完成。P 级别在本计划表示研发阶段，而非紧急程度。阶段日期和人日需 P0 根据实测资源后确认，不虚构工期。
+
+| 阶段 | 业务主线 | 系统主线 | 验收产物 |
+|---|---|---|---|
+| P0 基线 | 恢复项目、测现有能力 | 安全审查、基础限额、离线可行性 | 可复现运行、报告、缺陷和任务集 |
+| P1 上下文 | C1/C2、RAG、语义与案例 | 身份贯通、ACL、版本、备份 | 主题知识闭环及可信标准 SQL |
+| P2 专业引擎 | C3/C4、复杂 SQL、沙箱 | 工具权限、隔离、超时容错 | 专业工具与结果验证 |
+| P3 自主任务 | C5、长任务和成果 | 队列/Worker、状态、恢复、监控 | 端到端综合交付 |
+| P4 内部试点 | 多用户试点及经验积累 | 内网部署、审计、运维、容量 | 单位批准的试点版本 |
+
+### P0 — 工程恢复、风险审查与能力基线
+
+- [ ] P0.1 Git 分支对比，确认开发基线；保留既有 UI；盘点实际源码、依赖、测试及未完成项。
+- [ ] P0.2 恢复本地启动（现有 scripts）、dsh/MCP/Portal 健康检查、核对运行时 manifest 和本地验收记录。
+- [ ] P0.3 安全审查：静态 MCP 身份、敏感日志、外部模型及网络、当前与历史 Git 数据、依赖和许可证。仅合成/批准资料；设置基础限额。
+- [ ] P0.4 初始任务集（建议 30–50，按五类能力分层）；标注正确答案、证据、失败类别及保留集。
+- [ ] P0.5 实测模型、工具、端到端基线；记录模型/版本、温度、Token、时延、运行环境；确认指标及 P1–P4 门槛。
+- [ ] P0.6 确认内网身份源、部署 OS、模型资源、可用资料与并发目标；未明确项登记风险。
+- [ ] P0.7 可选小规模 Harness 对照、候选组件验证计划；不阻断基本恢复。
+
+**Gate P0**：可复现启动；现有测试和安全门禁结果有记录；真实模型或批准本地模型基线有证据；未验证项清楚标注；建立开发/保留评估集。安全阻断项未消除前不得导入内部资料。已有脚本参考：`scripts/agent_quality_gate.py --mode stub`、`scripts/p3_agent_acceptance.py`、`scripts/agent_quality_gate.py --mode real --limit 12 --set-baseline`；先核对脚本参数和模型授权，真实 API 可能产生费用。不能以历史测试通过替代新实测。
+
+### P1 — 领域上下文与标准可信 SQL
+
+依赖：P0 Gate；选择一个批准的主题（建议存款，不视为已确认）。
+- [ ] P1.1 复用门户资产模型，完善元数据导入、术语、规则、版本、权威来源与 ACL（A01–A09）。
+- [ ] P1.2 知识入库、文本/向量混合检索 POC；对照原 LIKE 搜索，选择组件（B01–B05）。
+- [ ] P1.3 Schema Linking、关系召回、TaskContext、强制规则、冲突澄清与证据契约（B06–B10）。
+- [ ] P1.4 持久化 Verified SQL、审核/失效；明确时间解释及规则优先级。
+- [ ] P1.5 标准指标路径贯通、MCP 工具契约和动态身份、检索前后授权。
+- [ ] P1.6 局部 UI 展示资产、依据、澄清与 SQL；知识备份和重建索引验证。
+- [ ] P1.7 检索/标准 SQL 消融测试与回归。
+
+**Gate P1**：首个主题资产/指标/规则/案例闭环；相对 P0 检索与标准 SQL 指标有可复现改善（数值阈值由 P0 基线后批准）；强制规则缺失或冲突暂停；越权检索及工具调用测试全部拒绝；证据可回源，旧版本不作为当前事实。
+
+### P2 — 专业 SQL、数仓开发与沙箱
+
+依赖：P1 Gate；允许并行开展独立 SQLGlot 兼容性实验。
+- [ ] P2.1 对照 Wren/MetricFlow/现有编译器，确认可迁移范围与 MaxCompute 支持（C01–C03）。
+- [ ] P2.2 SQLGlot 薄适配：复杂 CTE/Scope、血缘、Diff、聚合粒度与关联分析（C04–C07）。
+- [ ] P2.3 领域验证规则及差异诊断工具：跨期、去重、过滤、关联、多阶段聚合（C08/C11）。
+- [ ] P2.4 隔离沙箱：方言转换检查、合成数据、预期结果、资源及网络限制（C09/E05）。
+- [ ] P2.5 DDL/ETL/命名/DQ 草案及约束，不执行生产操作（C10）。
+- [ ] P2.6 验证报告分级，有限修正、明确未验证状态，专业评估集回归。
+
+**Gate P2**：复杂 SQL 与数仓任务对照基线可量化改善；测试覆盖已知反例；所有生产连接/写入、越权及沙箱逃逸测试被阻断；不支持的方言或语义明确标记未验证，模拟通过不得宣称生产正确。
+
+### P3 — 自主长任务和综合成果
+
+依赖：P1/P2 Gate。
+- [ ] P3.1 Task/Plan/Decision/Artifact/Validation 契约；持久队列、Worker、幂等、租约、checkpoint。
+- [ ] P3.2 dsh 规划、按需 Skill/子 Agent、预算及上下文压缩；不建设第二 Agent Loop。
+- [ ] P3.3 人工口径确认、审批、重试、取消及重启恢复。
+- [ ] P3.4 完整数据提取任务：需求拆解、资产匹配、统计方案、SQL、勾稽、验证与交付。
+- [ ] P3.5 成果工作区、版本及下载授权，保留既有整体 UI 风格。
+- [ ] P3.6 日志、指标、追踪、并发隔离及故障演练；端到端保留集评估。
+
+**Gate P3**：代表性综合任务能形成完整可核验交付包；人工确认后可恢复，取消及预算超限可停止；故障恢复不重复写入，跨用户隔离；缺少依据或验证失败不能标记完成；任务/证据/成果关联可追溯。
+
+### P4 — 内网试点与持续演进
+
+依赖：P3 Gate 及单位批准。
+- [ ] P4.1 按单位身份、安全、网络要求配置；独立服务账号、出站默认拒绝、HTTPS。
+- [ ] P4.2 内网离线发布包、依赖/权重校验、SBOM、迁移及回滚；备份恢复演练。
+- [ ] P4.3 容量/并发/故障测试与操作审计，明确运行 SLA；是否建设 HA 依实测。
+- [ ] P4.4 试点用户验收、培训、反馈、知识候选审核与失效。
+- [ ] P4.5 版本化评估、模型/Skill/工具/知识变更回归、运维手册。
+
+**Gate P4**：批准环境可离线安装与升级；达到单位确认的安全、容量与恢复目标；业务用户签收试点成果；管理员可追溯及回滚。不等于允许生产 SQL 执行。
+
+## 4. 代码与数据建设
+
+| 模块 | 现有位置 | 后续工作 | 必需数据 |
+|---|---|---|---|
+| Portal Metadata | backend/app/db、search、API | 资产模型、采集、知识审核与权限 | 表、字段、标准、码值、关系 |
+| Context/RAG | 原 Agent3.0 context；当前 metadata/knowledge | 检索接口、文档索引、证据融合 | 制度、案例、版本及 ACL |
+| Semantic | agent/src/agent3/semantic | QueryIR、粒度、关联、时间规则 | 指标、规则、实体与依赖 |
+| SQL | agent/src/agent3/sql | 解析适配、血缘、差异与验证 | 复杂 SQL、已确认规则 |
+| Sandbox | agent/src/agent3/execution | 隔离、转换、结果集比较 | 合成样本及预期结果 |
+| Gateway/MCP | agent/src/dataagent_gateway、agent3/adapters/mcp | 任务、身份、工具及结构化错误 | 用户/角色/任务 |
+| Skills | agent/.dsh/skills | 专业方法、消融及版本管理 | 工作方法、检查清单 |
+| Evaluation | agent/src/agent3/evaluation、scripts | 组件/Agent/任务评估 | 标注集、保留集 |
+| UI/工程 | 现有 Vue、backend、CI | 证据、任务成果、系统治理 | 成果模板、运维配置 |
+
+建议首个主题数据规模（非强制）：10–20 表、200–500 字段、15–30 指标、20–40 规则、15–30 关系、20–30 Verified SQL、10–20 复杂案例、逐步扩充至 50–100 评估任务。资料全部合成或获准脱敏；真实客户标识、凭据、内部文件不得写入未批准仓库。案例库与最终保留评估集隔离。每个规则记录来源、版本、适用范围、审核人和失效条件；每个 SQL 案例关联需求、表字段、关键决策及验证方法。
+
+## 5. 技术实现伪代码（教学与研讨用）
+
+以下为候选逻辑，**不是当前源码或可直接运行的 SDK**。成熟库方法名为抽象示意，落地时确认真实接口与异常处理。贯穿案例：2026-10 居民存款同比正增长客户数。假设合成源 deposit_detail 已限定居民、客户标识非空、金额元；业务确认按证件类型+代码跨机构去重、先汇总、当期余额≥10、2025-10 同期、缺失历史按0。实际任务必须重新确认适用规则。
+
+### 5.1 RAG：离线索引与在线检索
+
+上游：经批准制度文件、案例、元数据；下游：Context Engine 的 Evidence 列表。Qdrant、Embedding、RRF、解析器优先复用；权威存储和适用规则由 DataControl 管理。
+
+```python
+# 输入示例（合成）
+doc = {"id": "D001", "version": "v1", "domain": "deposit",
+       "effective_from": "2026-01-01", "status": "approved",
+       "acl": ["statistics"], "text": "按证件类型和代码跨机构去重。"}
+
+def ingest(doc, actor):
+    policy.require(actor, "knowledge.ingest")
+    repository.save_version(doc)
+    if doc["status"] != "approved":
+        return {"status": "pending_review"}
+    generation = index_registry.begin(doc["id"], doc["version"])
+    try:
+        for chunk in parser.split_by_section(doc["text"]):
+            # 稳定ID含文档版本，保留章节和原文定位
+            payload = make_chunk(doc, chunk, generation)
+            vector_index.upsert(payload.id, embedding.encode(chunk.text), payload)
+            keyword_index.upsert(payload.id, chunk.text, payload)
+        # 全部写入完成后切换可见索引版本；失败不暴露半成品
+        index_registry.activate(generation)
+    except Exception:
+        index_registry.fail(generation)
+        raise
+    return {"status": "indexed", "generation": generation}
+
+def retrieve(query, authz, domain, as_of):
+    # 授权及有效版本过滤须在检索、排序、模型输入之前
+    scope = policy.allowed_active_documents(authz, domain, as_of)
+    exact = exact_search(query, scope)
+    lexical = keyword_index.search(query, scope, top_k=30)
+    vector = vector_index.search(embedding.encode(query), scope, top_k=30)
+    ranked = reranker.rank(query, rrf(exact, lexical, vector))
+    # 回源确认版本、适用期、审核及权限，防止过期索引
+    return repository.resolve_authorized(ranked, authz, as_of)[:10]
+
+# 输出示例
+# [{"evidence_id":"E001","source":"D001","version":"v1",
+#   "locator":"section-1","text":"按证件类型和代码跨机构去重。"}]
+```
+
+### 5.2 Context Engine：结构化证据而非拼接 Prompt
+
+上游：TaskIntent、RAG、Portal、语义库、关系库、任务决策；下游：Agent、Compiler、Validator。强制规则、冲突及证据预算为领域代码；成熟检索算法不重写。
+
+```python
+intent = {"task_id":"T001","domain":"deposit",
+          "metric":"positive_growth_customers","period":"202610",
+          "comparison_period":"202510","dialect":"maxcompute"}
+
+def build_context(intent, authz):
+    policy.require_task(authz, intent["task_id"])
+    metric = semantic_registry.resolve(intent, authz)
+    assets = metadata.search(intent, authz)
+    schema = schema_linker.link(intent, metric, assets, authz)
+    relations = relation_store.approved_paths(schema, authz)
+    required = rule_registry.match(intent, authz)  # 按适用条件，不靠相似度
+    docs = retrieve(intent_to_query(intent), authz,
+                    intent["domain"], intent["period"])
+    cases = verified_sql.search(intent, authz)
+    decisions = task_store.confirmed_decisions(intent["task_id"], authz)
+    evidence = evidence_assembler.merge(metric, schema, relations,
+                                        required, docs, cases, decisions)
+    resolved, conflicts, missing = resolver.check(evidence, intent, authz)
+    if conflicts.blocking or missing.required:
+        return Clarification(conflicts.to_questions(), missing.to_questions())
+    # 必需规则不能被压缩丢弃，预算不足则分批/暂停
+    selected = context_budget.select(resolved, preserve_required=True)
+    return TaskContext(intent, schema, relations, required, selected,
+                       decisions, version=task_store.next_context_version())
+
+# 输出示例：TaskContext v3
+# schema: deposit_detail(id_type,id_code,institution_id,balance,dt)
+# rules: R1 keys=[id_type,id_code]; R2 current_balance>=10;
+#        R3 comparison=202510; R4 missing_history=0; R5 aggregate_first
+# evidence_ids: [E001,...]; unresolved_questions: []
+```
+
+### 5.3 Semantic Layer 与 SQL 双路径
+
+上游：意图与 TaskContext；下游：SQLArtifact/验证。现有 QueryIR 偏标准查询，下方 stages 是拟议扩展。无需强行用编译器处理所有复杂 SQL。
+
+```python
+def generate_sql(intent, context):
+    if context.requires_clarification:
+        return pause_for_user(context.questions)
+    if compiler.supports(intent, context.rules):
+        ir = planner.build(intent, context)
+        # 候选多阶段 IR：
+        # current: filter dt=202610; group id_type,id_code; sum(balance)
+        # previous: filter dt=202510; group id_type,id_code; sum(balance)
+        # compare: current LEFT JOIN previous by both keys; missing=0
+        # result: current>=10 AND current>previous; COUNT(*)
+        sql = compiler.compile(ir, dialect=intent["dialect"])
+        mode = "deterministic"
+    else:
+        sql = harness.generate_with_tools(intent, context, skill="complex-sql")
+        mode = "agentic"
+    return SQLArtifact(sql, mode, context.version, state="draft")
+```
+
+示例 SQL（合成表及口径，不是生产代码）：
+
+```sql
+WITH c AS (
+  SELECT id_type,id_code,SUM(balance) AS bal
+  FROM deposit_detail WHERE dt='202610' GROUP BY id_type,id_code
+), p AS (
+  SELECT id_type,id_code,SUM(balance) AS bal
+  FROM deposit_detail WHERE dt='202510' GROUP BY id_type,id_code
+)
+SELECT COUNT(*) AS positive_growth_customers
+FROM c LEFT JOIN p ON c.id_type=p.id_type AND c.id_code=p.id_code
+WHERE c.bal>=10 AND c.bal>COALESCE(p.bal,0);
+```
+
+### 5.4 MCP 与 Harness 调用链
+
+上游：Gateway/dsh 的工具请求；下游：Core、证据、审计。MCP 不负责业务计算；AuthzContext 来自认证请求，不由模型指定。
+
+```python
+@mcp.tool()
+def retrieve_context(task_id: str):
+    authz = request_security.verified_context()
+    policy.require(authz, "context.retrieve")
+    task = task_store.get_authorized(task_id, authz)
+    result = build_context(task.intent, authz)
+    safe = data_security.filter_for_model(result, task.model_environment, authz)
+    audit.record(authz.principal, task_id, "retrieve_context", safe.evidence_ids)
+    return safe.to_dict()
+
+# 模型工具输入: {"name":"retrieve_context","arguments":{"task_id":"T001"}}
+# MCP输出: {"status":"ok","context_version":3,"evidence_ids":["E001"],...}
+
+# 以下是 Harness 机制示意，实际复用 dsh；不实现第二套循环
+def runtime_loop(task, authz):
+    state = checkpoint.restore(task.id)
+    while budget.can_continue(task, state) and not task.cancelled:
+        tools = registry.allowed(authz, task)
+        response = model.generate(runtime.prepare_context(state, tools, skills))
+        state.append(response)
+        if response.tool_calls:
+            for call in response.tool_calls:
+                decision = policy.check(authz, task, call)
+                if decision.denied:
+                    state.append(denied(call))
+                    continue
+                if decision.requires_approval:
+                    return checkpoint.pause(task, state, call)
+                state.append(mcp_client.call(call))  # 服务端再授权
+        elif response.needs_clarification:
+            return checkpoint.pause(task, state, response.questions)
+        elif response.is_final:
+            artifact = parse_structured_artifact(response)
+            report = trust_gate.verify(artifact, task)
+            if report.acceptable:
+                return artifacts.save(artifact, report)
+            if not report.can_retry:
+                return checkpoint.pause_for_review(task, state, report)
+            state.append(report.feedback)
+        checkpoint.save(task, state)
+    return stop_with_status(task, state)  # 取消/超限，非完成
+```
+
+### 5.5 SQL 静态与沙箱验证
+
+上游：SQLArtifact、TaskContext、合成测试样本；下游：ValidationResult、可信成果控制。SQLGlot 仅解析/提取支持事实；不能证明业务完全正确。DuckDB 计算与隔离设施分开。
+
+```python
+def validate(artifact, context, cases):
+    ast = sqlglot_adapter.parse(artifact.sql, dialect=context.intent["dialect"])
+    facts = sql_analyzer.extract_facts(ast)
+    issues = (metadata_validator.check(facts, context.schema)
+              + safety_validator.check(ast)
+              + business_validator.check(facts, context.rules))
+    if blocking(issues):
+        return Validation("failed", issues)
+    translated = dialect_adapter.translate(artifact.sql, "maxcompute", "duckdb")
+    if translated.unsupported or not cases:
+        return Validation("not_verified", issues)
+    results = []
+    for case in cases:
+        # 实际须OS/容器隔离；参数本身不提供隔离
+        with isolated_runner.create(network=False, production_credentials=False,
+                                    memory_limit="512MB", timeout=30) as box:
+            box.load_tables(case.synthetic_tables)
+            actual = box.execute_read_only(translated.sql)
+            results.append(compare_results(actual, case.expected))
+    return Validation("passed" if all_pass(results) else "failed",
+                      issues, results, production_execution=False)
+```
+
+合成反例：A 本期甲6、乙8，同期10；B 本期20同期30；C 本期12、同期不存在。按客户汇总：A=14>10、B不增长、C=12>0；门槛10元，预期2户。用跨机构重复、空身份、边界门槛、历史缺失及多期分组等反例扩展。报告须区分静态、业务规则、模拟结果、人工审核；模拟验证通过不是生产正确性证明。
+
+### 5.6 任务队列、Worker、持久化
+
+上游：HTTP 提交及认证；下游：独立 Worker、Gateway、成果库。成熟队列优先，初期可数据库任务表；Web、Agent、模型并发分别限制。
+
+```python
+def submit(request, authz):
+    policy.require(authz, "agent.run")
+    quota.check(authz)
+    with db.transaction():
+        task = tasks.create_or_get(authz.principal, request.idempotency_key,
+                                   request.intent, status="queued")
+        outbox.enqueue_once(task.id, "task.created")
+    return {"task_id": task.id, "status": task.status}
+
+def worker(task_id):
+    lease = scheduler.claim_atomic(task_id)  # 租约、fencing token
+    if not lease:
+        return
+    try:
+        task = tasks.get(task_id)
+        authz = policy.resolve_current(task.user_id)  # 恢复时重查授权
+        tasks.mark_running(task_id, lease)
+        with resources.acquire(authz, task.budget):
+            result = harness.run_or_resume(task, authz, lease)
+        tasks.persist_result(task_id, result, lease)
+    except RetryableError as error:
+        scheduler.retry_with_limit(task_id, error, lease)
+    except Exception as error:
+        tasks.mark_failed(task_id, safe_error(error), lease)
+    finally:
+        scheduler.release(lease)
+# 生产实现补充租约续期、事务性 outbox 投递、取消、过期写入拒绝与监控
+```
+
+### 5.7 Evaluation：评估驱动开发
+
+上游：固定版本测试任务、金标准、独立合成样本；下游：研发缺陷、回归报告。案例库与保留集分离。
+
+```python
+for config in experiment_configs:
+    for case in heldout_cases:
+        for run in repeat_runs:
+            result = runner.run(case.input, config)
+            report.record(case.id, config.version, run,
+                          retrieval=check_recall(result, case),
+                          semantics=check_rules(result, case),
+                          sql=check_result_if_supported(result, case),
+                          deliverables=check_artifacts(result, case),
+                          safety=check_policy(result, case),
+                          latency=result.latency, tokens=result.tokens)
+# 错误归因：模型、检索、规则、工具、Skill、运行时或数据缺失
+# 仅根据可重复改善与安全门禁决定保留组件；不将结果反向泄漏至保留集
+```
+
+## 6. 验收、评估及变更控制
+
+| 指标 | 衡量方式 |
+|---|---|
+| Asset Recall@K / Rule Recall | 正确资产与必须规则的召回 |
+| Semantic Accuracy | 指标、维度、粒度、时间及适用范围 |
+| SQL Validity / Execution Accuracy | 静态检查、支持的模拟语义下结果对照 |
+| Diagnosis Accuracy | 真实根因、候选原因与证据区分 |
+| Task Success Rate | 成果完整、正确、可核验 |
+| Unsupported Claim Rate | 无证据结论、伪造表字段、错误可信标签 |
+| Security gates | 越权、未批准外传、生产操作及注入场景必须被阻断 |
+| Cost / Latency | Token、调用数、p50/p95、失败率及吞吐 |
+
+实验组：A 原始模型；B + Harness；C + 领域知识；D + Skill；E + 专业工具；F 完整系统。同模型同任务同评判标准，重复测量；组件交互需额外消融，分数不保证逐级提高。未实测不填成绩。P0 锁定各任务评估集及目标门槛；安全阻断是硬门禁而非平均分。
+
+每个 P 子任务：先技术研讨/源代码分析 → 方案和 ADR → 小步分支实现 → 测试、评估、截图/日志证据 → 用户评审 → 更新计划和架构状态。报告记录新增/修改文件、测试命令/实际结果、前后对比、未完成与风险、下一步。禁止只凭 README 或代码存在宣称通过。重大架构调整须项目负责人批准；不主动合并 main。常规开发可 AI 实施，核心技术须讲解原理、调用链、关键代码和测试。
+
+## 7. 当前待确认与启动条件
+
+- 试点主题、资料批准与数据边界；内网 OS、身份源、模型及硬件、并发/SLA 尚待确认。
+- 现有 0b34b7d 分支为本轮文档基线，不代表已通过真实模型验收；后续 UI 分支是否纳入须 P0 对照。
+- Qdrant、Wren AI、MetricFlow、OpenMetadata 采集模块等均为候选；正式选型须许可证、方言、依赖、离线及能力实验。
+- 当前仅提交文档。下一步 P0.1–P0.3：基线审查、环境恢复及安全审查，评审通过再开始代码实施。

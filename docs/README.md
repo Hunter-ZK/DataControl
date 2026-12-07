@@ -1,8 +1,13 @@
-# DataControl documentation · V3
+# DataControl documentation · V3 / 2.0 roadmap
 
-This directory is the P0 development baseline after the project moved from Java/Spring to Python/FastAPI.
+## DataControl 2.0（新周期，待评审）
 
-## Current product boundary
+- [项目架构基线](v2/01-architecture.md)：自主内网部署、开源模块复用、分层架构、系统治理、安全、数据契约。
+- [开发文档与 P0–P4 推进计划](v2/02-development-roadmap.md)：功能清单、组件验证、代码与数据建设、阶段任务及 Gate、伪代码和评估。
+
+2.0 文档为新的研讨及开发规划，不表示现有功能已经完成，也不改变生产 SQL 禁止执行的边界。下列 V3 文档及历史 P0–P4 保留，用于理解当前源码及迁移过程。
+
+## Current product boundary (historical V3 baseline)
 DataControl is a **read-only data asset service portal**. Its four product pillars are:
 1. asset browsing and unified asset views;
 2. asset search;
@@ -19,7 +24,7 @@ The platform does **not** currently build DataWorks/MaxCompute ingestion, asset-
 - model chain-of-thought is never exposed; UI shows activity/tool summaries only.
 - existing 9-screen prototype is an information-architecture and visual-direction reference, not a pixel-perfect implementation target.
 
-## P0 documents
+## Historical P0 documents
 - `00-project-scope.md`: scope and exclusions
 - `01-architecture.md`: system architecture and frozen boundaries
 - `02-product-requirements.md`: V3 product requirements baseline
@@ -30,7 +35,7 @@ The platform does **not** currently build DataWorks/MaxCompute ingestion, asset-
 - `07-frontend-design.md`: UI/design-system direction
 - `08-security.md`: security boundary
 - `09-development-standards.md`: coding rules
-- `10-plan.md`: P0–P4 plan
+- `10-plan.md`: historical P0–P4 plan
 - `11-acceptance.md`: P0 verification
 - `12-environment.md`: local environment
 
