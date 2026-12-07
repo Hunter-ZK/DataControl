@@ -254,7 +254,7 @@ def _sanitize_debug(value, key: str = "", depth: int = 0):
 
 
 def append_debug_event(run_id: str, event: dict):
-    """Persist a bounded developer trace event; only the admin API can read it."""
+    """Persist bounded, sanitized trace metadata; only the admin API can read it."""
     if not isinstance(event, dict) or event.get("type") != "debug_event":
         return
     event_type = str(event.get("eventType") or "unknown")[:64]

@@ -38,7 +38,7 @@ _SESSION_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 
 def _debug_capture_enabled() -> bool:
-    return os.getenv("DATACONTROL_AGENT_DEBUG_CAPTURE", "0").strip().lower() not in {"0", "false", "off", "no"}
+    return os.getenv("DATACONTROL_AGENT_DEBUG_CAPTURE", "0").strip().lower() in {"1", "true", "on", "yes"}
 
 
 def _redact_config_text(text: str) -> str:
