@@ -121,10 +121,10 @@ Windows PowerShell：
 
 ```powershell
 git fetch origin
-git worktree add ..\\DataControl-p0-validation work/p0-baseline-hardening-20261207
-Set-Location ..\\DataControl-p0-validation
-.\\scripts\\setup-dev.ps1
-.\\scripts\\verify.ps1
+git worktree add ..\DataControl-p0-validation work/p0-baseline-hardening-20261207
+Set-Location ..\DataControl-p0-validation
+.\scripts\setup-dev.ps1
+.\scripts\verify.ps1
 ```
 
 macOS/Linux：
@@ -149,8 +149,8 @@ python -m pytest -q agent/tests/test_gateway_stream.py agent/tests/test_local_qu
 完整验证会执行 Alembic 和样例数据生成。独立 worktree 已隔离原目录数据；仍建议确认新 worktree 的 `.local` 不包含需要保留的数据。单项测试可以先运行：
 
 ```powershell
-.\\.venv\\Scripts\\python.exe -m pytest -q backend/tests/test_security_config.py backend/tests/test_debug_event_sanitization.py
-.\\.venv\\Scripts\\python.exe -m pytest -q agent/tests/test_gateway_stream.py agent/tests/test_local_quick_mode.py agent/tests/test_admin_debug_config.py
+.\.venv\Scripts\python.exe -m pytest -q backend/tests/test_security_config.py backend/tests/test_debug_event_sanitization.py
+.\.venv\Scripts\python.exe -m pytest -q agent/tests/test_gateway_stream.py agent/tests/test_local_quick_mode.py agent/tests/test_admin_debug_config.py
 ```
 
 GitHub Actions 已验证相应测试通过，但用户本机的 Python、Node、PowerShell、llama.cpp 和模型凭据环境尚未验证。
