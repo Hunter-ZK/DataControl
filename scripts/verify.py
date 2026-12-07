@@ -14,11 +14,17 @@ python_steps = [
     [sys.executable, "samples/generate_demo_data.py"],
     [sys.executable, "samples/enrich_p1_data.py"],
     [sys.executable, "samples/enrich_p3_reference.py"],
+    [sys.executable, "samples/enrich_p2_realistic_corpus.py"],
+    [sys.executable, "samples/enrich_next_p1_lineage.py"],
+    [sys.executable, "samples/enrich_next_p2_semantics.py"],
     [sys.executable, "samples/rebuild_search_index.py"],
+    [sys.executable, "samples/generate_p2_question_bank.py"],
     [sys.executable, "samples/generate_p3_question_bank.py"],
+    [sys.executable, "samples/validate_p2_corpus_quality.py"],
     [sys.executable, "-m", "ruff", "check", "."],
     [sys.executable, "-m", "pytest", "-q"],
     [sys.executable, "scripts/search_benchmark.py"],
+    [sys.executable, "scripts/evaluate_metadata_retrieval.py"],
 ]
 
 for command in python_steps:

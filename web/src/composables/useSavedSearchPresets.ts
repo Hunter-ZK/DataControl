@@ -6,6 +6,7 @@ export type SearchPresetValues = {
   layer: string
   catalog: string
   status: string
+  mode?: 'literal' | 'smart'
 }
 export type SearchPreset = SearchPresetValues & {
   id: string
@@ -29,7 +30,7 @@ function normalize(x: unknown): SearchPreset | null {
     id:v.id.slice(0,100),name:v.name.trim().slice(0,36),
     q:(v.q as string).slice(0,180),type:(v.type as string).slice(0,60),
     layer:(v.layer as string).slice(0,60),catalog:(v.catalog as string).slice(0,80),
-    status:(v.status as string).slice(0,60),
+    status:(v.status as string).slice(0,60),mode:v.mode==='smart'?'smart':'literal',
     savedAt:typeof v.savedAt === 'string' ? v.savedAt : '',
   }
 }
@@ -54,7 +55,7 @@ export function useSavedSearchPresets(){
     const item:SearchPreset={
       id:same?.id || crypto.randomUUID(),name:clean,
       q:filters.q.trim(),type:filters.type,layer:filters.layer,
-      catalog:filters.catalog,status:filters.status,savedAt:new Date().toISOString(),
+      catalog:filters.catalog,status:filters.status,mode:filters.mode,savedAt:new Date().toISOString(),
     }
     persist([item,...presets.value.filter(x=>x.id!==item.id)])
   }

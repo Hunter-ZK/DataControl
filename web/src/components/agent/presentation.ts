@@ -85,6 +85,7 @@ export function displaySql(item: AgentMessage) {
 export function activityLabel(event: AgentActivity) {
   const labels: Record<string, string> = {
     plan_metric: '规划指标口径',
+    build_task_context: '构建业务上下文',
     resolve_metric: '解析指标',
     resolve_code_value: '解析标准码值',
     get_schema: '读取表结构',

@@ -30,6 +30,7 @@ LOGGER = logging.getLogger("uvicorn.error")
 MCP_TOOL_SUFFIXES = frozenset(json.loads(
     (Path(__file__).resolve().parents[2] / "tool-catalog.json").read_text(encoding="utf-8")
 )["tools"])
+_SAFE_NATIVE_TOOLS = frozenset({"todo_write", "goal", "subagent", "subagent_fork", "workflow"})
 
 _LOOPBACK_NO_PROXY = ("127.0.0.1", "localhost", "::1")
 _SESSION_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
@@ -37,7 +38,7 @@ _SESSION_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 
 def _debug_capture_enabled() -> bool:
-    return os.getenv("DATACONTROL_AGENT_DEBUG_CAPTURE", "1").strip().lower() not in {"0", "false", "off", "no"}
+    return os.getenv("DATACONTROL_AGENT_DEBUG_CAPTURE", "0").strip().lower() in {"1", "true", "on", "yes"}
 
 
 def _redact_config_text(text: str) -> str:
@@ -63,6 +64,40 @@ def _with_loopback_no_proxy(env: dict[str, str]) -> dict[str, str]:
 
 def _tool_suffix(name: str) -> str:
     return name.rsplit("__", 1)[-1]
+
+
+def _debug_event_summary(event: dict[str, Any]) -> dict[str, Any]:
+    """Project a Harness event to metadata only; never persist prompts or payloads."""
+    event_type = str(event.get("type") or "unknown")[:64]
+    summary: dict[str, Any] = {"type": event_type, "contentCaptured": False}
+    role = str(event.get("role") or "").lower()
+    if role in {"assistant", "user", "tool", "system", "developer"}:
+        summary["role"] = role
+    channel = str(event.get("channel") or event.get("kind") or "").lower()
+    if channel in {"analysis", "final", "answer", "commentary", "tool", "notification"}:
+        summary["channel"] = channel
+    call_id = event.get("callId")
+    if isinstance(call_id, str) and re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", call_id):
+        summary["callId"] = call_id
+    if event_type == "tool_call":
+        suffix = _tool_suffix(str(event.get("tool") or ""))
+        summary["tool"] = suffix if suffix in MCP_TOOL_SUFFIXES or suffix in _SAFE_NATIVE_TOOLS else "harness_tool"
+    elif event_type == "tool_result":
+        status = event.get("status")
+        summary["status"] = status if isinstance(status, str) and status in {"completed", "error", "failed", "success"} else "unknown"
+    elif event_type == "status":
+        phase = event.get("phase")
+        if isinstance(phase, str) and phase in {"turn_start", "turn_end", "tool_start", "tool_end", "message_start", "message_end"}:
+            summary["phase"] = phase
+        reason = event.get("reason")
+        if isinstance(reason, str) and reason in {"completed", "failed", "cancelled", "timeout", "error", "stop", "length"}:
+            summary["reason"] = reason
+        turn = event.get("turn")
+        if isinstance(turn, int) and 0 <= turn <= 10000:
+            summary["turn"] = turn
+    elif event_type == "session":
+        summary["sessionId"] = "[SERVER-OWNED]"
+    return summary
 
 
 def _safe_session_id(session_id: str) -> str:
@@ -221,6 +256,7 @@ def parse_event_stream(stdout: str) -> dict[str, Any]:
     period: dict[str, str] | None = None
     caliber: str | None = None
     warnings: list[str] = []
+    context_summary: dict[str, Any] | None = None
     clarification: dict[str, Any] | None = None
     semantic_plan: dict[str, Any] | None = None
     semantic_validation: dict[str, Any] | None = None
@@ -367,6 +403,26 @@ def parse_event_stream(stdout: str) -> dict[str, Any]:
                                 ],
                             }
                         )
+                elif tool == "build_task_context":
+                    context_summary = {
+                        "contextId": result.get("contextId"),
+                        "status": result.get("status"),
+                        "sourceCallId": call_id,
+                        "tableCount": len(result.get("tables", [])),
+                        "metricCount": len(result.get("metrics", [])),
+                        "lineageCount": len(result.get("lineage", [])),
+                        "blockingGaps": [
+                            {key: gap.get(key) for key in ("code", "subject", "message")}
+                            for gap in result.get("blockingGaps", [])[:12] if isinstance(gap, dict)
+                        ],
+                    }
+                    for row in result.get("tables", [])[:5]:
+                        if isinstance(row, dict) and row.get("assetId"):
+                            assets.append({"assetId": row["assetId"], "assetType": "TABLE",
+                                           "title": row.get("title") or row.get("tableName"),
+                                           "technicalName": row.get("tableName"), "sourceCallId": call_id})
+                    for warning in result.get("warnings", [])[:12]:
+                        warnings.append(str(warning))
                 elif tool == "search_assets":
                     for row in result.get("assets", [])[:40] if isinstance(result.get("assets"), list) else []:
                         if isinstance(row, dict) and row.get("assetId") and row.get("assetType"):
@@ -440,6 +496,7 @@ def parse_event_stream(stdout: str) -> dict[str, Any]:
         "semanticValidation": semantic_validation,
         "evidence": {
             "metrics": _dedupe_dicts(metrics, "code"),
+            "taskContext": context_summary,
             "assets": _dedupe_dicts(assets, "assetId"),
             "datasets": _dedupe_dicts(datasets, "tableName"),
             "codeValues": code_values,
@@ -704,7 +761,7 @@ class HeadlessHarnessRunner:
         lines: list[str] = []
         trace_started = time.monotonic()
         tool_labels: dict[str, str] = {}
-        safe_native = {"todo_write", "goal", "subagent", "subagent_fork", "workflow"}
+        safe_native = _SAFE_NATIVE_TOOLS
         while True:
             raw = await stream.readline()
             if not raw:
@@ -719,37 +776,21 @@ class HeadlessHarnessRunner:
                         "type": "debug_event", "source": "dsh_stdout",
                         "eventType": "unparsed_stdout",
                         "payload": {"elapsedMs": int((time.monotonic() - trace_started) * 1000),
-                                    "text": line.rstrip("\r\n")},
+                                    "lineLength": len(line.rstrip("\r\n")),
+                            "contentCaptured": False},
                     })
                 continue
             if not isinstance(event, dict):
                 continue
             event_type = event.get("type")
             if on_activity and _debug_capture_enabled():
-                private_types = {"thinking", "reasoning", "chain_of_thought", "cot", "analysis"}
-                channel = str(event.get("channel") or event.get("kind") or "").lower()
-                role = str(event.get("role") or "").lower()
-                is_private = str(event_type or "").lower() in private_types or channel in private_types
-                is_intermediate_assistant_text = (
-                    role == "assistant"
-                    and str(event_type or "").lower() in {"message", "assistant_message", "model_output", "text_delta"}
-                    and channel not in {"final", "answer"}
-                )
-                if is_private or is_intermediate_assistant_text:
-                    payload = {
-                        "type": event_type, "channel": channel or None, "role": role or None,
-                        "contentCaptured": False,
-                        "note": "private reasoning or intermediate assistant text is not captured",
-                    }
-                elif event_type == "session":
-                    payload = {"type": "session", "sessionId": "[SERVER-OWNED]"}
-                else:
-                    payload = event
                 on_activity({
                     "type": "debug_event", "source": "dsh_jsonl",
-                    "eventType": str(event_type or "unknown"),
-                    "payload": {"elapsedMs": int((time.monotonic() - trace_started) * 1000),
-                                "event": payload},
+                    "eventType": str(event_type or "unknown")[:64],
+                    "payload": {
+                        "elapsedMs": int((time.monotonic() - trace_started) * 1000),
+                        "event": _debug_event_summary(event),
+                    },
                 })
             # Never stream user questions, raw tool payloads, SQL, or hidden reasoning.
             # Only known Agent3 tool identities and validated statuses are UI activity.
@@ -798,7 +839,7 @@ class HeadlessHarnessRunner:
             snapshot_files = [
                 {
                     key: item[key]
-                    for key in ("label", "kind", "path", "exists", "activeForRequest", "sha256", "content", "truncated")
+                    for key in ("label", "kind", "path", "exists", "activeForRequest", "sha256", "bytes")
                     if key in item
                 }
                 for item in current_config["files"]
@@ -812,7 +853,7 @@ class HeadlessHarnessRunner:
                     "provider": current_config["provider"],
                     "model": current_config["model"],
                     "timeoutSeconds": self.timeout_seconds, "sessionResumed": bool(session_id),
-                    "questionSentToHarness": question,
+                    "questionCaptured": False,
                     "effectiveConfigSnapshot": {
                         "profile": current_config["profile"],
                         "provider": current_config["provider"],
@@ -820,7 +861,7 @@ class HeadlessHarnessRunner:
                         "captureEnabled": current_config["captureEnabled"],
                         "files": snapshot_files,
                     },
-                    "note": "该问题文本通过 stdin 发送给 dsh；底层 Provider HTTP 请求体由 Harness 管理。",
+                    "note": "Question text and model payloads are excluded from persisted debug traces.",
                 },
             })
         LOGGER.info("[Agent:%s] START session=%s", request_id, "resume" if session_id else "new")
@@ -879,11 +920,15 @@ class HeadlessHarnessRunner:
         if on_activity and _debug_capture_enabled() and stderr_text.strip():
             on_activity({
                 "type": "debug_event", "source": "dsh_stderr", "eventType": "stderr",
-                "payload": {"text": stderr_text[-64_000:]},
+                "payload": {
+                    "lineCount": len(stderr_text.splitlines()),
+                    "byteLength": len(stderr_text.encode("utf-8", errors="replace")),
+                    "contentCaptured": False,
+                },
             })
         if process.returncode != 0:
             LOGGER.error("[Agent:%s] ERROR exit_code=%d elapsed=%.1fs", request_id, process.returncode, time.monotonic() - started)
-            detail = stderr_text.strip()[-1600:] or "dsh exited without diagnostics"
+            detail = "stderr was produced" if stderr_text.strip() else "no stderr diagnostics"
             raise HarnessRunError(f"dsh exited with code {process.returncode}: {detail}")
         try:
             result = parse_event_stream(stdout_text)

@@ -41,7 +41,7 @@ def test_live_activity_projects_only_allowlisted_tool_and_status(monkeypatch):
     assert secret not in json.dumps(seen)
 
 
-def test_debug_trace_captures_tool_payloads_but_not_private_reasoning(monkeypatch):
+def test_debug_trace_captures_only_sanitized_event_metadata(monkeypatch):
     monkeypatch.setenv("DATACONTROL_AGENT_DEBUG_CAPTURE", "1")
     secret = "trace-input-value"
     seen: list[dict] = []
@@ -53,8 +53,8 @@ def test_debug_trace_captures_tool_payloads_but_not_private_reasoning(monkeypatc
             {"type": "tool_call", "callId": "a1", "tool": "mcp__agent3__resolve_metric",
              "input": {"metric_id": "loan_balance", "query": secret}},
             {"type": "tool_result", "callId": "a1", "status": "completed",
-             "result": {"metric": "loan_balance"}},
-            {"type": "final", "text": "Final answer"},
+             "result": {"metric": "loan_balance", "answer": secret}},
+            {"type": "final", "text": "Final answer containing private business details"},
         ]
         reader.feed_data(("\n".join(json.dumps(x) for x in items) + "\n").encode())
         reader.feed_eof()
@@ -63,12 +63,32 @@ def test_debug_trace_captures_tool_payloads_but_not_private_reasoning(monkeypatc
     raw = asyncio.run(collect())
     debug = [item for item in seen if item.get("type") == "debug_event"]
     assert [item["eventType"] for item in debug] == ["thinking", "tool_call", "tool_result", "final"]
-    assert secret in json.dumps(debug)
-    assert "do not persist hidden reasoning" not in json.dumps(debug)
-    assert "contentCaptured" in json.dumps(debug)
-    assert "Final answer" in raw
+    serialized = json.dumps(debug)
+    assert secret not in serialized
+    assert "do not persist hidden reasoning" not in serialized
+    assert "Final answer containing private business details" not in serialized
+    assert "contentCaptured" in serialized
+    tool_call = next(item for item in debug if item["eventType"] == "tool_call")
+    assert tool_call["payload"]["event"]["tool"] == "resolve_metric"
+    assert "input" not in tool_call["payload"]["event"]
+    assert "Final answer containing private business details" in raw
 
 
+def test_unparsed_stdout_is_not_captured_in_debug_trace(monkeypatch):
+    monkeypatch.setenv("DATACONTROL_AGENT_DEBUG_CAPTURE", "1")
+    secret = "unparsed-private-output"
+    seen: list[dict] = []
+
+    async def collect():
+        reader = asyncio.StreamReader()
+        reader.feed_data((secret + "\n").encode())
+        reader.feed_eof()
+        return await HeadlessHarnessRunner()._capture_trace(reader, "debug-id", seen.append)
+
+    asyncio.run(collect())
+    assert secret not in json.dumps(seen)
+    debug = next(item for item in seen if item.get("eventType") == "unparsed_stdout")
+    assert debug["payload"]["contentCaptured"] is False
 def test_cancel_endpoint_cancels_server_task():
     # Direct route function uses runtime UUID parsing only on HTTP boundary.
     from uuid import UUID

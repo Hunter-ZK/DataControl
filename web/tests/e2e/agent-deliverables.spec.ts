@@ -10,7 +10,7 @@ test('long task outputs open in a separate real-results workspace', async ({ pag
       {role:'assistant',text:'已生成用于人工审核的 SQL 草案，不执行生产任务。',
         sql:"SELECT region_code, SUM(loan_balance) AS balance FROM dw.dws_loan WHERE dt = '${dt}' GROUP BY region_code",
         validationState:'passed',validation:{valid:true,operation:'query',issues:[]},
-        evidence:{assets:[{assetId:'DS1',assetType:'TABLE',title:'贷款汇总',technicalName:'dw.dws_loan'}]},
+        evidence:{assets:[{assetId:'DS1',assetType:'TABLE',title:'贷款汇总',technicalName:'dw.dws_loan'}],taskContext:{contextId:'fixture',status:'assembled',tableCount:1,metricCount:1,lineageCount:2,blockingGaps:[]}},
         events:[{type:'tool_call',callId:'t1',tool:'compile_query'},
           {type:'tool_result',callId:'t1',tool:'compile_query',status:'success'}],
         durationMs:1200,toolCallCount:1},
@@ -36,6 +36,8 @@ test('long task outputs open in a separate real-results workspace', async ({ pag
   await expect(workspace).toContainText('SELECT region_code')
   await workspace.getByRole('button',{name:'依据'}).click()
   await expect(workspace).toContainText('贷款汇总')
+  await expect(workspace).toContainText('业务上下文')
+  await expect(workspace).toContainText('1 张表 · 1 个指标 · 2 条血缘')
   await workspace.getByRole('button',{name:'任务记录'}).click()
   await expect(workspace).toContainText('编译语义查询')
   await workspace.getByRole('button',{name:'关闭成果工作区'}).click()

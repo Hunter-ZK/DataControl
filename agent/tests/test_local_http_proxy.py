@@ -94,7 +94,9 @@ def test_dsh_child_env_preserves_external_proxy_and_bypasses_loopback():
 
 def test_mock_transport_remains_supported_for_portal_provider():
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"code": "OK", "data": []})
+        assert request.url.path.endswith("/tables/page")
+        assert request.url.params["offset"] == "0"
+        return httpx.Response(200, json={"code": "OK", "data": {"items": [], "total": 0}})
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
     provider = PortalMetadataProvider("http://portal/api/v1", client=client)

@@ -3,6 +3,7 @@
   "tools": [
     "search_tables",
     "search_assets",
+    "build_task_context",
     "get_asset",
     "find_references",
     "get_lineage_summary",

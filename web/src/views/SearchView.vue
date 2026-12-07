@@ -16,8 +16,13 @@
           </button>
         </div>
       </div>
+      <div class="retrieval-mode" role="group" aria-label="检索方式">
+        <button :class="{active:mode==='literal'}" @click="changeMode('literal')">关键词检索</button>
+        <button :class="{active:mode==='smart'}" @click="changeMode('smart')"><Sparkles :size="14"/> 智能检索</button>
+        <span v-if="mode==='smart'">{{vectorHint}}</span>
+      </div>
       <div class="search-actions"><div v-if="q.trim()" class="query-meta"><span>关键词</span>
-        <b v-for="term in terms" :key="term">{{term}}</b><span v-if="total">匹配 {{total}} 项</span>
+        <b v-for="term in terms" :key="term">{{term}}</b><span v-if="total">{{mode==='smart'?'候选':'匹配'}} {{total}} 项</span>
       </div><div v-else class="query-meta"><span>支持按业务词、字段技术名、标准编码检索</span></div>
       <button @click="askAgent"><Sparkles :size="17"/>让 DataAgent 解释相关资产 <ArrowRight :size="16"/></button></div>
     </section>
@@ -92,6 +97,7 @@
                 <div class="asset-heading-block"><div class="asset-headline"><h4 v-html="safeMarkHtml(item.titleHighlight||item.title)"/>
                   <span v-if="item.layerCode" class="layer-tag" :data-layer="item.layerCode">{{item.layerCode}}</span>
                   <span v-if="item.status" class="status-tag">{{statusText(item.status)}}</span>
+                  <span v-if="mode==='smart' && item.matchReasons?.length" class="retrieval-tag">{{matchLabel(item.matchReasons)}}</span>
                 </div>
                 <code class="asset-tech" v-html="safeMarkHtml(item.technicalNameHighlight||item.technicalName)"/></div>
                 <div class="asset-definition" v-if="!compactResults">
@@ -134,7 +140,7 @@ const filtersOpen = ref(false)
 const compactResults = ref(false)
 const { presets, save: saveSearchPreset, remove: removeSearchPreset } = useSavedSearchPresets()
 function currentPresetValues() {
-  return {q:q.value,type:type.value,layer:layer.value,catalog:catalog.value,status:status.value}
+  return {q:q.value,type:type.value,layer:layer.value,catalog:catalog.value,status:status.value,mode:mode.value}
 }
 async function savePreset(){
   const values=currentPresetValues()
@@ -153,7 +159,7 @@ async function savePreset(){
   }catch(error){if(error instanceof Error && !['cancel','close'].includes(error.message))ElMessage.warning(error.message)}
 }
 function applyPreset(preset:SearchPreset){
-  q.value=preset.q;type.value=preset.type;layer.value=preset.layer;catalog.value=preset.catalog;status.value=preset.status
+  q.value=preset.q;type.value=preset.type;layer.value=preset.layer;catalog.value=preset.catalog;status.value=preset.status;mode.value=preset.mode==='smart'?'smart':'literal'
   filtersOpen.value=false
   offset.value=0
   if(q.value.trim())runSearch(true)
@@ -189,6 +195,12 @@ const FilterGroup = defineComponent({
 const route = useRoute()
 const router = useRouter()
 const q = ref(String(route.query.q || ''))
+const mode = ref<'literal'|'smart'>(route.query.mode==='smart'?'smart':'literal')
+const vectorStatus = ref('not_requested')
+const vectorHint = computed(()=> vectorStatus.value==='ready'?'本地向量 + 文字召回':vectorStatus.value==='not_requested'?'扩展文字与字段匹配；本地向量按配置启用':'文字增强 · 本地向量未启用或不可用')
+function matchLabel(reasons:string[]){return reasons.includes('exact')?'精确匹配':reasons.includes('vector')?'向量召回':reasons.includes('field')?'字段关联':reasons.includes('literal')?'关键词匹配':'片段匹配'}
+function changeMode(value:'literal'|'smart'){if(mode.value===value)return;mode.value=value;vectorStatus.value='not_requested';if(q.value.trim())runSearch(true)}
+let searchSeq=0
 const type = ref(String(route.query.type || ''))
 const layer = ref(String(route.query.layer || ''))
 const catalog = ref(String(route.query.catalog || ''))
@@ -227,10 +239,12 @@ async function runSearch(reset = false) {
   const value = q.value.trim()
   if (!value) return
   if (reset) offset.value = 0
+  const seq = ++searchSeq
   loading.value = true
   showSuggestions.value = false
   try {
     const result = await assetApi.search(value, {
+      mode: mode.value,
       asset_type: type.value ? [type.value] : undefined,
       layer: layer.value || undefined,
       catalog: catalog.value || undefined,
@@ -238,12 +252,15 @@ async function runSearch(reset = false) {
       offset: offset.value,
       limit: pageSize,
     })
+    if(seq!==searchSeq)return
+    vectorStatus.value=result.vectorStatus||'not_requested'
     rows.value = result.items
     total.value = result.total
     facets.value = result.facets
     await activityApi.recordSearch(value)
-    await router.replace({ query: { q: value, ...(type.value?{type:type.value}:{}), ...(layer.value?{layer:layer.value}:{}), ...(catalog.value?{catalog:catalog.value}:{}), ...(status.value?{status:status.value}:{}), ...(offset.value?{offset:String(offset.value)}:{}) } })
-  } finally { loading.value = false }
+    if(seq!==searchSeq)return
+    await router.replace({ query: { q: value, ...(mode.value==='smart'?{mode:'smart'}:{}), ...(type.value?{type:type.value}:{}), ...(layer.value?{layer:layer.value}:{}), ...(catalog.value?{catalog:catalog.value}:{}), ...(status.value?{status:status.value}:{}), ...(offset.value?{offset:String(offset.value)}:{}) } })
+  } finally { if(seq===searchSeq)loading.value = false }
 }
 
 async function loadSuggestions() {
@@ -284,6 +301,11 @@ onMounted(async() => {try{catalogEntries.value=await assetApi.catalogs() as Cata
 .suggestions button span:nth-child(2){flex:1;min-width:0;display:grid;gap:3px}
 .suggestions b{font-size:14px;color:#243b5d}
 .suggestions code{font:12px var(--dc-mono);color:#7286a3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.retrieval-mode{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:12px 3px 0;position:relative;z-index:1}
+.retrieval-mode button{display:inline-flex;align-items:center;gap:4px;padding:6px 10px;border:1px solid #cbdffa;background:white;border-radius:7px;color:#617a99;font-size:12px;cursor:pointer}
+.retrieval-mode button.active{background:#e4efff;border-color:#a8c7f1;color:#285fc6;font-weight:700}
+.retrieval-mode>span{color:#6e84a2;font-size:12px}
+.retrieval-tag{font-size:11px;color:#3569a8;background:#edf4ff;padding:3px 6px;border-radius:5px}
 .search-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 3px 0;position:relative;z-index:1}
 .query-meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap;color:#6e84a2;font-size:13px}
 .query-meta b{background:#e4efff;border:1px solid #cbdffa;color:#2a66cd;border-radius:8px;padding:5px 9px;font-size:13px}

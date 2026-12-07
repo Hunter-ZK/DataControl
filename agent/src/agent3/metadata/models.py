@@ -20,6 +20,8 @@ class ColumnMetadata:
     sensitive: bool = False
     code_table_no: str = ""
     standard_no: str = ""
+    cn_name: str = ""
+    asset_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +32,9 @@ class TableMetadata:
     partition_fields: tuple[str, ...] = ()
     row_count_estimate: int | None = None
     aliases: tuple[str, ...] = ()
+    asset_id: str = ""
+    grain: str = ""
+    status: str = ""
 
     def column(self, name: str) -> ColumnMetadata | None:
         folded = name.casefold()

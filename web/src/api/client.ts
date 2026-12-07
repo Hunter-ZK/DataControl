@@ -57,6 +57,8 @@ export interface SearchItem {
   technicalNameHighlight: string
   snippet: string
   score: number
+  matchReasons?: string[]
+  matchedTerms?: string[]
   catalogCode?: string | null
   layerCode?: string | null
   status?: string | null
@@ -65,6 +67,8 @@ export interface SearchItem {
 
 export interface SearchResponse {
   query: string
+  retrievalMode?: 'literal' | 'smart'
+  vectorStatus?: string
   total: number
   offset: number
   limit: number
@@ -320,6 +324,7 @@ export interface AgentDatasetEvidence {
 }
 
 export interface AgentEvidence {
+  taskContext?: { contextId?: string; status: string; sourceCallId?: string; tableCount: number; metricCount: number; lineageCount: number; blockingGaps: Array<{code: string; subject?: string; message: string}> } | null
   assets?: Array<{ assetId: string; assetType: string; title: string; technicalName?: string; sourceCallId?: string }>
   metrics?: AgentMetricEvidence[]
   datasets?: AgentDatasetEvidence[]

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
@@ -11,7 +13,8 @@ router = APIRouter(prefix="/api/v1/search", tags=["search"])
 
 @router.get("")
 def search(
-    q: str = Query(min_length=1),
+    q: str = Query(min_length=1, max_length=500),
+    mode: Literal["literal", "smart"] = "literal",
     asset_type: list[str] | None = Query(default=None),
     catalog: str | None = None,
     layer: str | None = None,
@@ -28,6 +31,7 @@ def search(
         status=status,
         offset=offset,
         limit=limit,
+        mode=mode,
     )
     return {"code": "OK", "data": data}
 

@@ -53,7 +53,9 @@ def test_quick_returns_bounded_text_without_tools(monkeypatch):
     assert result["events"] == []
     assert result["sessionId"] is None
     assert result["sqlExecuted"] is False
-    assert any(a.get("eventType") == "run_start" for a in activities)
+    start_event = next(a for a in activities if a.get("eventType") == "run_start")
+    assert start_event["payload"]["questionCaptured"] is False
+    assert "如何写需求说明？" not in json.dumps(activities)
 
 
 
@@ -109,6 +111,7 @@ def test_quick_rejects_provider_session_and_invalid_output_limit():
 
 
 def test_quick_empty_reasoning_response_is_not_fabricated(monkeypatch):
+    monkeypatch.setenv("DATACONTROL_AGENT_DEBUG_CAPTURE", "1")
     original = httpx.AsyncClient
     def client(*args, **kwargs):
         transport = httpx.MockTransport(lambda _: httpx.Response(

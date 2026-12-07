@@ -5,8 +5,9 @@ from collections import Counter
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.app.db.models import Column, Dataset, Metric
+from backend.app.db.models import CodeTable, Column, DataStandard, Dataset, Metric, StatisticalSystem, WordRoot
 from backend.app.search.engine import SearchEngine
+from backend.app.search.smart import SmartSearch
 
 
 class SearchService:
@@ -14,7 +15,7 @@ class SearchService:
         self.db = db
         self.engine = SearchEngine()
 
-    def _enrich(self, rows: list[dict]) -> list[dict]:
+    def _enrich(self, rows: list[dict], *, require_current: bool = False) -> list[dict]:
         table_ids = {row["asset_id"] for row in rows if row["asset_type"] == "TABLE"}
         column_ids = {row["asset_id"] for row in rows if row["asset_type"] == "COLUMN"}
         metric_ids = {row["asset_id"] for row in rows if row["asset_type"] == "METRIC"}
@@ -41,8 +42,21 @@ class SearchService:
         )
         dataset_map = {item.asset_id: item for item in datasets}
 
+        current: dict[str, set[str]] = {
+            "TABLE": set(dataset_map), "COLUMN": set(column_map), "METRIC": set(metric_map),
+        }
+        if require_current:
+            for kind, model in (("CODE_TABLE", CodeTable), ("STANDARD", DataStandard),
+                                ("WORD_ROOT", WordRoot), ("STAT_SYSTEM", StatisticalSystem)):
+                ids = {row["asset_id"] for row in rows if row["asset_type"] == kind}
+                current[kind] = set(self.db.execute(
+                    select(model.asset_id).where(model.asset_id.in_(ids))
+                ).scalars()) if ids else set()
+
         enriched: list[dict] = []
         for row in rows:
+            if require_current and row["asset_id"] not in current.get(row["asset_type"], set()):
+                continue
             asset_type = row["asset_type"]
             context = {
                 "assetId": row["asset_id"],
@@ -53,6 +67,8 @@ class SearchService:
                 "technicalNameHighlight": row.get("technical_name_hl") or row["technical_name"],
                 "snippet": row.get("snippet") or "",
                 "score": row.get("score", 0),
+                "matchReasons": row.get("match_reasons", []),
+                "matchedTerms": row.get("matched_terms", []),
                 "catalogCode": None,
                 "layerCode": None,
                 "status": None,
@@ -119,12 +135,16 @@ class SearchService:
         status: str | None = None,
         offset: int = 0,
         limit: int = 20,
+        mode: str = "literal",
     ) -> dict:
         # Retrieve the complete literal match set so total/facets are exact. The
         # index handles textual narrowing/ranking; metadata filters stay grounded
         # in relational facts and are applied after one batched enrichment pass.
-        raw = self.engine.search(query, limit=None)
-        enriched = self._enrich(raw)
+        if mode == "smart":
+            raw, vector_status = SmartSearch(self.engine).search(query)
+        else:
+            raw, vector_status = self.engine.search(query, limit=None), "not_requested"
+        enriched = self._enrich(raw, require_current=mode == "smart")
         type_filter = set(asset_types) if asset_types else None
 
         type_scope = [
@@ -173,6 +193,8 @@ class SearchService:
 
         return {
             "query": query,
+            "retrievalMode": mode,
+            "vectorStatus": vector_status,
             "total": len(filtered),
             "offset": offset,
             "limit": limit,

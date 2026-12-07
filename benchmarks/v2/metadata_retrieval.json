@@ -1,0 +1,403 @@
+{
+  "schema_version": 1,
+  "description": "完全人工构建的元数据检索小语料；validation 为候选保留分组，题目与实现同轮生成，非独立盲测。",
+  "assets": [
+    {
+      "asset_id": "T01",
+      "asset_type": "TABLE",
+      "title": "个人客户身份信息",
+      "technical_name": "demo.dim_customer",
+      "body": "个人客户主体；身份识别与证件信息"
+    },
+    {
+      "asset_id": "T02",
+      "asset_type": "TABLE",
+      "title": "存款账户明细",
+      "technical_name": "demo.deposit_account",
+      "body": "账户与月度统计期粒度；客户账户余额"
+    },
+    {
+      "asset_id": "T03",
+      "asset_type": "TABLE",
+      "title": "贷款合同明细",
+      "technical_name": "demo.loan_contract",
+      "body": "合同与月度统计期粒度；贷款本金"
+    },
+    {
+      "asset_id": "T04",
+      "asset_type": "TABLE",
+      "title": "金融机构维度",
+      "technical_name": "demo.dim_institution",
+      "body": "机构归属行政区划"
+    },
+    {
+      "asset_id": "T05",
+      "asset_type": "TABLE",
+      "title": "账户生命周期信息",
+      "technical_name": "demo.account_lifecycle",
+      "body": "账户状态和生命周期"
+    },
+    {
+      "asset_id": "T06",
+      "asset_type": "TABLE",
+      "title": "支付流水示例",
+      "technical_name": "demo.payment_event",
+      "body": "交易级支付发生额"
+    },
+    {
+      "asset_id": "C01",
+      "asset_type": "COLUMN",
+      "title": "证件类型",
+      "technical_name": "demo.dim_customer.id_type",
+      "body": "身份凭证类别"
+    },
+    {
+      "asset_id": "C02",
+      "asset_type": "COLUMN",
+      "title": "证件代码",
+      "technical_name": "demo.dim_customer.id_code",
+      "body": "证件号码"
+    },
+    {
+      "asset_id": "C03",
+      "asset_type": "COLUMN",
+      "title": "客户编号",
+      "technical_name": "demo.dim_customer.customer_id",
+      "body": "虚拟客户标识"
+    },
+    {
+      "asset_id": "C04",
+      "asset_type": "COLUMN",
+      "title": "存款产品类型",
+      "technical_name": "demo.deposit_account.product_type",
+      "body": "活期与定期"
+    },
+    {
+      "asset_id": "C05",
+      "asset_type": "COLUMN",
+      "title": "存款余额金额",
+      "technical_name": "demo.deposit_account.balance",
+      "body": "账户期末金额"
+    },
+    {
+      "asset_id": "C06",
+      "asset_type": "COLUMN",
+      "title": "数据日期",
+      "technical_name": "demo.deposit_account.dt",
+      "body": "统计期 YYYYMM"
+    },
+    {
+      "asset_id": "C07",
+      "asset_type": "COLUMN",
+      "title": "贷款合同号",
+      "technical_name": "demo.loan_contract.contract_id",
+      "body": "借款合同唯一编号"
+    },
+    {
+      "asset_id": "C08",
+      "asset_type": "COLUMN",
+      "title": "贷款产品类型",
+      "technical_name": "demo.loan_contract.loan_type",
+      "body": "合同产品分类"
+    },
+    {
+      "asset_id": "C09",
+      "asset_type": "COLUMN",
+      "title": "贷款本金余额金额",
+      "technical_name": "demo.loan_contract.principal",
+      "body": "合同期末本金余额"
+    },
+    {
+      "asset_id": "C10",
+      "asset_type": "COLUMN",
+      "title": "数据日期",
+      "technical_name": "demo.loan_contract.dt",
+      "body": "统计期 YYYYMM"
+    },
+    {
+      "asset_id": "C11",
+      "asset_type": "COLUMN",
+      "title": "机构代码",
+      "technical_name": "demo.dim_institution.org_code",
+      "body": "机构唯一编码"
+    },
+    {
+      "asset_id": "C12",
+      "asset_type": "COLUMN",
+      "title": "机构所在地区",
+      "technical_name": "demo.dim_institution.region_code",
+      "body": "行政区域"
+    },
+    {
+      "asset_id": "C13",
+      "asset_type": "COLUMN",
+      "title": "开户日期",
+      "technical_name": "demo.account_lifecycle.open_date",
+      "body": "账户开立日"
+    },
+    {
+      "asset_id": "C14",
+      "asset_type": "COLUMN",
+      "title": "销户日期",
+      "technical_name": "demo.account_lifecycle.close_date",
+      "body": "账户关闭日"
+    },
+    {
+      "asset_id": "M01",
+      "asset_type": "METRIC",
+      "title": "各项存款余额",
+      "technical_name": "deposit_balance",
+      "body": "期末快照余额不能跨月累加；按统计期汇总"
+    },
+    {
+      "asset_id": "M02",
+      "asset_type": "METRIC",
+      "title": "各项贷款余额",
+      "technical_name": "loan_balance",
+      "body": "期末快照余额不能跨月累加；按统计期汇总"
+    },
+    {
+      "asset_id": "M03",
+      "asset_type": "METRIC",
+      "title": "存款客户数量",
+      "technical_name": "deposit_customer_count",
+      "body": "按客户粒度去重统计客户数量；不能按账户计数"
+    },
+    {
+      "asset_id": "M04",
+      "asset_type": "METRIC",
+      "title": "支付交易金额",
+      "technical_name": "payment_amount",
+      "body": "期间发生额可按月累加"
+    },
+    {
+      "asset_id": "K01",
+      "asset_type": "CODE_TABLE",
+      "title": "行政区划",
+      "technical_name": "CD_REGION",
+      "body": "地区编码与名称"
+    },
+    {
+      "asset_id": "K02",
+      "asset_type": "CODE_TABLE",
+      "title": "币种分类",
+      "technical_name": "CD_CURRENCY",
+      "body": "人民币 外币 币种代码"
+    },
+    {
+      "asset_id": "S01",
+      "asset_type": "STANDARD",
+      "title": "金额标准",
+      "technical_name": "STD_AMOUNT",
+      "body": "金额以元表示"
+    },
+    {
+      "asset_id": "W01",
+      "asset_type": "WORD_ROOT",
+      "title": "客户",
+      "technical_name": "cust",
+      "body": "customer 客户 主体"
+    }
+  ],
+  "cases": [
+    {
+      "id": "R01",
+      "split": "development",
+      "question": "demo.dim_customer",
+      "asset_type": "TABLE",
+      "expected": [
+        "T01"
+      ],
+      "kind": "exact"
+    },
+    {
+      "id": "R02",
+      "split": "development",
+      "question": "贷款余额",
+      "asset_type": "METRIC",
+      "expected": [
+        "M02"
+      ],
+      "kind": "literal"
+    },
+    {
+      "id": "R03",
+      "split": "development",
+      "question": "行政区划",
+      "asset_type": "CODE_TABLE",
+      "expected": [
+        "K01"
+      ],
+      "kind": "exact"
+    },
+    {
+      "id": "R04",
+      "split": "development",
+      "question": "证件类型和证件代码",
+      "asset_type": "TABLE",
+      "expected": [
+        "T01"
+      ],
+      "kind": "field"
+    },
+    {
+      "id": "R05",
+      "split": "development",
+      "question": "存款账户的产品类型与余额金额",
+      "asset_type": "TABLE",
+      "expected": [
+        "T02"
+      ],
+      "kind": "field"
+    },
+    {
+      "id": "R06",
+      "split": "development",
+      "question": "借款合同和贷款本金余额",
+      "asset_type": "TABLE",
+      "expected": [
+        "T03"
+      ],
+      "kind": "field"
+    },
+    {
+      "id": "R07",
+      "split": "development",
+      "question": "机构代码 机构所在地区",
+      "asset_type": "TABLE",
+      "expected": [
+        "T04"
+      ],
+      "kind": "field"
+    },
+    {
+      "id": "R08",
+      "split": "development",
+      "question": "按客户粒度去重统计客户数量",
+      "asset_type": "METRIC",
+      "expected": [
+        "M03"
+      ],
+      "kind": "literal"
+    },
+    {
+      "id": "R09",
+      "split": "development",
+      "question": "上一期存款余额和本期存款余额",
+      "asset_type": "METRIC",
+      "expected": [
+        "M01"
+      ],
+      "kind": "phrase"
+    },
+    {
+      "id": "R10",
+      "split": "development",
+      "question": "人民币外币代码",
+      "asset_type": "CODE_TABLE",
+      "expected": [
+        "K02"
+      ],
+      "kind": "phrase"
+    },
+    {
+      "id": "R11",
+      "split": "development",
+      "question": "数据日期和余额字段",
+      "asset_type": "TABLE",
+      "expected": [
+        "T02",
+        "T03"
+      ],
+      "kind": "field"
+    },
+    {
+      "id": "R12",
+      "split": "development",
+      "question": "天气预报台风",
+      "asset_type": null,
+      "expected": [],
+      "kind": "negative"
+    },
+    {
+      "id": "R13",
+      "split": "validation",
+      "question": "demo.dim_institution",
+      "asset_type": "TABLE",
+      "expected": [
+        "T04"
+      ],
+      "kind": "exact"
+    },
+    {
+      "id": "R14",
+      "split": "validation",
+      "question": "证件号码及类型",
+      "asset_type": "TABLE",
+      "expected": [
+        "T01"
+      ],
+      "kind": "field"
+    },
+    {
+      "id": "R15",
+      "split": "validation",
+      "question": "开户日期与销户日期",
+      "asset_type": "TABLE",
+      "expected": [
+        "T05"
+      ],
+      "kind": "field"
+    },
+    {
+      "id": "R16",
+      "split": "validation",
+      "question": "贷款产品类型和贷款合同号",
+      "asset_type": "TABLE",
+      "expected": [
+        "T03"
+      ],
+      "kind": "field"
+    },
+    {
+      "id": "R17",
+      "split": "validation",
+      "question": "快照余额不能跨月累加",
+      "asset_type": "METRIC",
+      "expected": [
+        "M01",
+        "M02"
+      ],
+      "kind": "literal"
+    },
+    {
+      "id": "R18",
+      "split": "validation",
+      "question": "机构所属行政区域",
+      "asset_type": "TABLE",
+      "expected": [
+        "T04"
+      ],
+      "kind": "phrase"
+    },
+    {
+      "id": "R19",
+      "split": "validation",
+      "question": "余额金额",
+      "asset_type": "COLUMN",
+      "expected": [
+        "C05",
+        "C09"
+      ],
+      "kind": "literal"
+    },
+    {
+      "id": "R20",
+      "split": "validation",
+      "question": "星际航行推进器",
+      "asset_type": null,
+      "expected": [],
+      "kind": "negative"
+    }
+  ]
+}

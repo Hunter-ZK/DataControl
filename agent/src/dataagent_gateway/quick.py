@@ -122,7 +122,7 @@ class LocalQuickRunner:
                     "maxTokens": self.max_tokens,
                     "reasoningBudgetRequested": 0,
                     "toolsEnabled": False,
-                    "questionSentToModel": question,
+                    "questionCaptured": False,
                 },
             })
         payload = {

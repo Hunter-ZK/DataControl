@@ -4,6 +4,11 @@
       <span>内部可信证据</span>
       <small><ShieldCheck :size="13" />仅使用 DataControl 内部治理事实</small>
     </div>
+    <div v-if="evidence?.taskContext" class="context-summary">
+      <div class="context-summary-head"><b>业务上下文</b><small>{{ evidence.taskContext.status === 'assembled' ? '证据已组装 · 非SQL校验' : '存在待确认信息' }}</small></div>
+      <p>{{ evidence.taskContext.tableCount }} 张表 · {{ evidence.taskContext.metricCount }} 个指标 · {{ evidence.taskContext.lineageCount }} 条血缘</p>
+      <p v-for="(gap, index) in evidence.taskContext.blockingGaps" :key="index" class="context-gap">{{ gap.subject ? gap.subject + '：' : '' }}{{ gap.message }}</p>
+    </div>
     <div v-if="evidence?.period" class="evidence-row"><span>统计期间</span><b>{{ evidence.period.label }}</b></div>
     <div v-if="evidence?.assets?.length" class="evidence-row">
       <span>可访问资产</span>
@@ -73,6 +78,7 @@ const props = defineProps<{ evidence?: AgentEvidence }>()
 const codeValues = computed(() => (props.evidence as P2Evidence | undefined)?.codeValues || [])
 
 const visible = computed(() => !!(
+  props.evidence?.taskContext ||
   props.evidence?.assets?.length ||
   props.evidence?.metrics?.length ||
   props.evidence?.datasets?.length ||
@@ -114,6 +120,11 @@ function dimensionName(value: string) {
 </script>
 
 <style scoped>
+.context-summary { border:1px solid #bfd8e3; border-radius:8px; padding:10px 12px; background:#fff; color:#315b71; font-size:12px; }
+.context-summary-head { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.context-summary-head small { color:#55798c; font-size:11px; }
+.context-summary p { margin:5px 0 0; line-height:1.5; }
+.context-summary .context-gap { color:#986224; }
 .evidence-area { margin-top: 15px; padding: 14px 16px; background: #e7f2f8; border: 1px solid #9fc5d6; border-left: 4px solid #237fa7; border-radius: 12px; display: grid; gap: 11px; }
 .evidence-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-bottom:9px; border-bottom:1px solid #bfd8e3; }
 .evidence-head > span { font-size:13px; font-weight:850; color:#235c75; }

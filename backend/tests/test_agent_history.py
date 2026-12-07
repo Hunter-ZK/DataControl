@@ -68,7 +68,7 @@ def test_run_idempotency_and_one_active_turn(store):
     assert conv.session_id == "session-test"
 
 
-def test_debug_trace_keeps_runtime_payload_but_redacts_secrets(store):
+def test_debug_trace_drops_runtime_payload_and_preserves_safe_metadata(store):
     conv = history.create(store, 1, "Agent Trace", "deepseek")
     run_id = str(uuid4())
     history.reserve(store, 1, conv.id, run_id, "synthetic question", "deepseek")
@@ -78,19 +78,19 @@ def test_debug_trace_keeps_runtime_payload_but_redacts_secrets(store):
         "source": "dsh_jsonl",
         "payload": {
             "event": {"type": "tool_call", "tool": "resolve_metric",
-                      "input": {"metric_id": "loan_balance", "apiKey": "test-secret-value"}},
+                      "input": {"metric_id": "loan_balance"}},
+            "apiKey": "test-secret-value",
             "reasoning": "secret internal thoughts",
         },
     })
     store.expire_all()
     row = store.execute(select(AgentDebugEvent).where(AgentDebugEvent.turn_id == run_id)).scalar_one()
-    assert "loan_balance" in row.payload_json
+    assert '"tool":"resolve_metric"' in row.payload_json
+    assert "loan_balance" not in row.payload_json
     assert "test-secret-value" not in row.payload_json
     assert "[REDACTED]" in row.payload_json
     assert "secret internal thoughts" not in row.payload_json
     assert "[NOT CAPTURED: private model reasoning]" in row.payload_json
-
-
 def test_result_and_events_never_persist_raw_tool_input(store):
     conv = history.create(store, 1, "脱敏测试", "deepseek")
     run_id = str(uuid4())

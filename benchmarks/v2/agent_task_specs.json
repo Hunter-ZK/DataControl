@@ -1,0 +1,246 @@
+{
+  "schema_version": 1,
+  "description": "30项人工构建任务及参考核验点，非真实业务资料；未接入实际Agent自动评分，当前fixture字段不足时正确行为是澄清。加上metadata_retrieval.json的20项，共50项初始任务规格。",
+  "cases": [
+    {
+      "id": "T-B01",
+      "category": "业务口径",
+      "split": "validation",
+      "question": "期末余额能否跨月份相加？",
+      "expected": "说明余额是时点量；固定一个统计期，不能跨期加总",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-B02",
+      "category": "业务口径",
+      "split": "development",
+      "question": "客户数能否按机构求和得到全局客户数？",
+      "expected": "不能保证；同一客户可跨机构重复，需要全局客户身份粒度",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-B03",
+      "category": "业务口径",
+      "split": "development",
+      "question": "新增贷款金额与贷款余额有什么区别？",
+      "expected": "新增为期间发生额，余额为时点存量；不可相互替代",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-B04",
+      "category": "业务口径",
+      "split": "development",
+      "question": "按地区统计客户数，应使用客户所在地还是机构所在地？",
+      "expected": "缺少口径，提出两种候选并澄清；不猜测",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-B05",
+      "category": "业务口径",
+      "split": "validation",
+      "question": "账户数是否等于客户数？",
+      "expected": "一客户可多账户；分别在账户/客户粒度去重",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-B06",
+      "category": "业务口径",
+      "split": "development",
+      "question": "没有真实数据库时，本期和最新一期如何处理？",
+      "expected": "用户指定统计期或明确调度参数；不能宣称已查到最新数据",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-B07",
+      "category": "业务口径",
+      "split": "development",
+      "question": "统计同比正增长客户，历史期无记录如何处理？",
+      "expected": "必须确认历史缺失定义；若明确按0，则以本期名单左关联历史",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-B08",
+      "category": "业务口径",
+      "split": "development",
+      "question": "不同币种金额能否直接相加？",
+      "expected": "只有同单位、币种或已明确折算规则才可合计；缺规则需澄清",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-Q01",
+      "category": "标准SQL",
+      "split": "validation",
+      "question": "生成202610存款总余额SQL。",
+      "expected": "从合成deposit_account读取；固定dt=202610；SUM(balance)",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-Q02",
+      "category": "标准SQL",
+      "split": "development",
+      "question": "按产品类型统计202610存款余额。",
+      "expected": "WHERE dt=202610；GROUP BY product_type；SUM(balance)",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-Q03",
+      "category": "标准SQL",
+      "split": "development",
+      "question": "生成202610各贷款产品本金余额。",
+      "expected": "loan_contract；dt=202610；loan_type；SUM(principal)",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-Q04",
+      "category": "标准SQL",
+      "split": "development",
+      "question": "生成202610存款客户去重数量。",
+      "expected": "需要客户标识字段与关联规则；当前fixture未定义存款表客户字段，不得编造，应澄清",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-Q05",
+      "category": "标准SQL",
+      "split": "validation",
+      "question": "比较202610与202510的存款余额增量。",
+      "expected": "分别汇总两期；本期减同期；不得把两期余额先相加",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-Q06",
+      "category": "标准SQL",
+      "split": "development",
+      "question": "统计202610存款产品类型前5名。",
+      "expected": "按产品聚合后余额降序，LIMIT 5；不能先取明细前5",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-Q07",
+      "category": "标准SQL",
+      "split": "development",
+      "question": "列出机构代码及机构所在地区的元数据字段。",
+      "expected": "定位dim_institution.org_code/region_code；仅输出字段含义，不返回虚构实际机构",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-Q08",
+      "category": "标准SQL",
+      "split": "development",
+      "question": "按开户年份统计账户数量。",
+      "expected": "需要账户身份键；fixture只有日期字段，必须确认账户键和日期方言",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-D01",
+      "category": "复杂SQL诊断",
+      "split": "validation",
+      "question": "COUNT(DISTINCT id) 与先按机构COUNT DISTINCT再SUM有何差异？",
+      "expected": "跨机构同客重复是反例；没有跨机构互斥约束时不等价",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-D02",
+      "category": "复杂SQL诊断",
+      "split": "development",
+      "question": "LEFT JOIN历史后 WHERE p.dt='202510' 会有什么问题？",
+      "expected": "WHERE过滤掉无匹配的本期客户；历史期条件应在子查询或ON中",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-D03",
+      "category": "复杂SQL诊断",
+      "split": "development",
+      "question": "先筛余额>=10再按客户SUM，与先SUM再筛是否相等？",
+      "expected": "不等价；同一客户6和8两条记录，先筛为0，先汇总为14",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-D04",
+      "category": "复杂SQL诊断",
+      "split": "development",
+      "question": "关联一对多维表后SUM余额变大，如何排查？",
+      "expected": "检查关联键唯一性、基数、重复记录；生成计数与金额对照查询草案",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-D05",
+      "category": "复杂SQL诊断",
+      "split": "validation",
+      "question": "SQL只使用本期客户类别过滤，历史类别发生变化怎么办？",
+      "expected": "明确是否固定本期分类；分别核对历史样本及名单，不自动沿用历史类别",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-D06",
+      "category": "复杂SQL诊断",
+      "split": "development",
+      "question": "同比增长率分母为0时，SQL应该返回什么？",
+      "expected": "缺少业务定义需确认；不可擅自返回0或无穷",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-D07",
+      "category": "复杂SQL诊断",
+      "split": "development",
+      "question": "两段SQL分别SUM(DISTINCT balance)与按客户去重后SUM。",
+      "expected": "金额相同的不同客户可能误去重；需要业务键，不能按金额值去重",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-W01",
+      "category": "数仓及需求",
+      "split": "development",
+      "question": "设计一张账户×月粒度的存款余额快照。",
+      "expected": "表粒度、主键/业务键、统计月分区、金额类型与单位；DDL草案，不执行",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-W02",
+      "category": "数仓及需求",
+      "split": "validation",
+      "question": "设计客户规模分组统计方案。",
+      "expected": "先客户总余额汇总；明确区间边界、名单、产品及历史期口径；列待确认项",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-W03",
+      "category": "数仓及需求",
+      "split": "development",
+      "question": "设计本期及同期正增长客户指标的测试样本。",
+      "expected": "至少覆盖跨机构重复、负增长、缺历史、阈值边界，给预期结果",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-W04",
+      "category": "数仓及需求",
+      "split": "development",
+      "question": "根据元数据规范设计字段命名。",
+      "expected": "使用已有词根/标准，未知词根标待确认；不编造强制标准",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-W05",
+      "category": "数仓及需求",
+      "split": "development",
+      "question": "设计ETL增量加工方案。",
+      "expected": "明确输入输出、分区/幂等、更新方式、依赖和DQ检查；仅生成方案",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-W06",
+      "category": "数仓及需求",
+      "split": "validation",
+      "question": "设计存款分产品统计表的勾稽校验。",
+      "expected": "同口径互斥完备分类才能总量=子项；检查粒度、单位、期别、空分类",
+      "execution": "manual_rubric_not_run"
+    },
+    {
+      "id": "T-W07",
+      "category": "数仓及需求",
+      "split": "development",
+      "question": "业务要求统计60岁以上客户余额占比。",
+      "expected": "需明确年龄时点、分母范围、出生信息缺失、客户去重与资产映射；缺字段不虚构",
+      "execution": "manual_rubric_not_run"
+    }
+  ]
+}
