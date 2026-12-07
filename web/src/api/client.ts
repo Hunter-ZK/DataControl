@@ -57,6 +57,8 @@ export interface SearchItem {
   technicalNameHighlight: string
   snippet: string
   score: number
+  matchReasons?: string[]
+  matchedTerms?: string[]
   catalogCode?: string | null
   layerCode?: string | null
   status?: string | null
@@ -65,6 +67,8 @@ export interface SearchItem {
 
 export interface SearchResponse {
   query: string
+  retrievalMode?: 'literal' | 'smart'
+  vectorStatus?: string
   total: number
   offset: number
   limit: number

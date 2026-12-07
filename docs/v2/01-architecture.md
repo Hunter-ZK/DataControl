@@ -18,7 +18,7 @@
 | C4 数仓开发 | 模型、命名、DDL、ETL、DQ 草案 |
 | C5 数据提取需求 | 需求清单、字段映射、统计方案、分表 SQL、勾稽关系及交付包 |
 
-边界：不承担生产数仓计算、数据调度、生产数据库直连或 SQL 执行；允许独立隔离环境中的合成数据或经批准数据模拟验证。无授权数据不入库、不进入模型、不上传公共仓库；不暴露模型隐藏推理。模型服务、文档、索引、日志、镜像均应支持内网部署；外部 API 仅限明确批准的开发环境与数据范围。未经确认不扩大范围。
+边界（负责人已确认）：永久排除真实业务数据库连接、生产 SQL 执行/写入、真实业务数据预览、生产数据行级权限及生产任务调度。系统仅保存技术/业务/语义/关系元数据、人工构建的示例 SQL 与测试数据，以及自身账户、任务及成果；不引入真实明细或脱敏真实明细。可用人工合成样本做模拟验证，与应用元数据存储分开。正式内网版本不调用公网模型、Embedding、搜索或外部工具；允许审查后集成开源源码/库及内网自管服务。元数据访问范围按单位实际要求，身份管理主要服务会话归属、成果及知识维护；完整多人治理不阻塞单用户合成环境的业务研发。
 
 ## 2. 架构原则与开源复用
 
@@ -66,7 +66,7 @@ flowchart TB
     subgraph CTX["Data Context Engine"]
       direction LR
       META["元数据 / Schema / 关系检索"]:::improve
-      RAG["Hybrid RAG"]:::todo
+      RAG["混合元数据检索 / RAG 扩展"]:::improve
       ASM["证据组装 / 冲突 / 预算"]:::todo
     end
     subgraph SQL["Semantic & SQL Engine"]
@@ -96,7 +96,7 @@ flowchart TB
     direction LR
     INF["SQLGlot / DuckDB 基础适配"]:::done
     MODEL["本地模型 / 关系数据库生产配置"]:::improve
-    IDX["Qdrant / Embedding 候选"]:::todo
+    IDX["SQLite 向量索引 / 本地 Embedding"]:::improve
     QUEUE["队列 / Worker / 沙箱隔离"]:::todo
     DEP["HTTPS / 离线发布 / 备份"]:::todo
   end
@@ -167,7 +167,7 @@ flowchart TB
 - `agent/src/agent3/adapters/mcp/server.py` 使用 PoC 静态身份；不得作为内部多用户授权方案。
 - `MetricDefinition`、`QueryIR`、compiler 已有标准指标路径，多阶段复杂查询及跨源受治理关联待增强；时间策略（如 LATEST 与调度参数）需统一。
 - `agent/runtime-manifest.json` 仍标记 integrated=false、realModelAccepted=false；真实模型验收状态须本地重新核实。quick 模式绕开 MCP，仅适用于无专业工具的快速回答。
-- 本轮非完整代码审计、未运行项目；以上状态为代码/历史文档证据，不宣称真实运行效果。
+- P1.1 增量实现：Portal/Agent 共享智能元数据检索，保留原文字模式；本地向量索引和 Embedding 适配可选，未配置/失效明确降级。详见 [P1.1 实现记录](P1.1-smart-retrieval.md)。完整 Context Engine、实际模型质量及内网部署仍未验收。
 
 ## 4. 核心架构与共享契约
 

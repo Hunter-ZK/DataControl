@@ -93,13 +93,15 @@ class PortalMetadataProvider:
 
     def search_assets(self, authz: AuthzContext, query: str, *, limit: int = 12) -> dict[str, Any]:
         _ = authz
-        data = self._get("/search", params={"q": _search_phrase(query), "limit": max(1, min(limit, 40))})
+        data = self._get("/search", params={"q": _search_phrase(query), "mode": "smart", "limit": max(1, min(limit, 40))})
         items = data.get("items", []) if isinstance(data, dict) else []
         return {"assets": [
             {key: row.get(key) for key in ("assetId", "assetType", "title",
-             "technicalName", "snippet", "parentAssetId", "score")}
+             "technicalName", "snippet", "parentAssetId", "score", "matchReasons", "matchedTerms")}
             for row in items if isinstance(row, dict) and row.get("assetId") and row.get("assetType")
         ], "total": data.get("total", 0) if isinstance(data, dict) else 0,
+            "retrievalMode": data.get("retrievalMode", "unknown") if isinstance(data, dict) else "unknown",
+            "vectorStatus": data.get("vectorStatus", "unknown") if isinstance(data, dict) else "unknown",
             "researchPolicy": "internal_only"}
 
     def get_asset(self, authz: AuthzContext, asset_type: str, asset_id: str) -> dict[str, Any]:
@@ -127,8 +129,20 @@ class PortalMetadataProvider:
 
     def all_tables(self, authz: AuthzContext) -> tuple[TableMetadata, ...]:
         _ = authz
-        rows = self._get("/tables", params={"limit": 200})
-        return tuple(self._brief(row) for row in rows)
+        tables: list[TableMetadata] = []
+        offset = 0
+        while True:
+            page = self._get("/tables/page", params={"offset": offset, "limit": 100})
+            if not isinstance(page, dict) or not isinstance(page.get("items"), list):
+                raise PortalMetadataError("Invalid paged table response")
+            rows = page["items"]
+            total = int(page.get("total", 0))
+            tables.extend(self._brief(row) for row in rows)
+            offset += len(rows)
+            if offset >= total:
+                return tuple(tables)
+            if not rows:
+                raise PortalMetadataError("Incomplete paged table response")
 
     def search_tables(
         self,
@@ -142,7 +156,7 @@ class PortalMetadataProvider:
         try:
             result = self._get(
                 "/search",
-                params={"q": phrase, "asset_type": "TABLE", "limit": max(limit * 3, 20)},
+                params={"q": phrase, "mode": "smart", "asset_type": "TABLE", "limit": min(max(limit * 3, 20), 100)},
             )
             items = result.get("items", []) if isinstance(result, dict) else []
             rows = [item for item in items if item.get("assetType") == "TABLE"]

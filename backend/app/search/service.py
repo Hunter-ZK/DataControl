@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.db.models import Column, Dataset, Metric
 from backend.app.search.engine import SearchEngine
+from backend.app.search.smart import SmartSearch
 
 
 class SearchService:
@@ -53,6 +54,8 @@ class SearchService:
                 "technicalNameHighlight": row.get("technical_name_hl") or row["technical_name"],
                 "snippet": row.get("snippet") or "",
                 "score": row.get("score", 0),
+                "matchReasons": row.get("match_reasons", []),
+                "matchedTerms": row.get("matched_terms", []),
                 "catalogCode": None,
                 "layerCode": None,
                 "status": None,
@@ -119,11 +122,15 @@ class SearchService:
         status: str | None = None,
         offset: int = 0,
         limit: int = 20,
+        mode: str = "literal",
     ) -> dict:
         # Retrieve the complete literal match set so total/facets are exact. The
         # index handles textual narrowing/ranking; metadata filters stay grounded
         # in relational facts and are applied after one batched enrichment pass.
-        raw = self.engine.search(query, limit=None)
+        if mode == "smart":
+            raw, vector_status = SmartSearch(self.engine).search(query)
+        else:
+            raw, vector_status = self.engine.search(query, limit=None), "not_requested"
         enriched = self._enrich(raw)
         type_filter = set(asset_types) if asset_types else None
 
@@ -173,6 +180,8 @@ class SearchService:
 
         return {
             "query": query,
+            "retrievalMode": mode,
+            "vectorStatus": vector_status,
             "total": len(filtered),
             "offset": offset,
             "limit": limit,

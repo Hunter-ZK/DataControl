@@ -30,6 +30,8 @@ Inject it through the deployment secret manager or process environment. Do not c
 
 ## Known pre-production blockers
 
+Scope clarification: DataControl permanently excludes real business databases, business records (including masked records), production SQL execution and production row-level data access. Only metadata and human-created examples/test fixtures enter the domain corpus. Full multi-user identity/metadata authorization is deferred until relevant deployment; local single-user development on synthetic assets may proceed. The findings below describe historical code gaps, not a requirement to add production data access.
+
 - The current MCP server is deliberately gated by `AGENT3_MCP_POC_MODE=1` and uses a static development identity. It is not a multi-user authorization design.
 - The Portal currently authenticates Agent conversations, but the user identity is not propagated into the dsh/MCP request context. `RowFilterPolicy` exists as a tested helper but is not wired into the live MCP tool path. Do not treat current metadata APIs or static MCP identity as per-user/row-level authorization.
 - Some asset and semantic read APIs remain unauthenticated in the current development portal. Internal deployment must remain loopback/reverse-proxy restricted until endpoint authorization and asset ACLs are implemented.
