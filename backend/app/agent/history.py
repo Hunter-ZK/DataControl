@@ -219,11 +219,12 @@ def append_activity(run_id: str, activity: dict):
 
 _DEBUG_SECRET_KEY = re.compile(r"(?:api[_-]?key|password|secret|credential|authorization|cookie|session[_-]?id|access[_-]?token|refresh[_-]?token)", re.I)
 _DEBUG_PRIVATE_KEY = re.compile(r"^(?:thinking|reasoning|chain[_-]?of[_-]?thought|cot)$", re.I)
+_DEBUG_UNSAFE_KEY = re.compile(r"(?:question|prompt|sql|query|input|result|output|answer|final|content|text|stdout|stderr|message|command|arguments|body|response)", re.I)
 _DEBUG_SECRET_VALUE = re.compile(r"(?i)(?:bearer\s+)[A-Za-z0-9._~+/-]+=*|\bsk-[A-Za-z0-9_-]{16,}\b")
 
 
 def _sanitize_debug(value, key: str = "", depth: int = 0):
-    """Retain useful local trace payloads while redacting credentials and hidden reasoning."""
+    """Retain safe trace metadata while dropping prompts, SQL, and model/tool payloads."""
     if key and _DEBUG_SECRET_KEY.search(key):
         return "[REDACTED]"
     if key and _DEBUG_PRIVATE_KEY.fullmatch(key):
@@ -234,6 +235,7 @@ def _sanitize_debug(value, key: str = "", depth: int = 0):
         return {
             str(k): _sanitize_debug(v, str(k), depth + 1)
             for k, v in list(value.items())[:300]
+            if not _DEBUG_UNSAFE_KEY.search(str(k))
         }
     if isinstance(value, list):
         return [_sanitize_debug(item, "", depth + 1) for item in value[:500]]

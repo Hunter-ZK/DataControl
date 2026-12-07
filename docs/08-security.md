@@ -3,9 +3,18 @@
 ## Portal
 
 - user-facing asset services remain read-only;
-- authentication/authorization is enforced by Portal endpoints;
+- authentication/authorization is enforced by Portal endpoints where currently implemented;
 - stable asset IDs are used for references;
-- application audit data remains Portal-owned.
+- application audit data remains Portal-owned;
+- the development Token signing secret may use a fixed local-only fallback; staging/production must set `DATACONTROL_ENV=staging|production` and a unique `DATACONTROL_AUTH_SECRET` of at least 32 UTF-8 bytes. Startup fails closed if either production requirement is not met.
+
+Generate a secret outside the repository, for example:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Inject it through the deployment secret manager or process environment. Do not commit it to `.env`, Git, logs or images. Changing the secret invalidates previously issued tokens.
 
 ## Embedded DataAgent
 
@@ -16,7 +25,16 @@
 - production database credentials are never given to dsh;
 - production SQL execution is disabled in the current product boundary;
 - unexpected write/approval surfaces are rejected unless explicitly introduced by a later approved scope;
-- hidden model reasoning is not exposed to the Portal.
+- hidden model reasoning is not exposed to the Portal;
+- detailed debug capture is disabled by default; when explicitly enabled it records bounded event metadata only, not prompts, SQL, tool inputs/results, model output, raw stdout or stderr.
+
+## Known pre-production blockers
+
+- The current MCP server is deliberately gated by `AGENT3_MCP_POC_MODE=1` and uses a static development identity. It is not a multi-user authorization design.
+- The Portal currently authenticates Agent conversations, but the user identity is not propagated into the dsh/MCP request context. `RowFilterPolicy` exists as a tested helper but is not wired into the live MCP tool path. Do not treat current metadata APIs or static MCP identity as per-user/row-level authorization.
+- Some asset and semantic read APIs remain unauthenticated in the current development portal. Internal deployment must remain loopback/reverse-proxy restricted until endpoint authorization and asset ACLs are implemented.
+- The Agent Gateway has no independent end-user authentication and must remain bound to loopback behind the authenticated Portal. Do not expose port 8910 or MCP port 8900 to a user network.
+- DuckDB is an evaluation backend, not a secure sandbox boundary. Any future sandbox must add OS/container isolation, resource quotas, no production credentials and default-deny network access.
 
 ## Migration gate
 

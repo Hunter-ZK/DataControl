@@ -9,7 +9,12 @@ def test_debug_config_redacts_inline_secrets_but_keeps_env_variable_names():
     assert "apiKeyEnv: DEEPSEEK_API_KEY" in result
 
 
-def test_debug_capture_can_be_disabled_explicitly(monkeypatch):
+def test_debug_capture_is_disabled_by_default(monkeypatch):
+    monkeypatch.delenv("DATACONTROL_AGENT_DEBUG_CAPTURE", raising=False)
+    assert _debug_capture_enabled() is False
+
+
+def test_debug_capture_can_be_enabled_explicitly(monkeypatch):
     monkeypatch.setenv("DATACONTROL_AGENT_DEBUG_CAPTURE", "0")
     assert _debug_capture_enabled() is False
     monkeypatch.setenv("DATACONTROL_AGENT_DEBUG_CAPTURE", "1")

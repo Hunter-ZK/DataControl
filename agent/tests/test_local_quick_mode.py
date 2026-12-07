@@ -53,7 +53,9 @@ def test_quick_returns_bounded_text_without_tools(monkeypatch):
     assert result["events"] == []
     assert result["sessionId"] is None
     assert result["sqlExecuted"] is False
-    assert any(a.get("eventType") == "run_start" for a in activities)
+    start_event = next(a for a in activities if a.get("eventType") == "run_start")
+    assert start_event["payload"]["questionCaptured"] is False
+    assert "如何写需求说明？" not in json.dumps(activities)
 
 
 

@@ -8,7 +8,31 @@ import os
 import time
 from dataclasses import dataclass
 
-AUTH_SECRET = os.getenv("DATACONTROL_AUTH_SECRET", "datacontrol-dev-secret-change-me").encode()
+_DEVELOPMENT_AUTH_SECRET = "datacontrol-dev-secret-change-me"
+_ENVIRONMENT = os.getenv("DATACONTROL_ENV", "development").strip().lower()
+_ALLOWED_ENVIRONMENTS = {"development", "test", "staging", "production"}
+_PRODUCTION_ENVIRONMENTS = {"staging", "production"}
+
+if _ENVIRONMENT not in _ALLOWED_ENVIRONMENTS:
+    raise RuntimeError(
+        "DATACONTROL_ENV must be one of: development, test, staging, production"
+    )
+
+_configured_secret = os.getenv("DATACONTROL_AUTH_SECRET")
+if _ENVIRONMENT in _PRODUCTION_ENVIRONMENTS:
+    if not _configured_secret:
+        raise RuntimeError(
+            "DATACONTROL_AUTH_SECRET is required when DATACONTROL_ENV is staging or production"
+        )
+    if _configured_secret == _DEVELOPMENT_AUTH_SECRET or len(_configured_secret.encode("utf-8")) < 32:
+        raise RuntimeError(
+            "DATACONTROL_AUTH_SECRET must be a unique secret of at least 32 UTF-8 bytes"
+        )
+    AUTH_SECRET = _configured_secret.encode("utf-8")
+else:
+    # A predictable key is permitted only for local development and tests.
+    AUTH_SECRET = (_configured_secret or _DEVELOPMENT_AUTH_SECRET).encode("utf-8")
+
 TOKEN_TTL_SECONDS = int(os.getenv("DATACONTROL_TOKEN_TTL_SECONDS", "28800"))
 
 
