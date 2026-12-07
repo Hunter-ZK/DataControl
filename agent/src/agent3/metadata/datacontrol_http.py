@@ -52,6 +52,8 @@ class PortalMetadataProvider:
             full_name=str(row.get("tableName") or row.get("technicalName") or row.get("assetId") or ""),
             description=str(row.get("bizDefinition") or row.get("snippet") or ""),
             aliases=tuple(value for value in (row.get("bizName"), row.get("title")) if value),
+            asset_id=str(row.get("assetId") or ""),
+            status=str(row.get("status") or ""),
         )
 
     @staticmethod
@@ -63,6 +65,8 @@ class PortalMetadataProvider:
                 description=str(item.get("bizDefinition") or item.get("cnName") or ""),
                 code_table_no=str(item.get("codeTableNo") or ""),
                 standard_no=str(item.get("standardNo") or ""),
+                cn_name=str(item.get("cnName") or ""),
+                asset_id=str(item.get("assetId") or ""),
             )
             for item in row.get("columns", [])
             if item.get("columnName")
@@ -83,6 +87,9 @@ class PortalMetadataProvider:
             partition_fields=(),
             row_count_estimate=row.get("rowCount"),
             aliases=tuple(value for value in (row.get("bizName"),) if value),
+            asset_id=str(row.get("assetId") or ""),
+            grain=str(row.get("grain") or ""),
+            status=str(row.get("status") or ""),
         )
 
     def word_roots(self, authz: AuthzContext) -> set[str]:
@@ -171,23 +178,22 @@ class PortalMetadataProvider:
 
     def get_table(self, authz: AuthzContext, full_name: str) -> TableMetadata | None:
         _ = authz
-        if full_name.upper().startswith("DS"):
-            candidates = [{"assetId": full_name, "tableName": full_name}]
+        if re.fullmatch(r"DS[0-9]+", full_name, re.I):
+            asset_id = full_name.upper()
+            expected_name = None
         else:
             candidates = self._get("/tables", params={"keyword": full_name, "limit": 200})
-        folded = full_name.casefold()
-        selected = None
-        for row in candidates:
-            table_name = str(row.get("tableName") or "")
-            if table_name.casefold() == folded or table_name.rsplit(".", 1)[-1].casefold() == folded:
-                selected = row
-                break
-        if selected is None and len(candidates) == 1:
-            selected = candidates[0]
-        if selected is None:
-            return None
-        asset_id = selected.get("assetId")
-        if not asset_id:
+            folded = full_name.casefold()
+            exact = [row for row in candidates
+                     if str(row.get("tableName") or "").casefold() == folded]
+            short = [row for row in candidates
+                     if "." not in folded and str(row.get("tableName") or "").rsplit(".", 1)[-1].casefold() == folded]
+            matches = exact if exact else short
+            if len(matches) != 1:
+                return None
+            asset_id = matches[0].get("assetId")
+            expected_name = str(matches[0].get("tableName") or "")
+        if not isinstance(asset_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{2,40}", asset_id):
             return None
         try:
             detail = self._get(f"/tables/{asset_id}")
@@ -195,6 +201,10 @@ class PortalMetadataProvider:
             if "404" in str(exc):
                 return None
             raise
+        if not isinstance(detail, dict) or detail.get("assetId") != asset_id:
+            return None
+        if expected_name and str(detail.get("tableName") or "").casefold() != expected_name.casefold():
+            return None
         return self._detail(detail)
 
     def resolve_code_values(

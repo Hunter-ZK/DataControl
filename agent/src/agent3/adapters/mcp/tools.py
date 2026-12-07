@@ -14,6 +14,21 @@ class MCPToolAdapter:
         self._core = core
         self._authz = authz_provider
 
+    def build_task_context(self, question: str, task_type: str = "discovery",
+                           metric_phrases: list[str] | None = None, metric_ids: list[str] | None = None,
+                           table_names: list[str] | None = None, dimensions: list[str] | None = None,
+                           time_values: list[str] | None = None, comparison: str = "none") -> dict[str, Any]:
+        """Assemble bounded internal metadata evidence, governed metrics, field links and missing facts.
+
+        Use metric_query with confirmed metric IDs, explicit dimension names and periods.
+        For discovery or SQL analysis use the relevant question and known table names.
+        A context is not a SQL validation or permission to invent a join.
+        """
+        return self._core.build_task_context(self._authz(), question, task_type=task_type,
+            metric_phrases=tuple(metric_phrases or ()), metric_ids=tuple(metric_ids or ()),
+            table_names=tuple(table_names or ()), dimensions=tuple(dimensions or ()),
+            time_values=tuple(time_values or ()), comparison=comparison)
+
     def search_tables(self, query: str, limit: int = 8) -> dict[str, Any]:
         return self._core.search_tables(self._authz(), query, limit=limit)
 

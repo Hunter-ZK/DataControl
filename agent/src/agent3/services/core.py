@@ -4,6 +4,7 @@ from dataclasses import asdict
 from typing import Any
 
 from agent3.contracts.authz import AuthzContext
+from agent3.context.service import ContextService
 from agent3.knowledge.injection import scan_retrieved_evidence
 from agent3.knowledge.verified_sql import InMemoryVerifiedSQLStore
 from agent3.metadata.provider import MetadataProvider
@@ -41,6 +42,15 @@ class Agent3Core:
         self.semantic_validator = SemanticPlanValidator(semantics, metadata)
         self.analyzer = SQLAnalyzer()
         self.compiler = SemanticCompiler(semantics, metadata)
+        self.context = ContextService(metadata, semantics, self.verified_sql)
+
+    def build_task_context(self, authz: AuthzContext, question: str, *, task_type: str = "discovery",
+                           metric_phrases: tuple[str, ...] = (), metric_ids: tuple[str, ...] = (),
+                           table_names: tuple[str, ...] = (), dimensions: tuple[str, ...] = (),
+                           time_values: tuple[str, ...] = (), comparison: str = "none") -> dict[str, Any]:
+        return self.context.build(authz, question, task_type=task_type, metric_phrases=metric_phrases,
+                                  metric_ids=metric_ids, table_names=table_names, dimensions=dimensions,
+                                  time_values=time_values, comparison=comparison)
 
     def search_tables(self, authz: AuthzContext, query: str, *, limit: int = 8) -> dict[str, Any]:
         tables = self.metadata.search_tables(authz, query, limit=limit)
