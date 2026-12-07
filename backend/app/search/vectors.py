@@ -116,6 +116,8 @@ class SQLiteVectorStore:
                 if manifest != (generation, provider.identity):
                     return [], "stale"
                 rows = db.execute("SELECT kind, asset_id, vector FROM asset_vectors").fetchall()
+                if not rows:
+                    return [], "not_indexed"
         except sqlite3.Error:
             return [], "unavailable"
         try:

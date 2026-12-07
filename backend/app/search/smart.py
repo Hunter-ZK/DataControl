@@ -121,9 +121,11 @@ def _lexical(query: str, docs: list[dict]) -> list[tuple[tuple[str, str], list[s
 
 
 class SmartSearch:
-    def __init__(self, engine: SearchEngine, provider: EmbeddingProvider | None = None):
+    def __init__(self, engine: SearchEngine, provider: EmbeddingProvider | None = None,
+                 *, use_configured_provider: bool = True):
         self.engine = engine
         self.provider = provider
+        self.use_configured_provider = use_configured_provider
 
     def search(self, query: str) -> tuple[list[dict], str]:
         docs, generation = snapshot(self.engine)
@@ -134,7 +136,7 @@ class SmartSearch:
         lexical = _lexical(query, docs)
         vectors = []
         try:
-            provider = self.provider or configured_provider()
+            provider = self.provider or (configured_provider() if self.use_configured_provider else None)
             if provider is None:
                 status = "not_configured"
             else:
