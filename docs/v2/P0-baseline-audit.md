@@ -1,8 +1,8 @@
 # P0 工程基线审查与首轮修复记录
 
-> 日期：2026-12-07 | 版本：P0.1/P0.2/P0.3 执行记录 | 状态：代码修改已提交；首轮 CI 暴露测试契约不一致和 Playwright Runner 版本问题，已修复并等待复测
+> 日期：2026-12-07 | 版本：P0.1/P0.2/P0.3 执行记录 | 状态：首轮 CI 的测试契约及 Playwright Runner 问题已修复；第二轮 CI 全部通过；用户本地验收待执行
 >
-> 本报告以远程仓库源码为依据；本执行环境无法访问 GitHub 克隆地址，因此未声称已在本地运行 Python/Node 测试。代码级核查与静态差异审查已完成，后续由 GitHub Actions 和用户本地验证补齐。
+> 本报告以远程仓库源码和 GitHub Actions 为依据。第二轮 CI 已完成，但未在用户本机运行 setup/verify；本地环境恢复、数据隔离和实际模型验收仍需用户本机完成。
 
 ## 1. 审查基线与分支事实
 
@@ -81,7 +81,7 @@
 
 **修改：**本地验证脚本补齐与 CI 一致的样例生成、增强、索引、题库和质量检查步骤。
 
-**验证：**检查脚本步骤列表与 `.github/workflows/ci.yml` 的 Portal Python job 一致；需在用户本地执行完整脚本确认运行结果。
+**验证：**脚本步骤已与 `.github/workflows/ci.yml` 的 Portal Python job 对齐；第二轮 CI 的 Python 3.13/3.14 × Windows/macOS/Ubuntu 全部通过。用户本地完整脚本尚未执行。
 
 ### P0-F04：Python 兼容范围声明和 CI 覆盖不一致
 
@@ -89,7 +89,7 @@
 
 **修改：**根包改为 `>=3.13,<3.15`；Portal 与 Agent 跨平台 CI 矩阵增加 3.14。
 
-**验证：**GitHub Actions 将实际检验 3.13/3.14 × Windows/macOS/Ubuntu；结果待本次提交后的 CI。
+**验证：**第二轮 CI 的 3.13/3.14 × Windows/macOS/Ubuntu 六组 Portal Python job 全部通过；Agent Python 兼容性矩阵也全部通过。
 
 ## 4. 尚未修复、不可忽略的上线阻断项
 
@@ -115,23 +115,29 @@
 - `backend/tests/test_debug_event_sanitization.py`：Portal 持久化前二次过滤。
 - `backend/tests/test_security_config.py`：生产密钥 fail-closed。
 
-本地执行（Windows PowerShell）：
+本地执行建议使用独立 Git worktree，避免覆盖当前工作目录及原有 `.local` 数据库：
+
+Windows PowerShell：
 
 ```powershell
 git fetch origin
-git switch work/p0-baseline-hardening-20261207
-.\scripts\setup-dev.ps1
-.\scripts\verify.ps1
+git worktree add ..\\DataControl-p0-validation work/p0-baseline-hardening-20261207
+Set-Location ..\\DataControl-p0-validation
+.\\scripts\\setup-dev.ps1
+.\\scripts\\verify.ps1
 ```
 
 macOS/Linux：
 
 ```bash
 git fetch origin
-git switch work/p0-baseline-hardening-20261207
+git worktree add ../DataControl-p0-validation work/p0-baseline-hardening-20261207
+cd ../DataControl-p0-validation
 bash scripts/setup-dev.sh
 bash scripts/verify.sh
 ```
+
+独立 worktree 会使用独立的 `.local`、`.venv`，完整验证中的数据库迁移和样例数据生成不会直接触碰你原工作目录的数据。
 
 单独检查安全相关测试：
 
@@ -140,14 +146,23 @@ python -m pytest -q backend/tests/test_security_config.py backend/tests/test_deb
 python -m pytest -q agent/tests/test_gateway_stream.py agent/tests/test_local_quick_mode.py agent/tests/test_admin_debug_config.py
 ```
 
-验证成功后，预期 Portal、Agent、Frontend、Guard 检查全部通过。完整验证会执行 Alembic 和样例数据生成，建议在可丢弃的开发数据库/环境运行，不要直接在包含重要本地数据的环境执行。
+完整验证会执行 Alembic 和样例数据生成。独立 worktree 已隔离原目录数据；仍建议确认新 worktree 的 `.local` 不包含需要保留的数据。单项测试可以先运行：
+
+```powershell
+.\\.venv\\Scripts\\python.exe -m pytest -q backend/tests/test_security_config.py backend/tests/test_debug_event_sanitization.py
+.\\.venv\\Scripts\\python.exe -m pytest -q agent/tests/test_gateway_stream.py agent/tests/test_local_quick_mode.py agent/tests/test_admin_debug_config.py
+```
+
+GitHub Actions 已验证相应测试通过，但用户本机的 Python、Node、PowerShell、llama.cpp 和模型凭据环境尚未验证。
 
 ## 6. 本轮状态与下一步
 
 - P0.1 代码级基线审查：完成。
-- P0.2 验证流程和 Python 兼容性配置修正：已提交，等待 CI/本地验证。
-- P0.3 两项确定的安全问题：已提交修复；完整身份/行级权限问题仍未解决。
+- P0.2 本地验证流程与 CI 对齐、Python 3.13/3.14 六平台矩阵：CI 已通过；用户本地启动与完整验证待执行。
+- P0.3 Debug Trace 数据最小化、生产密钥 fail-closed：新增回归测试已通过 CI；静态 MCP 身份、用户身份贯通、行级授权等完整安全工作仍未解决。
 - P0.4–P0.7：未开始。
 - P0 Gate：未通过。
 
-下一步先看 GitHub Actions 的 Python 3.13/3.14、三平台结果；再在用户本地运行 setup/verify。CI 失败先修复。CI 通过后，确认部署身份源和数据范围，进入 SEC-01–SEC-05 设计，不直接跳到 RAG 开发。
+第二轮 GitHub Actions：[全部 17 个 CI jobs 通过](https://github.com/Hunter-ZK/DataControl/actions/runs/47750116116)。其中包含 Python/Agent 3.13 与 3.14 跨平台测试、Frontend、Browser E2E、Agent Stub E2E。第一轮 CI 暴露的调试测试断言与新脱敏契约不一致、Playwright 不支持 ubuntu-latest 当前镜像的问题，已修复。
+
+下一步：先在独立 worktree 执行本地 setup/verify，确认本机服务启动与环境；随后单独设计 SEC-01–SEC-05 的可信身份与资产授权方案。真实模型 E2E 和单位内网部署仍未验收，不应直接跳到 RAG 功能开发。
