@@ -20,7 +20,7 @@ export function validationTone(item: AgentMessage) {
   const state = validationState(item)
   if (state === 'failed') return 'danger'
   if (state === 'not_validated' || state === 'unknown') return 'pending'
-  if (state === 'passed' && hasAdvisory(item.validation)) return 'warning'
+  if (state === 'passed' && (hasAdvisory(item.validation) || item.evidence?.sqlTrust?.status === 'review_required')) return 'warning'
   return 'success'
 }
 
@@ -29,6 +29,7 @@ export function sqlStatusText(item: AgentMessage) {
   if (state === 'failed') return '校验未通过 · 仅生成'
   if (state === 'not_validated') return '尚未校验 · 仅生成'
   if (state === 'unknown') return '校验状态未知 · 仅生成'
+  if (state === 'passed' && item.evidence?.sqlTrust?.status === 'review_required') return '静态通过 · 需复核 · 仅生成'
   if (state === 'passed' && hasAdvisory(item.validation)) return '校验通过 · 有提示 · 仅生成'
   return '静态校验通过 · 仅生成'
 }

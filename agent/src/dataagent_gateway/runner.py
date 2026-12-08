@@ -245,6 +245,10 @@ def parse_event_stream(stdout: str) -> dict[str, Any]:
     validation_call_id: str | None = None
     last_compiled_sql: str | None = None
     last_compile_call_id: str | None = None
+    bound_context: dict[str, Any] | None = None
+    bound_semantic_sql: str | None = None
+    bound_semantic_plan: dict[str, Any] | None = None
+    bound_semantic_validation: dict[str, Any] | None = None
 
     call_tools: dict[str, str] = {}
     call_inputs: dict[str, dict[str, Any]] = {}
@@ -294,7 +298,7 @@ def parse_event_stream(stdout: str) -> dict[str, Any]:
             tool = str(event.get("tool") or "")
             suffix = _tool_suffix(tool)
             call_id = str(event.get("callId") or "")
-            if suffix in MCP_TOOL_SUFFIXES:
+            if suffix in MCP_TOOL_SUFFIXES and call_id and call_id not in call_tools:
                 raw_input = event.get("input")
                 tool_input = raw_input if isinstance(raw_input, dict) else {}
                 call_tools[call_id] = suffix
@@ -322,18 +326,22 @@ def parse_event_stream(stdout: str) -> dict[str, Any]:
                 }
             )
 
-            if tool == "compile_query":
-                compiled_sql = _extract_sql(result)
+            if event.get("status") not in {"completed", "success"}:
+                continue
+
+            if tool in {"compile_query", "revise_query"}:
+                compiled_sql = _extract_sql(result.get("sql")) if isinstance(result, dict) else _extract_sql(result)
                 if compiled_sql:
                     last_compiled_sql = compiled_sql
                     last_compile_call_id = call_id
                 if isinstance(result, dict):
                     nested_validation = result.get("validation")
-                    if compiled_sql and nested_validation is not None:
+                    if compiled_sql and isinstance(nested_validation, dict) and isinstance(nested_validation.get("valid"), bool):
                         sql = compiled_sql
                         validation = nested_validation
                         sql_source_call_id = call_id
                         validation_call_id = call_id
+                        bound_context = context_summary
                     candidate_plan = result.get("semanticPlan")
                     if isinstance(candidate_plan, dict):
                         semantic_plan = candidate_plan
@@ -346,14 +354,20 @@ def parse_event_stream(stdout: str) -> dict[str, Any]:
                     candidate_semantic_validation = result.get("semanticValidation")
                     if isinstance(candidate_semantic_validation, dict):
                         semantic_validation = candidate_semantic_validation
+                    if compiled_sql:
+                        bound_semantic_sql = compiled_sql
+                        bound_semantic_plan = candidate_plan if isinstance(candidate_plan, dict) else None
+                        bound_semantic_validation = candidate_semantic_validation if isinstance(candidate_semantic_validation, dict) else None
 
             elif tool == "validate_sql":
-                validated_sql = _extract_sql(call_inputs.get(call_id, {})) or _extract_sql(result)
-                if validated_sql:
+                submitted = call_inputs.get(call_id, {}).get("sql")
+                validated_sql = submitted.strip() if isinstance(submitted, str) else None
+                if validated_sql and isinstance(result, dict) and isinstance(result.get("valid"), bool):
                     sql = validated_sql
                     validation = result
                     sql_source_call_id = call_id
                     validation_call_id = call_id
+                    bound_context = context_summary
 
             if isinstance(result, dict):
                 if tool in {"resolve_metric", "get_semantic_model", "plan_metric"}:
@@ -407,6 +421,7 @@ def parse_event_stream(stdout: str) -> dict[str, Any]:
                     context_summary = {
                         "contextId": result.get("contextId"),
                         "status": result.get("status"),
+                        "taskType": result.get("taskType"),
                         "sourceCallId": call_id,
                         "tableCount": len(result.get("tables", [])),
                         "metricCount": len(result.get("metrics", [])),
@@ -481,6 +496,43 @@ def parse_event_stream(stdout: str) -> dict[str, Any]:
         validation = None
         validation_call_id = None
 
+    # The displayed SQL remains tool-backed. A later unvalidated draft or
+    # changed prose must not silently inherit earlier validation or semantic proof.
+    semantic_plan = bound_semantic_plan if sql == bound_semantic_sql else None
+    semantic_validation = bound_semantic_validation if sql == bound_semantic_sql else None
+    validation_state = _validation_state(sql, validation)
+    final_blocks = re.findall(r"\x60\x60\x60sql\s*(.*?)\x60\x60\x60", final_text, flags=re.I | re.S)
+    final_mismatch = bool(sql and any(block.strip().rstrip(";") != sql.strip().rstrip(";")
+                                     for block in final_blocks))
+    later_draft = bool(sql and last_compiled_sql and last_compiled_sql != sql)
+    context_changed = bool(sql and context_summary and bound_context != context_summary)
+    if final_mismatch:
+        warnings.append("final_sql_differs_from_tool_artifact")
+    if later_draft:
+        warnings.append("later_unvalidated_sql_not_selected")
+    if context_changed:
+        warnings.append("context_changed_after_sql_validation")
+    trust = None
+    if sql:
+        gaps = (bound_context or {}).get("blockingGaps", [])
+        context_state = ("changed" if context_changed else
+                         "missing" if not bound_context else
+                         "incomplete" if gaps or bound_context.get("status") != "assembled" else "assembled")
+        trust = {
+            "sqlSha256": hashlib.sha256(sql.encode("utf-8")).hexdigest(),
+            "staticValidation": validation_state,
+            "sqlSourceCallId": sql_source_call_id, "validationCallId": validation_call_id,
+            "contextId": (bound_context or {}).get("contextId"), "contextState": context_state,
+            "semanticPlanBound": bool(semantic_validation and semantic_validation.get("valid") is True),
+            "businessRulesValidated": False,
+            "finalTextMismatch": final_mismatch, "laterDraftNotSelected": later_draft,
+            "status": ("blocked" if validation_state == "failed" else
+                       "draft" if validation_state != "passed" else
+                       "review_required" if context_state != "assembled" or final_mismatch or later_draft else
+                       "static_checked"),
+            "executionPerformed": False,
+        }
+
     answer = _presentation_answer(final_text)
     if not answer:
         answer = "已完成分析。请查看下方指标、资产、SQL 与校验结果。"
@@ -493,7 +545,7 @@ def parse_event_stream(stdout: str) -> dict[str, Any]:
         "events": events,
         "sql": sql,
         "validation": validation,
-        "validationState": _validation_state(sql, validation),
+        "validationState": validation_state,
         "sqlSourceCallId": sql_source_call_id,
         "validationCallId": validation_call_id,
         "clarification": clarification,
@@ -503,6 +555,7 @@ def parse_event_stream(stdout: str) -> dict[str, Any]:
         "evidence": {
             "metrics": _dedupe_dicts(metrics, "code"),
             "taskContext": context_summary,
+            "sqlTrust": trust,
             "assets": _dedupe_dicts(assets, "assetId"),
             "datasets": _dedupe_dicts(datasets, "tableName"),
             "codeValues": code_values,

@@ -2,7 +2,7 @@
   <section v-if="visible" class="evidence-area">
     <div class="evidence-head">
       <span>内部可信证据</span>
-      <small><ShieldCheck :size="13" />仅使用 DataControl 内部治理事实</small>
+      <small><ShieldCheck :size="13" />内部治理事实及待核验候选</small>
     </div>
     <div v-if="evidence?.taskContext" class="context-summary">
       <div class="context-summary-head"><b>业务上下文</b><small>{{ evidence.taskContext.status === 'assembled' ? '证据已组装 · 非SQL校验' : '存在待确认信息' }}</small></div>

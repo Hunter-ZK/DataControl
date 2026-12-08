@@ -258,6 +258,8 @@ def test_later_unvalidated_compile_does_not_inherit_previous_validation():
     assert result["validation"]["valid"] is True
     assert result["validationState"] == "passed"
     assert result["validationCallId"] == "validate-1"
+    assert result["evidence"]["sqlTrust"]["laterDraftNotSelected"] is True
+    assert result["evidence"]["sqlTrust"]["status"] == "review_required"
 
 
 def test_non_agent3_tool_activity_is_not_exposed():
@@ -335,3 +337,45 @@ def test_console_trace_does_not_log_hidden_reasoning_or_raw_agent_content(caplog
         asyncio.run(_capture_test_events(events, "test5678"))
     assert "secret-thought" not in caplog.text
     assert "customer-secret" not in caplog.text
+
+
+def test_sql_trust_does_not_inherit_other_plan_or_failed_tool_results():
+    first = "SELECT balance FROM demo.loan"
+    modified = "SELECT SUM(balance) FROM demo.loan"
+    rows = [
+        {"type":"tool_call","callId":"ctx","tool":"mcp__agent3__build_task_context","input":{}},
+        {"type":"tool_result","callId":"ctx","status":"completed","result":{
+            "contextId":"ctx1","status":"assembled","blockingGaps":[]}},
+        {"type":"tool_call","callId":"compile","tool":"mcp__agent3__compile_query","input":{}},
+        {"type":"tool_result","callId":"compile","status":"completed","result":{
+            "sql":first,"validation":{"valid":True},"semanticPlan":{"metrics":["loan"]},
+            "semanticValidation":{"valid":True}}},
+        {"type":"tool_call","callId":"validate","tool":"mcp__agent3__validate_sql","input":{"sql":modified}},
+        {"type":"tool_result","callId":"validate","status":"completed","result":{"valid":True}},
+        {"type":"tool_call","callId":"bad","tool":"mcp__agent3__validate_sql","input":{"sql":"SELECT 99"}},
+        {"type":"tool_result","callId":"bad","status":"error","result":{"valid":True}},
+        {"type":"final","text":"已生成。"},
+    ]
+    result = parse_event_stream(_stream(rows))
+    assert result["sql"] == modified
+    assert result["validationCallId"] == "validate"
+    assert result["semanticPlan"] is None
+    assert result["semanticValidation"] is None
+    trust = result["evidence"]["sqlTrust"]
+    assert trust["contextId"] == "ctx1" and trust["contextState"] == "assembled"
+    assert trust["semanticPlanBound"] is False and trust["businessRulesValidated"] is False
+    assert trust["executionPerformed"] is False
+
+
+def test_revised_query_produces_own_validation_artifact():
+    result = parse_event_stream(_stream([
+        {"type":"tool_call","callId":"rev","tool":"mcp__agent3__revise_query","input":{}},
+        {"type":"tool_result","callId":"rev","status":"completed","result":{
+            "sql":"SELECT 2","validation":{"valid":True},"semanticPlan":{"metrics":["loan"]},
+            "semanticValidation":{"valid":True}}},
+        {"type":"final","text":"done"},
+    ]))
+    assert result["sql"] == "SELECT 2"
+    assert result["validationCallId"] == "rev"
+    assert result["evidence"]["sqlTrust"]["semanticPlanBound"] is True
+    assert result["evidence"]["sqlTrust"]["status"] == "review_required"

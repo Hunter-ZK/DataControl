@@ -114,8 +114,8 @@
 - [ ] P1.1 统一元数据智能检索：文字增强、字段召回、RRF、可选本地向量、Portal/Agent 接入与合成评估已实施；代码版本 4efd9b1 的 [CI 17/17 通过](https://github.com/Hunter-ZK/DataControl/actions/runs/47764708414)，用户已反馈完成上一轮本机验收（未提供具体模型运行日志）；真实 Embedding 独立质量测试仍待完成。
 - [ ] P1.2 Context Intelligence：首版 ContextBuilder/SchemaLinker/ContextService 与 MCP build_task_context 已实现；元数据回查、指标优先、字段链接、规则、血缘及缺口、证据区摘要；已包含指标依赖证据与独立检查命令，首版 CI 17/17 通过；新增回归后以最新 CI 为准，实际模型与本机验收待完成。
 - [ ] P1.3 专业知识资产：业务规则版本生命周期、管理工作台、版本级资产关联及已发布规则检索/TaskContext 接入已实施；增加16项独立合成规则召回评估及异常上下文回归；真实模型与本机验收待执行。参见 [P1.3 实现记录](P1.3-business-rules.md)。元数据术语与更完整的关系契约继续迭代；Verified SQL 在 P1.4。
-- [ ] P1.4 持久化 Verified SQL、审核/失效；明确时间解释及规则优先级。
-- [ ] P1.5 标准指标路径贯通、MCP 工具契约、证据及规则验证；保留 AuthzContext，完整多用户身份与元数据权限移至 P3/P4。
+- [ ] P1.4 持久化 Verified SQL：复用 CommonSql，审核/失效、SQLGlot 物理来源解析、元数据指纹、管理界面及 TaskContext 参考已实施；待完整 CI 与实际模型验收。未建设完整 SQL 历史快照、确定性规则优先级。
+- [ ] P1.5 标准指标路径贯通：新增 SQL 成果指纹、来源与校验调用绑定、语义计划关联及上下文状态，处理 revise_query、失败工具和后续草稿；自由文本规则仍需人工核验，真实模型评估待完成。保留 AuthzContext，完整多用户身份与元数据权限移至 P3/P4。
 - [ ] P1.6 局部 UI 展示资产、依据、澄清与 SQL；知识备份和重建索引验证。
 - [ ] P1.7 检索/标准 SQL 消融测试与回归。
 

@@ -324,6 +324,7 @@ export interface AgentDatasetEvidence {
 }
 
 export interface AgentEvidence {
+  sqlTrust?: {sqlSha256: string; staticValidation: string; sqlSourceCallId?: string; validationCallId?: string; contextId?: string; contextState: string; semanticPlanBound: boolean; businessRulesValidated: boolean; finalTextMismatch: boolean; laterDraftNotSelected: boolean; status: string; executionPerformed: boolean} | null
   taskContext?: { contextId?: string; status: string; sourceCallId?: string; tableCount: number; metricCount: number; lineageCount: number; sqlExampleState?: string; sqlExamples?: Array<{sqlCode: string; version: number; title: string; verifiedAt?: string; truncated?: boolean}>; businessRuleState?: string; businessRules?: Array<{ruleCode: string; version: number; name: string; matchBasis: string; sourceRef?: string}>; blockingGaps: Array<{code: string; subject?: string; message: string}> } | null
   assets?: Array<{ assetId: string; assetType: string; title: string; technicalName?: string; sourceCallId?: string }>
   metrics?: AgentMetricEvidence[]

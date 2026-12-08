@@ -11,6 +11,15 @@
       </div>
     </div>
 
+    <div v-if="message.evidence?.sqlTrust" class="trust-summary">
+      <b>成果可信性边界</b>
+      <span>上下文：{{ ({assembled:'已组装',missing:'未建立',incomplete:'存在缺口',changed:'校验后已变化'} as Record<string,string>)[message.evidence.sqlTrust.contextState] || '未知' }}</span>
+      <span>语义计划：{{message.evidence.sqlTrust.semanticPlanBound?'与当前SQL绑定':'未绑定'}}</span>
+      <span>业务规则：未完成确定性核验</span>
+      <p v-if="message.evidence.sqlTrust.finalTextMismatch">回答中的 SQL 与工具成果不一致，当前仅展示工具成果。</p>
+      <p v-if="message.evidence.sqlTrust.laterDraftNotSelected">存在后续未校验草稿，未替换当前工具成果。</p>
+      <small>成果指纹 {{message.evidence.sqlTrust.sqlSha256.slice(0,12)}} · 不执行 SQL，不代表业务正确性已证明</small>
+    </div>
     <div class="validation-facts">
       <div><span>方言</span><b>{{ message.validation?.dialect || 'MaxCompute' }}</b></div>
       <div><span>语句类型</span><b>{{ statementLabel(message.validation) }}</b></div>
@@ -76,4 +85,5 @@ defineProps<{ message: AgentMessage }>()
 .issue-row p { margin:3px 0 0; font-size:11px; color:#738b98; }
 .validation-empty { display:flex; align-items:center; gap:7px; margin-top:9px; color:#388363; font-size:11px; }
 .validation-empty.pending { color:#8a7139; }
+.trust-summary{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:10px;padding:10px;background:#f1f5fc;border:1px solid #d8e4f4;border-radius:8px;color:#526d91;font-size:11px}.trust-summary b,.trust-summary small,.trust-summary p{width:100%;margin:0}.trust-summary p{color:#976724}
 </style>
