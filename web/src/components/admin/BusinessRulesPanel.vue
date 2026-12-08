@@ -1,7 +1,7 @@
 <template>
   <section class="rule-panel">
     <header class="section-head"><div><h2>业务规则管理</h2><p>维护统计口径与业务约束。发布新版本前，旧发布版本保持有效。</p></div><button :disabled="busy" class="primary" @click="startNew">新建规则</button></header>
-    <div class="filters"><input v-model="keyword" placeholder="规则编码、名称或内容" @keydown.enter="search"/><select v-model="filter" @change="search"><option value="">全部状态</option><option v-for="(label,key) in statuses" :key="key" :value="key">{{label}}</option></select><button :disabled="busy" @click="search">查询</button></div>
+    <div class="filters"><input v-model="keyword" placeholder="规则编码、名称或内容" @keydown.enter="search"/><select v-model="filter" @change="search"><option value="">全部最新版本状态</option><option v-for="(label,key) in statuses" :key="key" :value="key">{{label}}</option></select><button :disabled="busy" @click="search">查询</button></div>
     <p v-if="error" role="alert" class="error">{{error}}</p>
     <div class="rule-layout">
       <aside class="panel">
@@ -10,14 +10,14 @@
         <button v-for="item in items" :key="item.id" class="rule-row" :class="{selected:current?.ruleCode===item.ruleCode}" :disabled="busy" @click="open(item.ruleCode)">
           <span><b>{{item.ruleName}}</b><small>{{statuses[item.status] || item.status}}</small></span><code>{{item.ruleCode}} · v{{item.version}}</code>
         </button>
-        <div class="pager"><button :disabled="busy||offset===0" @click="page(-1)">上一页</button><small>{{offset+1}} – {{Math.min(offset+50,total)}} / {{total}}</small><button :disabled="busy||offset+50>=total" @click="page(1)">下一页</button></div>
+        <div class="pager"><button :disabled="busy||offset===0" @click="page(-1)">上一页</button><small>{{total ? offset+1 : 0}} – {{Math.min(offset+50,total)}} / {{total}}</small><button :disabled="busy||offset+50>=total" @click="page(1)">下一页</button></div>
       </aside>
       <section class="panel editor">
         <header class="section-head"><div><h3>{{current ? current.ruleName : '新建业务规则'}}</h3><p v-if="current">{{current.ruleCode}} · v{{current.version}} · {{statuses[current.status]}}</p></div><span v-if="current && current.version!==latestVersion" class="status">历史版本 · 只读</span></header>
         <fieldset :disabled="busy || !editable">
           <div class="form">
             <label>规则编码<input v-model="code" :disabled="!!current" placeholder="RULE_DEMO_001"/></label>
-            <label>规则类型<select v-model="form.rule_type"><option v-for="(label,key) in kinds" :key="key" :value="key">{{label}}</option></select></label>
+            <label>规则类型<select v-model="form.rule_type"><option v-if="!kinds[form.rule_type]" :value="form.rule_type">{{form.rule_type}}</option><option v-for="(label,key) in kinds" :key="key" :value="key">{{label}}</option></select></label>
             <label class="wide">规则名称<input v-model="form.rule_name"/></label>
             <label class="wide">规则内容<textarea v-model="form.content" rows="5"/></label>
             <label>检索关键词<input v-model="form.keywords" placeholder="贷款余额、统计期"/></label>
@@ -42,7 +42,7 @@
           <button v-if="current && current.version===latestVersion && ['PUBLISHED','REJECTED','SUPERSEDED'].includes(current.status)" :disabled="busy" @click="transition('draft')">创建新版本</button>
         </div>
         <p v-if="dirty && current" class="notice">内容尚未保存，保存后才能送审。</p>
-        <div v-if="versions.length" class="history"><b>版本记录</b><button v-for="v in versions" :key="v.id" :class="{selected:current?.id===v.id}" :disabled="busy" @click="show(v)">v{{v.version}} · {{statuses[v.status]}} <small>{{v.publishedAt || ''}}</small></button></div>
+        <div v-if="versions.length" class="history"><b>版本记录</b><button v-for="v in versions" :key="v.id" :class="{selected:current?.id===v.id}" :disabled="busy" @click="chooseVersion(v)">v{{v.version}} · {{statuses[v.status]}} <small>{{v.publishedAt || ''}}</small></button></div>
       </section>
     </div>
   </section>
@@ -74,8 +74,10 @@ function search(){offset.value=0;void run(load)}
 function page(delta:number){offset.value=Math.max(0,offset.value+delta*50);void run(load)}
 function show(v:BusinessRule){current.value=v;code.value=v.ruleCode;note.value='';assetResults.value=[];Object.assign(form,{rule_name:v.ruleName,rule_type:v.ruleType,content:v.content,keywords:v.keywords,scope_desc:v.scope,source_ref:v.sourceRef||'',owner_dept:v.ownerDept||'',links:v.links.map(x=>({asset_type:x.assetType,asset_id:x.assetId}))});saved.value=JSON.stringify(form)}
 async function refresh(code:string){const r=await businessRuleApi.detail(code);versions.value=r.versions;latestVersion.value=r.latestVersion;const v=r.versions[0];if(v)show(v)}
-function open(code:string){void run(()=>refresh(code))}
-function startNew(){current.value=null;versions.value=[];latestVersion.value=0;code.value='';note.value='';assetResults.value=[];Object.assign(form,blank());saved.value=JSON.stringify(form)}
+function mayDiscard(){return !dirty.value || window.confirm("当前草稿尚未保存，确认放弃修改？")}
+function open(code:string){if(mayDiscard())void run(()=>refresh(code))}
+function chooseVersion(v:BusinessRule){if(mayDiscard())show(v)}
+function startNew(){if(saved.value && !mayDiscard())return;current.value=null;versions.value=[];latestVersion.value=0;code.value='';note.value='';assetResults.value=[];Object.assign(form,blank());saved.value=JSON.stringify(form)}
 function findAssets(){if(!assetQuery.value.trim())return;void run(async()=>{assetResults.value=(await assetApi.search(assetQuery.value,{mode:'smart',limit:10})).items.filter(x=>['TABLE','COLUMN','METRIC','CODE_TABLE','STANDARD','WORD_ROOT','STAT_SYSTEM'].includes(x.assetType))})}
 function addLink(item:SearchItem){if(!editable.value)return;if(form.links.length>=20){error.value='单个版本最多关联20个资产';return}if(!form.links.some(x=>x.asset_type===item.assetType&&x.asset_id===item.assetId))form.links.push({asset_type:item.assetType,asset_id:item.assetId})}
 function save(){void run(async()=>{const body={...form};const v=current.value?await businessRuleApi.save(current.value.ruleCode,{...body,expected_version:current.value.version}):await businessRuleApi.create({...body,rule_code:code.value.trim()});await refresh(v.ruleCode);await load()})}
