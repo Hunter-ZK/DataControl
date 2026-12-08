@@ -10,6 +10,7 @@
       <p v-if="evidence.taskContext.businessRuleState === 'unavailable'" class="context-gap">业务规则服务不可用</p>
       <div v-if="evidence.taskContext.businessRules?.length" class="rule-evidence">
         <b>召回的已发布业务规则（适用范围待核验）</b>
+        <small>规则已召回不代表 SQL 已落实，业务口径仍需核验。</small>
         <div v-for="rule in evidence.taskContext.businessRules" :key="rule.ruleCode + ':' + rule.version">
           <span>{{rule.name}} · {{rule.ruleCode}} v{{rule.version}}</span>
           <small>{{rule.matchBasis === 'asset_link' ? '资产关联' : '文字候选'}}<template v-if="rule.sourceRef"> · {{rule.sourceRef}}</template></small>

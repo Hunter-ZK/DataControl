@@ -25,6 +25,7 @@ python_steps = [
     [sys.executable, "-m", "pytest", "-q"],
     [sys.executable, "scripts/search_benchmark.py"],
     [sys.executable, "scripts/evaluate_metadata_retrieval.py"],
+    [sys.executable, "scripts/evaluate_business_rules.py"],
 ]
 
 for command in python_steps:

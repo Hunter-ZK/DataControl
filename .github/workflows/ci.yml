@@ -35,6 +35,7 @@ jobs:
       - run: python -m pytest -q
       - run: python scripts/search_benchmark.py
       - run: python scripts/evaluate_metadata_retrieval.py
+      - run: python scripts/evaluate_business_rules.py
 
   browser-e2e:
     runs-on: ubuntu-24.04

@@ -290,6 +290,8 @@ class ContextService:
                     metric_codes=tuple(sorted(governed)), code_table_nos=tuple(sorted(code_nos)[:30]),
                     standard_nos=tuple(sorted(standard_nos)[:30]), limit=6)
                 rule_state = "available"
+                if not isinstance(result.get("rules"), list):
+                    raise ValueError("Invalid business rule list")
                 if result.get("scopeTruncated"):
                     gap("RULE_SCOPE_TRUNCATED", "", "关联规则超过上下文容量，请缩小范围后重新检索。")
                 for rule in result["rules"][:6]:
@@ -324,7 +326,7 @@ class ContextService:
             except (RuntimeError, ValueError, KeyError, TypeError):
                 rule_state = "unavailable"
                 warnings.append("business_rule_retrieval_unavailable")
-                if task_type == "metric_query":
+                if task_type in {"metric_query", "sql_analysis"}:
                     gap("BUSINESS_RULE_RETRIEVAL_UNAVAILABLE", "", "业务规则服务不可用，无法确认规则证据。")
 
         examples = []
@@ -350,6 +352,6 @@ class ContextService:
             "semanticPreflight": preflight,
             "time": {"requestedValues": list(time_values), "comparison": comparison_kind.value,
                      "defaultParameter": "${dt}", "actualLatestKnown": False},
-            "limitations": ["retrieval_candidates_are_not_confirmed_usage", "lineage_is_not_join_contract",
+            "limitations": ["retrieval_candidates_are_not_confirmed_usage", "business_rules_not_deterministically_validated", "lineage_is_not_join_contract",
                             "not_sql_validation", "no_real_database", "context_is_not_full_intent_validation"],
         }).to_dict()

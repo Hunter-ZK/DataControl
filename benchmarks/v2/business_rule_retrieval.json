@@ -1,0 +1,383 @@
+{
+  "schemaVersion": 1,
+  "description": "人工构建元数据规则；不含真实业务数据。development/validation 为固定回归分组，不是盲测。",
+  "rules": [
+    {
+      "code": "RULE_LOAN_REGION",
+      "name": "贷款地区归属",
+      "keywords": "机构归属,地区,贷款余额",
+      "content": "贷款余额按机构归属地区汇总。",
+      "links": [
+        [
+          "METRIC",
+          "MT_LOAN"
+        ]
+      ],
+      "version": 1,
+      "status": "SUPERSEDED"
+    },
+    {
+      "code": "RULE_LOAN_REGION",
+      "name": "贷款地区归属",
+      "keywords": "机构归属,地区,贷款余额",
+      "content": "贷款余额使用机构所在地统计，不使用客户地址。",
+      "links": [
+        [
+          "METRIC",
+          "MT_LOAN"
+        ]
+      ],
+      "version": 2
+    },
+    {
+      "code": "RULE_LOAN_REGION",
+      "name": "贷款地区归属草稿",
+      "keywords": "贷款余额",
+      "content": "尚未审核的替代内容。",
+      "links": [
+        [
+          "METRIC",
+          "MT_LOAN"
+        ]
+      ],
+      "version": 3,
+      "status": "DRAFT"
+    },
+    {
+      "code": "RULE_LOAN_PERIOD",
+      "name": "贷款月末时点",
+      "keywords": "期末,月末,统计期",
+      "content": "贷款余额固定月末快照，不跨期加总。",
+      "links": [
+        [
+          "STAT_SYSTEM",
+          "SS_LOAN"
+        ]
+      ]
+    },
+    {
+      "code": "RULE_DEPOSIT_CUSTOMER",
+      "name": "存款客户去重",
+      "keywords": "存款,客户去重,证件",
+      "content": "先按合成客户标识汇总存款余额。",
+      "links": [
+        [
+          "TABLE",
+          "DS_DEPOSIT"
+        ]
+      ]
+    },
+    {
+      "code": "RULE_DEPOSIT_BAND",
+      "name": "存款规模区间",
+      "keywords": "存款规模,余额区间",
+      "content": "先汇总客户余额再分组。",
+      "links": [
+        [
+          "COLUMN",
+          "COL_BALANCE"
+        ]
+      ]
+    },
+    {
+      "code": "RULE_CURRENCY",
+      "name": "币种标准",
+      "keywords": "币种,人民币",
+      "content": "金额只在同币种口径下汇总。",
+      "links": [
+        [
+          "CODE_TABLE",
+          "CT_CURRENCY"
+        ]
+      ]
+    },
+    {
+      "code": "RULE_STD",
+      "name": "金额单位",
+      "keywords": "单位,金额",
+      "content": "金额字段以元为单位。",
+      "links": [
+        [
+          "STANDARD",
+          "STD_AMOUNT"
+        ]
+      ]
+    },
+    {
+      "code": "RULE_GENERAL",
+      "name": "历史缺失口径",
+      "keywords": "历史缺失,缺记录",
+      "content": "合成测试历史缺失需要明确口径。",
+      "links": []
+    },
+    {
+      "code": "RULE_UNPUBLISHED",
+      "name": "未发布测试",
+      "keywords": "未发布专属标记",
+      "content": "不得进入已发布规则集合。",
+      "links": [],
+      "status": "APPROVED"
+    },
+    {
+      "code": "RULE_REJECTED",
+      "name": "驳回测试",
+      "keywords": "驳回专属标记",
+      "content": "不应召回。",
+      "links": [],
+      "status": "REJECTED"
+    },
+    {
+      "code": "RULE_BROKEN",
+      "name": "失效资产关联",
+      "keywords": "失效关联专属标记",
+      "content": "待核验资产链接。",
+      "links": [
+        [
+          "TABLE",
+          "DS_MISSING"
+        ]
+      ]
+    },
+    {
+      "code": "ZZZ_TARGET_EXACT",
+      "name": "跨期合成专属",
+      "keywords": "跨期合成专属",
+      "content": "专属精确召回目标。",
+      "links": []
+    }
+  ],
+  "cases": [
+    {
+      "id": "B01",
+      "split": "development",
+      "q": "RULE_LOAN_REGION",
+      "expected": [
+        [
+          "RULE_LOAN_REGION",
+          2
+        ]
+      ],
+      "first": "RULE_LOAN_REGION"
+    },
+    {
+      "id": "B02",
+      "split": "development",
+      "q": "贷款余额按地区",
+      "metric_codes": [
+        "loan_balance"
+      ],
+      "expected": [
+        [
+          "RULE_LOAN_REGION",
+          2
+        ],
+        [
+          "RULE_LOAN_PERIOD",
+          1
+        ]
+      ],
+      "direct": [
+        "RULE_LOAN_REGION",
+        "RULE_LOAN_PERIOD"
+      ]
+    },
+    {
+      "id": "B03",
+      "split": "development",
+      "q": "存款客户去重",
+      "asset_refs": [
+        "TABLE:DS_DEPOSIT"
+      ],
+      "expected": [
+        [
+          "RULE_DEPOSIT_CUSTOMER",
+          1
+        ]
+      ],
+      "direct": [
+        "RULE_DEPOSIT_CUSTOMER"
+      ],
+      "first": "RULE_DEPOSIT_CUSTOMER"
+    },
+    {
+      "id": "B04",
+      "split": "development",
+      "q": "余额区间",
+      "asset_refs": [
+        "COLUMN:COL_BALANCE"
+      ],
+      "expected": [
+        [
+          "RULE_DEPOSIT_BAND",
+          1
+        ]
+      ],
+      "direct": [
+        "RULE_DEPOSIT_BAND"
+      ]
+    },
+    {
+      "id": "B05",
+      "split": "development",
+      "q": "币种",
+      "code_table_nos": [
+        "CURRENCY"
+      ],
+      "expected": [
+        [
+          "RULE_CURRENCY",
+          1
+        ]
+      ],
+      "direct": [
+        "RULE_CURRENCY"
+      ]
+    },
+    {
+      "id": "B06",
+      "split": "development",
+      "q": "金额单位",
+      "standard_nos": [
+        "AMOUNT"
+      ],
+      "expected": [
+        [
+          "RULE_STD",
+          1
+        ]
+      ],
+      "direct": [
+        "RULE_STD"
+      ]
+    },
+    {
+      "id": "B07",
+      "split": "validation",
+      "q": "月末时点",
+      "metric_codes": [
+        "loan_balance"
+      ],
+      "expected": [
+        [
+          "RULE_LOAN_PERIOD",
+          1
+        ],
+        [
+          "RULE_LOAN_REGION",
+          2
+        ]
+      ],
+      "direct": [
+        "RULE_LOAN_PERIOD",
+        "RULE_LOAN_REGION"
+      ],
+      "first": "RULE_LOAN_PERIOD"
+    },
+    {
+      "id": "B08",
+      "split": "validation",
+      "q": "历史缺失",
+      "expected": [
+        [
+          "RULE_GENERAL",
+          1
+        ]
+      ],
+      "first": "RULE_GENERAL"
+    },
+    {
+      "id": "B09",
+      "split": "validation",
+      "q": "未发布专属标记",
+      "expected": [],
+      "forbidden": [
+        "RULE_UNPUBLISHED"
+      ],
+      "no_candidate": true
+    },
+    {
+      "id": "B10",
+      "split": "validation",
+      "q": "驳回专属标记",
+      "expected": [],
+      "forbidden": [
+        "RULE_REJECTED"
+      ],
+      "no_candidate": true
+    },
+    {
+      "id": "B11",
+      "split": "validation",
+      "q": "火星陨石",
+      "expected": [],
+      "no_candidate": true
+    },
+    {
+      "id": "B12",
+      "split": "validation",
+      "q": "失效关联专属标记",
+      "expected": [
+        [
+          "RULE_BROKEN",
+          1
+        ]
+      ],
+      "missing": [
+        "RULE_BROKEN"
+      ]
+    },
+    {
+      "id": "B13",
+      "split": "validation",
+      "q": "ZZZ_TARGET_EXACT",
+      "expected": [
+        [
+          "ZZZ_TARGET_EXACT",
+          1
+        ]
+      ],
+      "first": "ZZZ_TARGET_EXACT"
+    },
+    {
+      "id": "B14",
+      "split": "validation",
+      "q": "贷款余额地区",
+      "metric_codes": [
+        "loan_balance"
+      ],
+      "limit": 1,
+      "expected": [
+        [
+          "RULE_LOAN_REGION",
+          2
+        ]
+      ],
+      "direct": [
+        "RULE_LOAN_REGION"
+      ],
+      "truncated": true
+    },
+    {
+      "id": "B15",
+      "split": "validation",
+      "q": "跨期合成专属",
+      "expected": [
+        [
+          "ZZZ_TARGET_EXACT",
+          1
+        ]
+      ],
+      "first": "ZZZ_TARGET_EXACT"
+    },
+    {
+      "id": "B16",
+      "split": "validation",
+      "q": "",
+      "asset_refs": [
+        "TABLE:DS_MISSING"
+      ],
+      "expected": [],
+      "no_candidate": true
+    }
+  ]
+}

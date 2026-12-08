@@ -5,7 +5,7 @@ Identifiers are looked up by primary key, not interpolated into SQL or URLs.
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from backend.app.api.assets import get_db
@@ -155,9 +155,29 @@ def published_business_rules(
             refs.update((kind, item) for item in db.scalars(
                 select(model.asset_id).where(field.in_(values))).all())
 
+    if metric_code:
+        # Metric -> statistical system is a declared metadata relationship.
+        systems = select(Metric.stat_system_code).where(Metric.metric_code.in_(metric_code))
+        refs.update(("STAT_SYSTEM", item) for item in db.scalars(
+            select(StatisticalSystem.asset_id).where(StatisticalSystem.stat_system_code.in_(systems))
+        ).all())
+
     published = select(BusinessRule).where(
         BusinessRule.status == "PUBLISHED", BusinessRule.reviewed_at.is_not(None),
         BusinessRule.published_at.is_not(None))
+    terms = sorted((term for term in tokens(q) if len(term) >= 2), key=lambda x: (-len(x), x))[:20]
+    # Score before LIMIT, not the first 250 arbitrary rule codes. Escaped LIKE
+    # avoids interpreting rule-code underscores or percent signs as wildcards.
+    head_fields = (BusinessRule.rule_code, BusinessRule.rule_name, BusinessRule.keywords)
+    body_fields = (BusinessRule.scope_desc, BusinessRule.content)
+    term_scores = [
+        case((or_(*(field.contains(term, autoescape=True) for field in head_fields)), 3),
+             (or_(*(field.contains(term, autoescape=True) for field in body_fields)), 1),
+             else_=0)
+        for term in terms
+    ]
+    exact_code = case((func.lower(BusinessRule.rule_code) == q.strip().casefold(), 1000), else_=0)
+    relevance = exact_code + sum(term_scores)
     scoped = []
     scoped_count = 0
     if refs:
@@ -165,24 +185,14 @@ def published_business_rules(
                             BusinessRuleAsset.asset_id == aid) for kind, aid in sorted(refs)))
         scope_stmt = published.where(BusinessRule.asset_links.any(matched))
         scoped_count = int(db.scalar(select(func.count()).select_from(scope_stmt.subquery())) or 0)
-        scoped = db.scalars(scope_stmt.order_by(BusinessRule.rule_code).limit(limit)).all()
+        scoped = db.scalars(scope_stmt.order_by(relevance.desc(), BusinessRule.rule_code).limit(limit)).all()
 
-    terms = sorted((term for term in tokens(q) if len(term) >= 2), key=lambda x: (-len(x), x))[:20]
     remaining = limit - len(scoped)
     lexical = []
     if terms and remaining:
-        # SQL narrows candidates; bounded in-memory rank uses the shared lexical tokenizer.
-        predicates = [field.contains(term, autoescape=True) for term in terms for field in (
-            BusinessRule.rule_code, BusinessRule.rule_name, BusinessRule.keywords,
-            BusinessRule.scope_desc, BusinessRule.content)]
-        candidates = db.scalars(published.where(or_(*predicates)).where(
+        lexical = db.scalars(published.where(relevance > 0).where(
             BusinessRule.id.not_in([row.id for row in scoped])
-        ).order_by(BusinessRule.rule_code).limit(250)).all()
-        def rank(row):
-            head = tokens(" ".join((row.rule_code, row.rule_name, row.keywords)))
-            body = tokens(row.scope_desc + " " + row.content)
-            return (-sum(3 if term in head else 1 if term in body else 0 for term in terms), row.rule_code)
-        lexical = sorted(candidates, key=rank)[:remaining]
+        ).order_by(relevance.desc(), BusinessRule.rule_code).limit(remaining)).all()
 
     def payload(row, basis):
         links = [{"assetType": x.asset_type, "assetId": x.asset_id} for x in row.asset_links]

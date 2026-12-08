@@ -154,3 +154,55 @@ def test_published_rule_context_scope_and_injection():
     assert result["businessRules"][0]["version"] == 2
     assert "UNTRUSTED_BUSINESS_RULE" in {x["code"] for x in result["blockingGaps"]}
     assert result["status"] == "needs_clarification"
+
+
+def test_rule_scope_truncation_and_missing_assets_block_context():
+    from agent3.services.core import Agent3Core
+    base = build_demo_core()
+
+    class Provider:
+        def __getattr__(self, name):
+            return getattr(base.metadata, name)
+
+        def get_business_rules(self, authz, question, **kwargs):
+            return {"scopeTruncated": True, "rules": [
+                {"ruleCode":"R_MISSING","version":1,"status":"PUBLISHED","name":"失效引用",
+                 "content":"按登记的字段统计。","matchBasis":"asset_link",
+                 "missingLinkedAssets":[{"assetType":"COLUMN","assetId":"UNKNOWN"}]},
+                {"ruleCode":"R_LONG","version":1,"status":"PUBLISHED","name":"超长规则",
+                 "content":"规则内容"*700,"matchBasis":"asset_link"},
+                {"ruleCode":"R_CANDIDATE","version":1,"status":"PUBLISHED","name":"候选规则",
+                 "content":"另一统计场景的规则。","matchBasis":"lexical_candidate"},
+            ]}
+
+    core = Agent3Core(metadata=Provider(), semantics=base.semantics)
+    result = core.build_task_context(AuthzContext.system(), "贷款余额",
+        task_type="metric_query", metric_ids=("loan_balance",))
+    assert result["status"] == "needs_clarification"
+    gaps = {(row["code"], row["subject"]) for row in result["blockingGaps"]}
+    assert ("RULE_SCOPE_TRUNCATED", "") in gaps
+    assert ("BUSINESS_RULE_INCOMPLETE", "R_MISSING") in gaps
+    assert ("BUSINESS_RULE_INCOMPLETE", "R_LONG") in gaps
+    assert all(row["applicabilityConfirmed"] is False for row in result["businessRules"])
+    assert len(result["businessRules"][1]["content"]) == 2400
+
+
+def test_rule_service_failure_blocks_metric_and_sql_analysis():
+    from agent3.services.core import Agent3Core
+    base = build_demo_core()
+
+    class Provider:
+        def __getattr__(self, name):
+            return getattr(base.metadata, name)
+
+        def get_business_rules(self, authz, question, **kwargs):
+            raise RuntimeError("synthetic service unavailable")
+
+    core = Agent3Core(metadata=Provider(), semantics=base.semantics)
+    for task_type in ("metric_query", "sql_analysis"):
+        result = core.build_task_context(AuthzContext.system(), "贷款余额",
+            task_type=task_type, metric_ids=("loan_balance",))
+        assert result["status"] == "needs_clarification"
+        assert result["businessRuleState"] == "unavailable"
+        assert "BUSINESS_RULE_RETRIEVAL_UNAVAILABLE" in {x["code"] for x in result["blockingGaps"]}
+        assert not result["businessRules"]
