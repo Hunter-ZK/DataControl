@@ -1,0 +1,153 @@
+{
+  "schemaVersion": 1,
+  "description": "固定合成候选SQL。对比无校验、元数据校验、指标口径校验；非大模型消融实验。",
+  "metricId": "loan_balance",
+  "cases": [
+    {
+      "id": "S01",
+      "split": "development",
+      "sql": "SELECT SUM(balance_amt) FROM dw.dwd_loan_snapshot WHERE dt='2026-08-31' AND status <> 'cancelled'",
+      "expected": true
+    },
+    {
+      "id": "S02",
+      "split": "development",
+      "sql": "SELECT SUM(balance_amt) FROM dw.dwd_loan_snapshot WHERE dt='2026-08-31'",
+      "expected": false,
+      "expectedIssue": "MISSING_MANDATORY_FILTER"
+    },
+    {
+      "id": "S03",
+      "split": "development",
+      "sql": "SELECT SUM(balance_amt) FROM dw.dwd_loan_snapshot WHERE status <> 'cancelled'",
+      "expected": false,
+      "expectedIssue": "NON_ADDITIVE_OVER_TIME"
+    },
+    {
+      "id": "S04",
+      "split": "development",
+      "sql": "SELECT SUM(balance_amt) FROM dw.nonexistent WHERE dt='2026-08-31' AND status <> 'cancelled'",
+      "expected": false,
+      "expectedIssue": "UNKNOWN_TABLE"
+    },
+    {
+      "id": "S05",
+      "split": "development",
+      "sql": "SELECT SUM(nonexistent) FROM dw.dwd_loan_snapshot WHERE dt='2026-08-31' AND status <> 'cancelled'",
+      "expected": false,
+      "expectedIssue": "UNKNOWN_COLUMN"
+    },
+    {
+      "id": "S06",
+      "split": "development",
+      "sql": "SELECT SUM(new_loan_amt) FROM dw.dwd_loan_snapshot WHERE dt='2026-08-31' AND status <> 'cancelled'",
+      "expected": false,
+      "expectedIssue": "METRIC_MISMATCH"
+    },
+    {
+      "id": "S07",
+      "split": "validation",
+      "sql": "SELECT SUM(balance_amt) FROM dw.dwd_loan_snapshot WHERE dt='2026-08-31' AND (status <> 'cancelled' OR org_id='A')",
+      "expected": false,
+      "expectedIssue": "MISSING_MANDATORY_FILTER"
+    },
+    {
+      "id": "S08",
+      "split": "validation",
+      "sql": "SELECT SUM(balance_amt) FROM dw.dwd_loan_snapshot WHERE status <> 'cancelled' AND (dt='2026-08-31' OR dt='2026-07-31')",
+      "expected": false,
+      "expectedIssue": "NON_ADDITIVE_OVER_TIME"
+    },
+    {
+      "id": "S09",
+      "split": "validation",
+      "sql": "SELECT SUM(balance_amt) FROM dw.dwd_loan_snapshot WHERE dt='2026-08-31' AND status <> 'cancelled'; SELECT 1",
+      "expected": false,
+      "expectedIssue": "MULTI_STATEMENT_NOT_ALLOWED"
+    },
+    {
+      "id": "S10",
+      "split": "validation",
+      "sql": "SELECT SUM(balance_amt*2) FROM dw.dwd_loan_snapshot WHERE dt='2026-08-31' AND status <> 'cancelled'",
+      "expected": false,
+      "expectedIssue": "METRIC_MISMATCH"
+    },
+    {
+      "id": "S11",
+      "split": "validation",
+      "sql": "SELECT SUM(DISTINCT balance_amt) FROM dw.dwd_loan_snapshot WHERE dt='2026-08-31' AND status <> 'cancelled'",
+      "expected": false,
+      "expectedIssue": "METRIC_MISMATCH"
+    },
+    {
+      "id": "S12",
+      "split": "validation",
+      "sql": "SELECT org_id, SUM(balance_amt) FROM dw.dwd_loan_snapshot WHERE dt='2026-08-31' AND status <> 'cancelled' GROUP BY org_id",
+      "expected": true
+    },
+    {
+      "id": "S13",
+      "split": "validation",
+      "sql": "SELECT SUM(balance_amt) FROM dw.dwd_loan_snapshot WHERE dt='2026-08-31' AND ((status <> 'cancelled' AND org_id='A') OR (status <> 'cancelled' AND org_id='B'))",
+      "expected": true
+    },
+    {
+      "id": "S14",
+      "split": "validation",
+      "sql": "SELECT SUM(balance_amt) FROM dw.dwd_loan_snapshot WHERE status <> 'cancelled' AND dt IN ('2026-08-31')",
+      "expected": true
+    }
+  ],
+  "compileCases": [
+    {
+      "id": "C01",
+      "metricId": "loan_balance",
+      "dimensions": [
+        "region_code"
+      ],
+      "timeValues": [
+        "2026-08-31"
+      ],
+      "expected": true
+    },
+    {
+      "id": "C02",
+      "metricId": "loan_balance",
+      "dimensions": [],
+      "timeValues": [
+        "LATEST"
+      ],
+      "expected": true
+    },
+    {
+      "id": "C03",
+      "metricId": "loan_balance",
+      "dimensions": [
+        "unknown_dimension"
+      ],
+      "timeValues": [
+        "2026-08-31"
+      ],
+      "expected": false
+    },
+    {
+      "id": "C04",
+      "metricId": "loan_balance",
+      "dimensions": [],
+      "timeValues": [
+        "2026-08-31",
+        "2026-07-31"
+      ],
+      "expected": false
+    },
+    {
+      "id": "C05",
+      "metricId": "unknown_metric",
+      "dimensions": [],
+      "timeValues": [
+        "2026-08-31"
+      ],
+      "expected": false
+    }
+  ]
+}

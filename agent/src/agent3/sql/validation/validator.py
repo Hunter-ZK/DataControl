@@ -429,15 +429,15 @@ class SQLValidator:
         issues: list[ValidationIssue] = []
         # Governed single-metric validation is conservative for the standard
         # projection. A nested unrelated aggregate cannot satisfy it.
-        functions = [node for projection in tree.selects for node in projection.walk()
-                     if isinstance(node, exp.AggFunc) and node.find_ancestor(exp.Select) is tree] if isinstance(tree, exp.Select) else []
-        matched_agg = False
-        for fn in functions:
-            if fn.key.casefold() == metric.aggregation.casefold():
-                cols = {column.name.casefold() for column in fn.find_all(exp.Column)}
-                if metric.measure.casefold() in cols:
-                    matched_agg = True
-                    break
+        projections = [node.this if isinstance(node, exp.Alias) else node
+                       for node in tree.selects] if isinstance(tree, exp.Select) else []
+        matched_agg = any(
+            isinstance(node, exp.AggFunc)
+            and node.key.casefold() == metric.aggregation.casefold()
+            and isinstance(node.this, exp.Column)
+            and node.this.name.casefold() == metric.measure.casefold()
+            for node in projections
+        )
         if not matched_agg:
             issues.append(
                 ValidationIssue(
@@ -454,6 +454,18 @@ class SQLValidator:
                 )
             )
 
+        from_clause = tree.args.get("from_") if isinstance(tree, exp.Select) else None
+        source = from_clause.this if from_clause is not None else None
+        if (not isinstance(source, exp.Table)
+                or self._table_name(source).casefold() != metric.source_entity.casefold()
+                or tree.args.get("joins")
+                or len(list(tree.find_all(exp.Table))) != 1):
+            issues.append(ValidationIssue(
+                "METRIC_SCOPE_UNSUPPORTED", Severity.ERROR,
+                "标准指标校验要求唯一且明确的治理来源表；复杂查询需要单独分析。",
+                "按治理指标编译标准查询，或明确复杂SQL的来源与口径后独立核验。",
+                action=IssueAction.BLOCK,
+            ))
         where = tree.args.get("where") if isinstance(tree, exp.Select) else None
         for required in metric.mandatory_filters:
             if not self._has_filter(where, required):

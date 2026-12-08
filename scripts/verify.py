@@ -43,6 +43,7 @@ except ImportError as exc:
 agent_steps = [
     [sys.executable, "agent/scripts/check_architecture.py"],
     [sys.executable, "-m", "pytest", "-q", "agent/tests"],
+    [sys.executable, "agent/scripts/evaluate_p1_sql.py"],
 ]
 for command in agent_steps:
     print(">", " ".join(command))

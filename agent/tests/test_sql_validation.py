@@ -170,3 +170,12 @@ def test_nested_filter_does_not_satisfy_outer_governed_metric():
              (SELECT org_id FROM dw.dwd_loan_snapshot WHERE status <> 'cancelled')"""
     result = build_demo_core().validate_sql(AuthzContext.system(), sql, metric_id="loan_balance")
     assert "MISSING_MANDATORY_FILTER" in codes(result)
+
+
+def test_metric_aggregate_must_use_exact_measure_not_expression():
+    core = build_demo_core()
+    for measure in ("balance_amt * 2", "DISTINCT balance_amt"):
+        sql = f"SELECT SUM({measure}) FROM dw.dwd_loan_snapshot WHERE dt='2026-08-31' AND status <> 'cancelled'"
+        result = core.validate_sql(AuthzContext.system(), sql, metric_id="loan_balance")
+        assert not result["valid"]
+        assert "METRIC_MISMATCH" in codes(result)

@@ -60,7 +60,9 @@ def backup(source: Path, destination: Path) -> dict:
     except Exception:
         destination.unlink(missing_ok=True)
         raise
-    return {**snapshot, "sha256": hashlib.file_digest(destination.open("rb"), "sha256").hexdigest()}
+    with destination.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    return {**snapshot, "sha256": digest}
 
 
 def recovery_drill(snapshot: Path) -> dict:
