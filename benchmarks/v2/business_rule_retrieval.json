@@ -113,7 +113,7 @@
     {
       "code": "RULE_UNPUBLISHED",
       "name": "未发布测试",
-      "keywords": "未发布专属标记",
+      "keywords": "unpublishedonlyxyz",
       "content": "不得进入已发布规则集合。",
       "links": [],
       "status": "APPROVED"
@@ -121,7 +121,7 @@
     {
       "code": "RULE_REJECTED",
       "name": "驳回测试",
-      "keywords": "驳回专属标记",
+      "keywords": "rejectedonlyxyz",
       "content": "不应召回。",
       "links": [],
       "status": "REJECTED"
@@ -288,7 +288,7 @@
     {
       "id": "B09",
       "split": "validation",
-      "q": "未发布专属标记",
+      "q": "unpublishedonlyxyz",
       "expected": [],
       "forbidden": [
         "RULE_UNPUBLISHED"
@@ -298,7 +298,7 @@
     {
       "id": "B10",
       "split": "validation",
-      "q": "驳回专属标记",
+      "q": "rejectedonlyxyz",
       "expected": [],
       "forbidden": [
         "RULE_REJECTED"
