@@ -19,7 +19,7 @@ test('admin edits linked rules, reviews, publishes and preserves the prior versi
     items:[{assetId:'DS_TEST',assetType:'TABLE',title:'合成贷款表',technicalName:'demo.loan'}],
     total:1,facets:{assetTypes:{TABLE:1},layers:{},catalogs:{},statuses:{}}
   }}}))
-  await page.route('**/api/v1/admin/business-rules**', async route => {
+  await page.route(/\/api\/v1\/admin\/business-rules(?:[/?]|$)/, async route => {
     const path = new URL(route.request().url()).pathname
     const method = route.request().method()
     const latest = versions[0]
