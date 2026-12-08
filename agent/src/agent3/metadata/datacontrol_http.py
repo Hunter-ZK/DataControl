@@ -134,6 +134,19 @@ class PortalMetadataProvider:
         return self._get(f"/agent-assets/lineage/{asset_type}/{asset_id}",
                          params={"depth": max(1, min(depth, 3))})
 
+    def get_business_rules(self, authz: AuthzContext, question: str, *,
+                           asset_refs: tuple[str, ...] = (), metric_codes: tuple[str, ...] = (),
+                           code_table_nos: tuple[str, ...] = (), standard_nos: tuple[str, ...] = (),
+                           limit: int = 6) -> dict[str, Any]:
+        _ = authz
+        result = self._get("/agent-assets/business-rules", params={
+            "q": question[:500], "asset_ref": list(asset_refs), "metric_code": list(metric_codes),
+            "code_table_no": list(code_table_nos), "standard_no": list(standard_nos), "limit": limit,
+        })
+        if not isinstance(result, dict) or not isinstance(result.get("rules"), list):
+            raise PortalMetadataError("Invalid business rule response")
+        return result
+
     def all_tables(self, authz: AuthzContext) -> tuple[TableMetadata, ...]:
         _ = authz
         tables: list[TableMetadata] = []

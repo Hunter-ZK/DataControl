@@ -262,6 +262,71 @@ class ContextService:
 
         definitions = [metric_definition(metric) for metric in metrics]
         dependency_definitions = [metric_definition(metric) for metric in dependencies.values()]
+        business_rules = []
+        rule_state = "not_supported"
+        rule_lookup = getattr(self.metadata, "get_business_rules", None)
+        if rule_lookup:
+            refs = set()
+            code_nos = set()
+            standard_nos = set()
+            for table in tables.values():
+                # Search-only candidates are not confirmed task scope.
+                if not roles[table.full_name].intersection({"requested", "metric_source"}):
+                    continue
+                if table.asset_id:
+                    refs.add("TABLE:" + table.asset_id)
+                for column in table.columns:
+                    if column.name.casefold() in required[table.full_name]:
+                        if column.asset_id:
+                            refs.add("COLUMN:" + column.asset_id)
+                        if column.code_table_no:
+                            code_nos.add(column.code_table_no)
+                        if column.standard_no:
+                            standard_nos.add(column.standard_no)
+            if len(refs) > 80 or len(code_nos) > 30 or len(standard_nos) > 30:
+                gap("RULE_SCOPE_BUDGET", "", "规则关联范围超过检索预算，请拆分任务。")
+            try:
+                result = rule_lookup(authz, question, asset_refs=tuple(sorted(refs)[:80]),
+                    metric_codes=tuple(sorted(governed)), code_table_nos=tuple(sorted(code_nos)[:30]),
+                    standard_nos=tuple(sorted(standard_nos)[:30]), limit=6)
+                rule_state = "available"
+                if result.get("scopeTruncated"):
+                    gap("RULE_SCOPE_TRUNCATED", "", "关联规则超过上下文容量，请缩小范围后重新检索。")
+                for rule in result["rules"][:6]:
+                    if not isinstance(rule, dict) or rule.get("status") != "PUBLISHED":
+                        continue
+                    code = str(rule.get("ruleCode") or "")
+                    basis = rule.get("matchBasis")
+                    if basis not in {"asset_link", "lexical_candidate"} or not code:
+                        continue
+                    content = str(rule.get("content") or "")
+                    scope = str(rule.get("scope") or "")
+                    raw = "\n".join(str(rule.get(key) or "") for key in (
+                        "name", "content", "scope", "sourceRef", "ownerDept"))
+                    if scan_retrieved_evidence(raw):
+                        warnings.append("instruction_like_business_rule_excluded")
+                        if basis == "asset_link":
+                            gap("UNTRUSTED_BUSINESS_RULE", code, "关联规则含疑似指令内容，需要人工核验。")
+                        continue
+                    incomplete = len(content) > 2400 or len(scope) > 600 or bool(rule.get("missingLinkedAssets"))
+                    if incomplete and basis == "asset_link":
+                        gap("BUSINESS_RULE_INCOMPLETE", code, "关联规则内容超限或存在失效资产，需要人工核验。")
+                    business_rules.append({
+                        "ruleCode": code, "version": rule.get("version"),
+                        "name": text(str(rule.get("name") or ""), limit=200),
+                        "ruleType": rule.get("ruleType"), "content": content[:2400],
+                        "scope": scope[:600], "sourceRef": str(rule.get("sourceRef") or "")[:500],
+                        "publishedAt": rule.get("publishedAt"), "links": rule.get("links", []),
+                        "matchedAssets": rule.get("matchedAssets", []), "matchBasis": basis,
+                        "truncatedOrIncomplete": incomplete, "authority": "published_rule_evidence",
+                        "applicabilityConfirmed": False,
+                    })
+            except (RuntimeError, ValueError, KeyError, TypeError):
+                rule_state = "unavailable"
+                warnings.append("business_rule_retrieval_unavailable")
+                if task_type == "metric_query":
+                    gap("BUSINESS_RULE_RETRIEVAL_UNAVAILABLE", "", "业务规则服务不可用，无法确认规则证据。")
+
         examples = []
         for example in self.verified_sql.search(authz, question, limit=3):
             if not set(example.tables).intersection(tables):
@@ -280,7 +345,8 @@ class ContextService:
             "tables": table_payload, "assetCandidates": candidates, "metrics": definitions,
             "metricDependencies": dependency_definitions, "metricDependencyLinks": dependency_links,
             "metricCandidates": list(metric_candidates.values())[:10], "dimensionLinks": links,
-            "lineage": lineage, "examples": examples, "blockingGaps": gaps, "warnings": warnings,
+            "lineage": lineage, "businessRules": business_rules, "businessRuleState": rule_state,
+            "examples": examples, "blockingGaps": gaps, "warnings": warnings,
             "semanticPreflight": preflight,
             "time": {"requestedValues": list(time_values), "comparison": comparison_kind.value,
                      "defaultParameter": "${dt}", "actualLatestKnown": False},

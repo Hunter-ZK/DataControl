@@ -7,6 +7,14 @@
     <div v-if="evidence?.taskContext" class="context-summary">
       <div class="context-summary-head"><b>业务上下文</b><small>{{ evidence.taskContext.status === 'assembled' ? '证据已组装 · 非SQL校验' : '存在待确认信息' }}</small></div>
       <p>{{ evidence.taskContext.tableCount }} 张表 · {{ evidence.taskContext.metricCount }} 个指标 · {{ evidence.taskContext.lineageCount }} 条血缘</p>
+      <p v-if="evidence.taskContext.businessRuleState === 'unavailable'" class="context-gap">业务规则服务不可用</p>
+      <div v-if="evidence.taskContext.businessRules?.length" class="rule-evidence">
+        <b>召回的已发布业务规则（适用范围待核验）</b>
+        <div v-for="rule in evidence.taskContext.businessRules" :key="rule.ruleCode + ':' + rule.version">
+          <span>{{rule.name}} · {{rule.ruleCode}} v{{rule.version}}</span>
+          <small>{{rule.matchBasis === 'asset_link' ? '资产关联' : '文字候选'}}<template v-if="rule.sourceRef"> · {{rule.sourceRef}}</template></small>
+        </div>
+      </div>
       <p v-for="(gap, index) in evidence.taskContext.blockingGaps" :key="index" class="context-gap">{{ gap.subject ? gap.subject + '：' : '' }}{{ gap.message }}</p>
     </div>
     <div v-if="evidence?.period" class="evidence-row"><span>统计期间</span><b>{{ evidence.period.label }}</b></div>
@@ -125,6 +133,7 @@ function dimensionName(value: string) {
 .context-summary-head small { color:#55798c; font-size:11px; }
 .context-summary p { margin:5px 0 0; line-height:1.5; }
 .context-summary .context-gap { color:#986224; }
+.rule-evidence{display:grid;gap:6px;margin-top:9px;padding-top:8px;border-top:1px solid #d3e4ed}.rule-evidence>div{display:grid;gap:3px}.rule-evidence small{color:#607f8e}
 .evidence-area { margin-top: 15px; padding: 14px 16px; background: #e7f2f8; border: 1px solid #9fc5d6; border-left: 4px solid #237fa7; border-radius: 12px; display: grid; gap: 11px; }
 .evidence-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-bottom:9px; border-bottom:1px solid #bfd8e3; }
 .evidence-head > span { font-size:13px; font-weight:850; color:#235c75; }

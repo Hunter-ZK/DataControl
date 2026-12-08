@@ -324,7 +324,7 @@ export interface AgentDatasetEvidence {
 }
 
 export interface AgentEvidence {
-  taskContext?: { contextId?: string; status: string; sourceCallId?: string; tableCount: number; metricCount: number; lineageCount: number; blockingGaps: Array<{code: string; subject?: string; message: string}> } | null
+  taskContext?: { contextId?: string; status: string; sourceCallId?: string; tableCount: number; metricCount: number; lineageCount: number; businessRuleState?: string; businessRules?: Array<{ruleCode: string; version: number; name: string; matchBasis: string; sourceRef?: string}>; blockingGaps: Array<{code: string; subject?: string; message: string}> } | null
   assets?: Array<{ assetId: string; assetType: string; title: string; technicalName?: string; sourceCallId?: string }>
   metrics?: AgentMetricEvidence[]
   datasets?: AgentDatasetEvidence[]

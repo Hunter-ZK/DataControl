@@ -5,12 +5,12 @@ Identifiers are looked up by primary key, not interpolated into SQL or URLs.
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from backend.app.api.assets import get_db
 from backend.app.db.models import (
-    CodeTable, Column, DataStandard, Dataset, Metric, StatisticalSystem,
+    BusinessRule, BusinessRuleAsset, CodeTable, Column, DataStandard, Dataset, Metric, StatisticalSystem,
     TableLineage, WordRoot,
 )
 
@@ -115,6 +115,93 @@ def lineage(asset_type: str, asset_id: str, depth: int = Query(1, ge=1, le=3),
         visited |= nxt
     return {"code": "OK", "data": {"assetId": asset_id, "assetType": "TABLE",
                                    "edges": edges[:160], "nodes": sorted(visited)}}
+
+
+@router.get("/business-rules")
+def published_business_rules(
+    q: str = Query(default="", max_length=500),
+    asset_ref: list[str] = Query(default=[]),
+    metric_code: list[str] = Query(default=[]),
+    code_table_no: list[str] = Query(default=[]),
+    standard_no: list[str] = Query(default=[]),
+    limit: int = Query(6, ge=1, le=12),
+    db: Session = Depends(get_db),
+):
+    """Published rule evidence; scope matches precede lexical candidates.
+
+    This is a metadata read API. A matched link is not proof of applicability.
+    The draft/admin history is deliberately excluded.
+    """
+    from backend.app.search.smart import tokens
+
+    if len(asset_ref) > 80 or any(len(x) > 100 for x in asset_ref):
+        raise HTTPException(422, "Too many or invalid asset references")
+    if any(len(values) > 30 or any(len(x) > 100 for x in values)
+           for values in (metric_code, code_table_no, standard_no)):
+        raise HTTPException(422, "Too many or invalid semantic references")
+    refs: set[tuple[str, str]] = set()
+    for value in asset_ref:
+        kind, _, asset_id = value.partition(":")
+        if kind not in ASSET_MODELS or not asset_id:
+            raise HTTPException(422, "Invalid asset reference")
+        if db.get(ASSET_MODELS[kind], asset_id) is not None:
+            refs.add((kind, asset_id))
+    for kind, model, field, values in (
+        ("METRIC", Metric, Metric.metric_code, metric_code),
+        ("CODE_TABLE", CodeTable, CodeTable.code_table_no, code_table_no),
+        ("STANDARD", DataStandard, DataStandard.standard_no, standard_no),
+    ):
+        if values:
+            refs.update((kind, item) for item in db.scalars(
+                select(model.asset_id).where(field.in_(values))).all())
+
+    published = select(BusinessRule).where(
+        BusinessRule.status == "PUBLISHED", BusinessRule.reviewed_at.is_not(None),
+        BusinessRule.published_at.is_not(None))
+    scoped = []
+    scoped_count = 0
+    if refs:
+        matched = or_(*(and_(BusinessRuleAsset.asset_type == kind,
+                            BusinessRuleAsset.asset_id == aid) for kind, aid in sorted(refs)))
+        scope_stmt = published.where(BusinessRule.asset_links.any(matched))
+        scoped_count = int(db.scalar(select(func.count()).select_from(scope_stmt.subquery())) or 0)
+        scoped = db.scalars(scope_stmt.order_by(BusinessRule.rule_code).limit(limit)).all()
+
+    terms = sorted((term for term in tokens(q) if len(term) >= 2), key=lambda x: (-len(x), x))[:20]
+    remaining = limit - len(scoped)
+    lexical = []
+    if terms and remaining:
+        # SQL narrows candidates; bounded in-memory rank uses the shared lexical tokenizer.
+        predicates = [field.contains(term, autoescape=True) for term in terms for field in (
+            BusinessRule.rule_code, BusinessRule.rule_name, BusinessRule.keywords,
+            BusinessRule.scope_desc, BusinessRule.content)]
+        candidates = db.scalars(published.where(or_(*predicates)).where(
+            BusinessRule.id.not_in([row.id for row in scoped])
+        ).order_by(BusinessRule.rule_code).limit(250)).all()
+        def rank(row):
+            head = tokens(" ".join((row.rule_code, row.rule_name, row.keywords)))
+            body = tokens(row.scope_desc + " " + row.content)
+            return (-sum(3 if term in head else 1 if term in body else 0 for term in terms), row.rule_code)
+        lexical = sorted(candidates, key=rank)[:remaining]
+
+    def payload(row, basis):
+        links = [{"assetType": x.asset_type, "assetId": x.asset_id} for x in row.asset_links]
+        missing = [x for x in links if db.get(ASSET_MODELS[x["assetType"]], x["assetId"]) is None]
+        return {
+            "ruleCode": row.rule_code, "version": row.version, "name": row.rule_name,
+            "ruleType": row.rule_type, "content": row.content, "scope": row.scope_desc,
+            "sourceRef": row.source_ref or "", "ownerDept": row.owner_dept or "",
+            "publishedAt": row.published_at.isoformat(), "status": row.status,
+            "links": links, "missingLinkedAssets": missing, "matchBasis": basis,
+            "matchedAssets": [x for x in links if (x["assetType"], x["assetId"]) in refs],
+            "authority": "published_rule_evidence",
+        }
+
+    return {"code": "OK", "data": {
+        "rules": [payload(row, "asset_link") for row in scoped] +
+                 [payload(row, "lexical_candidate") for row in lexical],
+        "scopedCount": scoped_count, "scopeTruncated": scoped_count > len(scoped),
+    }}
 
 
 @router.get("/{asset_type}/{asset_id}")

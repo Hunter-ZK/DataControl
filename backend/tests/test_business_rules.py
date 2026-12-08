@@ -46,6 +46,7 @@ def test_business_rule_draft_review_publish_and_version_history():
         assert created.status_code == 201, created.text
         first = created.json()["data"]
         assert (first["version"], first["status"], first["createdBy"]) == (1, "DRAFT", admin.id)
+        assert rule_code not in str(client.get("/api/v1/agent-assets/business-rules", params={"q": rule_code}).json())
 
         listed = client.get("/api/v1/admin/business-rules", params={"status": "DRAFT"})
         assert listed.status_code == 200
@@ -111,6 +112,7 @@ def test_business_rule_draft_review_publish_and_version_history():
         })
         assert approved.status_code == 200
         assert approved.json()["data"]["status"] == "APPROVED"
+        assert rule_code not in str(client.get("/api/v1/agent-assets/business-rules", params={"q": rule_code}).json())
 
         published = client.post(base + "/publish", json={"expected_version": 2})
         assert published.status_code == 200
@@ -139,6 +141,8 @@ def test_business_rule_draft_review_publish_and_version_history():
         ]
         assert versions[0]["reviewedBy"] == admin.id
         assert versions[0]["publishedBy"] == admin.id
+        evidence = client.get("/api/v1/agent-assets/business-rules", params={"q": rule_code}).json()["data"]
+        assert [(x["version"],x["matchBasis"]) for x in evidence["rules"] if x["ruleCode"] == rule_code] == [(3,"lexical_candidate")]
     finally:
         app.dependency_overrides.pop(get_current_user, None)
         with SessionLocal() as db:
@@ -198,6 +202,12 @@ def test_rule_links_are_validated_and_version_scoped():
         assert versions[0]["links"] == []
         assert versions[1]["links"] == created.json()["data"]["links"]
         assert versions[1]["status"] == "PUBLISHED"
+        evidence = client.get("/api/v1/agent-assets/business-rules", params={"asset_ref": f"TABLE:{asset}"})
+        assert evidence.status_code == 200, evidence.text
+        found = [x for x in evidence.json()["data"]["rules"] if x["ruleCode"] == code]
+        assert len(found) == 1 and found[0]["version"] == 1
+        assert found[0]["matchBasis"] == "asset_link"
+        assert found[0]["status"] == "PUBLISHED"
     finally:
         app.dependency_overrides.pop(get_current_user, None)
         with SessionLocal() as db:
