@@ -1,0 +1,325 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from backend.app.api.admin import require_admin
+from backend.app.api.assets import get_db
+from backend.app.db.models import BusinessRule, User
+
+router = APIRouter(prefix="/api/v1/admin/business-rules", tags=["business-rules"])
+
+RULE_STATUSES = {"DRAFT", "PENDING_REVIEW", "APPROVED", "REJECTED", "PUBLISHED", "SUPERSEDED"}
+NEW_DRAFT_ALLOWED_FROM = {"PUBLISHED", "REJECTED", "SUPERSEDED"}
+
+
+class RuleFields(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    rule_name: str = Field(min_length=2, max_length=200)
+    rule_type: str = Field(min_length=2, max_length=32, pattern=r"^[A-Z][A-Z0-9_]*$")
+    content: str = Field(min_length=8, max_length=20000)
+    keywords: str = Field(default="", max_length=1000)
+    scope_desc: str = Field(default="", max_length=2000)
+    source_ref: str | None = Field(default=None, max_length=500)
+    owner_dept: str | None = Field(default=None, max_length=128)
+
+
+class RuleCreate(RuleFields):
+    rule_code: str = Field(min_length=2, max_length=64, pattern=r"^[A-Z][A-Z0-9_]*$")
+
+
+class RuleDraftUpdate(RuleFields):
+    expected_version: int = Field(ge=1)
+
+
+class VersionTransition(BaseModel):
+    expected_version: int = Field(ge=1)
+
+
+class RuleReview(VersionTransition):
+    decision: Literal["APPROVE", "REJECT"]
+    review_note: str = Field(min_length=10, max_length=2000)
+
+
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat(timespec="seconds") if value else None
+
+
+def _serialize(row: BusinessRule) -> dict:
+    return {
+        "id": row.id,
+        "ruleCode": row.rule_code,
+        "version": row.version,
+        "ruleName": row.rule_name,
+        "ruleType": row.rule_type,
+        "content": row.content,
+        "keywords": row.keywords,
+        "scope": row.scope_desc,
+        "sourceRef": row.source_ref,
+        "ownerDept": row.owner_dept,
+        "status": row.status,
+        "createdBy": row.created_by,
+        "submittedBy": row.submitted_by,
+        "submittedAt": _iso(row.submitted_at),
+        "reviewedBy": row.reviewed_by,
+        "reviewedAt": _iso(row.reviewed_at),
+        "reviewNote": row.review_note,
+        "publishedBy": row.published_by,
+        "publishedAt": _iso(row.published_at),
+        "createdAt": _iso(row.created_at),
+        "updatedAt": _iso(row.updated_at),
+    }
+
+
+def _latest(db: Session, rule_code: str) -> BusinessRule:
+    row = db.execute(
+        select(BusinessRule)
+        .where(BusinessRule.rule_code == rule_code)
+        .order_by(BusinessRule.version.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(404, "Business rule not found")
+    return row
+
+
+def _check_version(row: BusinessRule, expected_version: int) -> None:
+    if row.version != expected_version:
+        raise HTTPException(409, "Business rule version changed; reload before retrying")
+
+
+def _commit(db: Session) -> None:
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Business rule code/version already exists") from exc
+
+
+@router.post("", status_code=201)
+def create_business_rule(
+    body: RuleCreate,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    existing = db.scalar(
+        select(BusinessRule.id).where(BusinessRule.rule_code == body.rule_code)
+    )
+    if existing is not None:
+        raise HTTPException(409, "Business rule code already exists")
+    now = datetime.utcnow()
+    row = BusinessRule(
+        **body.model_dump(exclude={"rule_code"}),
+        rule_code=body.rule_code,
+        version=1,
+        status="DRAFT",
+        created_by=admin.id,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(row)
+    _commit(db)
+    db.refresh(row)
+    return {"code": "OK", "data": _serialize(row)}
+
+
+@router.get("")
+def list_business_rules(
+    status: str | None = None,
+    keyword: str | None = None,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    if status and status not in RULE_STATUSES:
+        raise HTTPException(422, "Unsupported business rule status")
+    latest_versions = (
+        select(
+            BusinessRule.rule_code.label("rule_code"),
+            func.max(BusinessRule.version).label("latest_version"),
+        )
+        .group_by(BusinessRule.rule_code)
+        .subquery()
+    )
+    stmt = select(BusinessRule).join(
+        latest_versions,
+        and_(
+            BusinessRule.rule_code == latest_versions.c.rule_code,
+            BusinessRule.version == latest_versions.c.latest_version,
+        ),
+    )
+    if status:
+        stmt = stmt.where(BusinessRule.status == status)
+    if keyword and keyword.strip():
+        like = f"%{keyword.strip()[:200]}%"
+        stmt = stmt.where(or_(
+            BusinessRule.rule_code.like(like),
+            BusinessRule.rule_name.like(like),
+            BusinessRule.content.like(like),
+            BusinessRule.keywords.like(like),
+        ))
+    total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+    rows = db.execute(
+        stmt.order_by(BusinessRule.rule_code).offset(offset).limit(limit)
+    ).scalars().all()
+    return {
+        "code": "OK",
+        "data": {
+            "items": [_serialize(row) for row in rows],
+            "total": total,
+            "offset": offset,
+            "limit": limit,
+        },
+    }
+
+
+@router.get("/{rule_code}")
+def get_business_rule(
+    rule_code: str,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    rows = db.execute(
+        select(BusinessRule)
+        .where(BusinessRule.rule_code == rule_code)
+        .order_by(BusinessRule.version.desc())
+    ).scalars().all()
+    if not rows:
+        raise HTTPException(404, "Business rule not found")
+    return {
+        "code": "OK",
+        "data": {
+            "ruleCode": rule_code,
+            "latestVersion": rows[0].version,
+            "versions": [_serialize(row) for row in rows],
+        },
+    }
+
+
+@router.post("/{rule_code}/draft", status_code=201)
+def create_business_rule_draft(
+    rule_code: str,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    latest = _latest(db, rule_code)
+    if latest.status not in NEW_DRAFT_ALLOWED_FROM:
+        raise HTTPException(409, "A draft or review decision is already pending for this rule")
+    now = datetime.utcnow()
+    row = BusinessRule(
+        rule_code=latest.rule_code,
+        version=latest.version + 1,
+        rule_name=latest.rule_name,
+        rule_type=latest.rule_type,
+        content=latest.content,
+        keywords=latest.keywords,
+        scope_desc=latest.scope_desc,
+        source_ref=latest.source_ref,
+        owner_dept=latest.owner_dept,
+        status="DRAFT",
+        created_by=admin.id,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(row)
+    _commit(db)
+    db.refresh(row)
+    return {"code": "OK", "data": _serialize(row)}
+
+
+@router.put("/{rule_code}/draft")
+def update_business_rule_draft(
+    rule_code: str,
+    body: RuleDraftUpdate,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    row = _latest(db, rule_code)
+    _check_version(row, body.expected_version)
+    if row.status != "DRAFT":
+        raise HTTPException(409, "Only the latest draft can be edited")
+    for key, value in body.model_dump(exclude={"expected_version"}).items():
+        setattr(row, key, value)
+    row.updated_at = datetime.utcnow()
+    _commit(db)
+    db.refresh(row)
+    return {"code": "OK", "data": _serialize(row)}
+
+
+@router.post("/{rule_code}/submit-review")
+def submit_business_rule_for_review(
+    rule_code: str,
+    body: VersionTransition,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    row = _latest(db, rule_code)
+    _check_version(row, body.expected_version)
+    if row.status != "DRAFT":
+        raise HTTPException(409, "Only a draft can be submitted for review")
+    row.status = "PENDING_REVIEW"
+    row.submitted_by = admin.id
+    row.submitted_at = datetime.utcnow()
+    row.updated_at = datetime.utcnow()
+    _commit(db)
+    db.refresh(row)
+    return {"code": "OK", "data": _serialize(row)}
+
+
+@router.post("/{rule_code}/review")
+def review_business_rule(
+    rule_code: str,
+    body: RuleReview,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    row = _latest(db, rule_code)
+    _check_version(row, body.expected_version)
+    if row.status != "PENDING_REVIEW":
+        raise HTTPException(409, "Only a submitted rule can be reviewed")
+    row.status = "APPROVED" if body.decision == "APPROVE" else "REJECTED"
+    row.reviewed_by = admin.id
+    row.reviewed_at = datetime.utcnow()
+    row.review_note = body.review_note
+    row.updated_at = datetime.utcnow()
+    _commit(db)
+    db.refresh(row)
+    return {"code": "OK", "data": _serialize(row)}
+
+
+@router.post("/{rule_code}/publish")
+def publish_business_rule(
+    rule_code: str,
+    body: VersionTransition,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    row = _latest(db, rule_code)
+    _check_version(row, body.expected_version)
+    if row.status != "APPROVED":
+        raise HTTPException(409, "Only an approved rule version can be published")
+    now = datetime.utcnow()
+    previous = db.execute(
+        select(BusinessRule).where(
+            BusinessRule.rule_code == rule_code,
+            BusinessRule.status == "PUBLISHED",
+        )
+    ).scalars().all()
+    for old in previous:
+        old.status = "SUPERSEDED"
+        old.updated_at = now
+    row.status = "PUBLISHED"
+    row.published_by = admin.id
+    row.published_at = now
+    row.updated_at = now
+    _commit(db)
+    db.refresh(row)
+    return {"code": "OK", "data": _serialize(row)}
