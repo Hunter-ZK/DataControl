@@ -80,6 +80,8 @@ export function severityLabel(severity: AgentValidationIssue['severity']) {
 }
 
 export function displaySql(item: AgentMessage) {
+  // New artifacts are fingerprinted from exact tool SQL, not a reformatted copy.
+  if (item.evidence?.sqlTrust) return item.sql || ''
   return item.validation?.normalized_sql?.trim() || item.sql || ''
 }
 

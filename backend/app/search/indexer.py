@@ -15,7 +15,7 @@ from backend.app.db.models import (
 from backend.app.search.engine import SearchEngine
 
 
-def rebuild_search_index(db: Session) -> int:
+def rebuild_search_index(db: Session, *, engine: SearchEngine | None = None) -> int:
     """Rebuild the read-only search index from persisted asset facts.
 
     The search index is derivative data only. Stable identity and business facts remain
@@ -162,5 +162,5 @@ def rebuild_search_index(db: Session) -> int:
             }
         )
 
-    SearchEngine().rebuild(docs)
+    (engine or SearchEngine()).rebuild(docs)
     return len(docs)

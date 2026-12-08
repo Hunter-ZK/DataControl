@@ -1,0 +1,41 @@
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.engine import URL
+from sqlalchemy.orm import Session
+
+from backend.app.db.models import Base, BusinessRule, Catalog, CommonSql, Dataset
+from scripts.backup_knowledge import backup, inspect_db, recovery_drill
+
+
+def test_knowledge_backup_restore_and_index_rebuild_do_not_touch_source(tmp_path: Path):
+    source = tmp_path / "application.db"
+    snapshot = tmp_path / "backup.db"
+    engine = create_engine(URL.create("sqlite", database=str(source)))
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        db.add(Catalog(catalog_code="SYN", catalog_name="Synthetic"))
+        db.add(Dataset(asset_id="DS_SYN", table_name="demo.loan", biz_name="合成贷款",
+                       workspace_code="demo", layer_code="DWD", catalog_code="SYN"))
+        db.add(BusinessRule(rule_code="RULE_SYN", version=1, rule_name="合成规则",
+                            rule_type="GENERAL", content="人工构造的规则内容。", status="PUBLISHED",
+                            reviewed_at=datetime(2026, 1, 1), published_at=datetime(2026, 1, 1)))
+        db.add(CommonSql(sql_code="SQL_SYN", title="合成案例", sql_text="SELECT 1",
+                         status="VALID", review_status="PENDING"))
+        db.commit()
+    engine.dispose()
+    before = source.read_bytes()
+    report = backup(source, snapshot)
+    assert report["integrity"] == "ok"
+    assert report["counts"]["biz_business_rule"] == 1
+    assert report["counts"]["ast_common_sql"] == 1
+    restored = recovery_drill(snapshot)
+    assert restored["passed"] and restored["rebuiltIndexCount"] == 1
+    assert source.read_bytes() == before
+    assert inspect_db(snapshot) == inspect_db(source)
+    with pytest.raises(FileExistsError):
+        backup(source, snapshot)
+    with pytest.raises(ValueError):
+        backup(source, source)

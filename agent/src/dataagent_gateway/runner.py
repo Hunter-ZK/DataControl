@@ -330,7 +330,8 @@ def parse_event_stream(stdout: str) -> dict[str, Any]:
                 continue
 
             if tool in {"compile_query", "revise_query"}:
-                compiled_sql = _extract_sql(result.get("sql")) if isinstance(result, dict) else _extract_sql(result)
+                compiled_value = result.get("sql") if isinstance(result, dict) else None
+                compiled_sql = compiled_value.strip() if isinstance(compiled_value, str) else _extract_sql(result) if isinstance(result, str) else None
                 if compiled_sql:
                     last_compiled_sql = compiled_sql
                     last_compile_call_id = call_id

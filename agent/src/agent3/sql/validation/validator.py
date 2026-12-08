@@ -427,7 +427,10 @@ class SQLValidator:
             ]
 
         issues: list[ValidationIssue] = []
-        functions = [node for node in tree.walk() if isinstance(node, exp.AggFunc)]
+        # Governed single-metric validation is conservative for the standard
+        # projection. A nested unrelated aggregate cannot satisfy it.
+        functions = [node for projection in tree.selects for node in projection.walk()
+                     if isinstance(node, exp.AggFunc) and node.find_ancestor(exp.Select) is tree] if isinstance(tree, exp.Select) else []
         matched_agg = False
         for fn in functions:
             if fn.key.casefold() == metric.aggregation.casefold():
@@ -451,7 +454,7 @@ class SQLValidator:
                 )
             )
 
-        where = tree.find(exp.Where)
+        where = tree.args.get("where") if isinstance(tree, exp.Select) else None
         for required in metric.mandatory_filters:
             if not self._has_filter(where, required):
                 issues.append(
@@ -495,13 +498,23 @@ class SQLValidator:
         target = classes.get(required.op)
         if target is None:
             return False
-        for node in where.find_all(target):
+        def guaranteed(node: exp.Expression) -> bool:
+            if isinstance(node, exp.Paren):
+                return guaranteed(node.this)
+            if isinstance(node, exp.And):
+                return guaranteed(node.this) or guaranteed(node.expression)
+            if isinstance(node, exp.Or):
+                return guaranteed(node.this) and guaranteed(node.expression)
+            # A comparison in a subquery, NOT or unrelated expression does not
+            # prove that the outer result rows satisfy the governed predicate.
+            if not isinstance(node, target):
+                return False
             left, right = node.this, node.expression
-            if isinstance(left, exp.Column) and left.name.casefold() == required.field.casefold():
-                value = right.this if isinstance(right, exp.Literal) else None
-                if str(value) == str(required.value):
-                    return True
-        return False
+            return (isinstance(left, exp.Column)
+                    and left.name.casefold() == required.field.casefold()
+                    and isinstance(right, exp.Literal)
+                    and str(right.this) == str(required.value))
+        return guaranteed(where.this)
 
     @classmethod
     def _has_single_period(cls, where: exp.Where | None, field: str) -> bool:

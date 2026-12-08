@@ -152,3 +152,21 @@ def test_unknown_cte_output_column_is_rejected():
     result = build_demo_core().validate_sql(AuthzContext.system(), sql)
     assert result["valid"] is False
     assert "UNKNOWN_CTE_COLUMN" in codes(result)
+
+
+def test_mandatory_filter_must_hold_across_all_boolean_branches():
+    core = build_demo_core()
+    base = "SELECT SUM(balance_amt) FROM dw.dwd_loan_snapshot WHERE dt='2026-08-31' AND "
+    bad = core.validate_sql(AuthzContext.system(), base + "(status <> 'cancelled' OR org_id='A')", metric_id="loan_balance")
+    assert not bad["valid"]
+    assert "MISSING_MANDATORY_FILTER" in codes(bad)
+    good = core.validate_sql(AuthzContext.system(), base + "((status <> 'cancelled' AND org_id='A') OR (status <> 'cancelled' AND org_id='B'))", metric_id="loan_balance")
+    assert good["valid"], good["issues"]
+
+
+def test_nested_filter_does_not_satisfy_outer_governed_metric():
+    sql = """SELECT SUM(balance_amt) FROM dw.dwd_loan_snapshot
+             WHERE dt='2026-08-31' AND org_id IN
+             (SELECT org_id FROM dw.dwd_loan_snapshot WHERE status <> 'cancelled')"""
+    result = build_demo_core().validate_sql(AuthzContext.system(), sql, metric_id="loan_balance")
+    assert "MISSING_MANDATORY_FILTER" in codes(result)
