@@ -94,6 +94,13 @@ class CommonSql(Base):
     dialect: Mapped[str] = mapped_column(String(32), default="maxcompute")
     description: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(16), default="VALID")
+    review_status: Mapped[str] = mapped_column(String(16), default="PENDING", nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("sys_user.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    review_note: Mapped[str | None] = mapped_column(Text)
+    review_digest: Mapped[str | None] = mapped_column(String(64))
+    metric_codes_json: Mapped[str | None] = mapped_column(Text)
 
 
 class CommonSqlDataset(Base):
