@@ -11,12 +11,19 @@ from sqlalchemy.orm import Session
 
 from backend.app.api.admin import require_admin
 from backend.app.api.assets import get_db
-from backend.app.db.models import BusinessRule, User
+from backend.app.api.agent_assets import ASSET_MODELS
+from backend.app.db.models import BusinessRule, BusinessRuleAsset, User
 
 router = APIRouter(prefix="/api/v1/admin/business-rules", tags=["business-rules"])
 
 RULE_STATUSES = {"DRAFT", "PENDING_REVIEW", "APPROVED", "REJECTED", "PUBLISHED", "SUPERSEDED"}
 NEW_DRAFT_ALLOWED_FROM = {"PUBLISHED", "REJECTED", "SUPERSEDED"}
+
+
+class RuleAssetInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    asset_type: Literal["TABLE", "COLUMN", "METRIC", "CODE_TABLE", "STANDARD", "WORD_ROOT", "STAT_SYSTEM"]
+    asset_id: str = Field(min_length=1, max_length=40)
 
 
 class RuleFields(BaseModel):
@@ -29,6 +36,7 @@ class RuleFields(BaseModel):
     scope_desc: str = Field(default="", max_length=2000)
     source_ref: str | None = Field(default=None, max_length=500)
     owner_dept: str | None = Field(default=None, max_length=128)
+    links: list[RuleAssetInput] = Field(default_factory=list, max_length=20)
 
 
 class RuleCreate(RuleFields):
@@ -75,7 +83,16 @@ def _serialize(row: BusinessRule) -> dict:
         "publishedAt": _iso(row.published_at),
         "createdAt": _iso(row.created_at),
         "updatedAt": _iso(row.updated_at),
+        "links": [{"assetType": x.asset_type, "assetId": x.asset_id} for x in row.asset_links],
     }
+
+
+def _validated_links(db: Session, links: list[RuleAssetInput]) -> list[BusinessRuleAsset]:
+    keys = sorted({(item.asset_type, item.asset_id) for item in links})
+    for kind, asset_id in keys:
+        if db.get(ASSET_MODELS[kind], asset_id) is None:
+            raise HTTPException(422, f"Unknown metadata asset: {kind}/{asset_id}")
+    return [BusinessRuleAsset(asset_type=kind, asset_id=asset_id) for kind, asset_id in keys]
 
 
 def _latest(db: Session, rule_code: str) -> BusinessRule:
@@ -116,7 +133,8 @@ def create_business_rule(
         raise HTTPException(409, "Business rule code already exists")
     now = datetime.utcnow()
     row = BusinessRule(
-        **body.model_dump(exclude={"rule_code"}),
+        **body.model_dump(exclude={"rule_code", "links"}),
+        asset_links=_validated_links(db, body.links),
         rule_code=body.rule_code,
         version=1,
         status="DRAFT",
@@ -224,6 +242,7 @@ def create_business_rule_draft(
         scope_desc=latest.scope_desc,
         source_ref=latest.source_ref,
         owner_dept=latest.owner_dept,
+        asset_links=[BusinessRuleAsset(asset_type=x.asset_type, asset_id=x.asset_id) for x in latest.asset_links],
         status="DRAFT",
         created_by=admin.id,
         created_at=now,
@@ -246,7 +265,11 @@ def update_business_rule_draft(
     _check_version(row, body.expected_version)
     if row.status != "DRAFT":
         raise HTTPException(409, "Only the latest draft can be edited")
-    for key, value in body.model_dump(exclude={"expected_version"}).items():
+    if "links" in body.model_fields_set:
+        validated = _validated_links(db, body.links)
+        existing = {(x.asset_type, x.asset_id): x for x in row.asset_links}
+        row.asset_links = [existing.get((x.asset_type, x.asset_id), x) for x in validated]
+    for key, value in body.model_dump(exclude={"expected_version", "links"}).items():
         setattr(row, key, value)
     row.updated_at = datetime.utcnow()
     _commit(db)
@@ -265,6 +288,7 @@ def submit_business_rule_for_review(
     _check_version(row, body.expected_version)
     if row.status != "DRAFT":
         raise HTTPException(409, "Only a draft can be submitted for review")
+    _validated_links(db, [RuleAssetInput(asset_type=x.asset_type, asset_id=x.asset_id) for x in row.asset_links])
     row.status = "PENDING_REVIEW"
     row.submitted_by = admin.id
     row.submitted_at = datetime.utcnow()
@@ -306,6 +330,7 @@ def publish_business_rule(
     _check_version(row, body.expected_version)
     if row.status != "APPROVED":
         raise HTTPException(409, "Only an approved rule version can be published")
+    _validated_links(db, [RuleAssetInput(asset_type=x.asset_type, asset_id=x.asset_id) for x in row.asset_links])
     now = datetime.utcnow()
     previous = db.execute(
         select(BusinessRule).where(

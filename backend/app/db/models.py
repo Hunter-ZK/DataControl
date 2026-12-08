@@ -262,6 +262,19 @@ class BusinessRule(Base):
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
     )
 
+    asset_links: Mapped[list["BusinessRuleAsset"]] = relationship(
+        cascade="all, delete-orphan", lazy="selectin", order_by="BusinessRuleAsset.asset_type, BusinessRuleAsset.asset_id"
+    )
+
     __table_args__ = (
         UniqueConstraint("rule_code", "version", name="uq_biz_business_rule_code_version"),
     )
+
+
+class BusinessRuleAsset(Base):
+    """Version-scoped links to Portal metadata (not business data or JOIN contracts)."""
+
+    __tablename__ = "biz_business_rule_asset"
+    rule_id: Mapped[int] = mapped_column(ForeignKey("biz_business_rule.id", ondelete="CASCADE"), primary_key=True)
+    asset_type: Mapped[str] = mapped_column(String(24), primary_key=True)
+    asset_id: Mapped[str] = mapped_column(String(40), primary_key=True, index=True)

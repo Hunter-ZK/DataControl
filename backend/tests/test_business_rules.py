@@ -3,10 +3,10 @@ from __future__ import annotations
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from backend.app.api.auth import get_current_user
-from backend.app.db.models import BusinessRule, User
+from backend.app.db.models import BusinessRule, BusinessRuleAsset, Dataset, User
 from backend.app.db.session import SessionLocal
 from backend.app.main import app
 
@@ -165,4 +165,44 @@ def test_business_rule_management_requires_admin_role():
         app.dependency_overrides.pop(get_current_user, None)
         with SessionLocal() as db:
             db.execute(delete(User).where(User.id == user.id))
+            db.commit()
+
+def test_rule_links_are_validated_and_version_scoped():
+    admin = _create_user("ADMIN")
+    code = "P13_LINK_" + uuid4().hex[:10].upper()
+    app.dependency_overrides[get_current_user] = lambda: admin
+    base = "/api/v1/admin/business-rules"
+    with SessionLocal() as db:
+        asset = db.scalar(select(Dataset.asset_id).limit(1))
+    assert asset
+    body = {"rule_code": code, "rule_name": "合成关联测试", "rule_type": "GENERAL",
+            "content": "仅供人工构造的元数据测试使用。", "links": [{"asset_type": "TABLE", "asset_id": "missing-test-asset"}]}
+    try:
+        assert client.post(base, json=body).status_code == 422
+        link = {"asset_type": "TABLE", "asset_id": asset}
+        body["links"] = [link, link]
+        created = client.post(base, json=body)
+        assert created.status_code == 201, created.text
+        assert created.json()["data"]["links"] == [{"assetType": "TABLE", "assetId": asset}]
+        for endpoint, payload in [("submit-review", {"expected_version": 1}),
+                                  ("review", {"expected_version": 1, "decision": "APPROVE", "review_note": "合成元数据关联及规则人工核验通过。"}),
+                                  ("publish", {"expected_version": 1})]:
+            assert client.post(f"{base}/{code}/{endpoint}", json=payload).status_code == 200
+        draft = client.post(f"{base}/{code}/draft")
+        assert draft.json()["data"]["links"] == created.json()["data"]["links"]
+        updated = client.put(f"{base}/{code}/draft", json={
+            "expected_version": 2, "rule_name": body["rule_name"], "rule_type": body["rule_type"],
+            "content": body["content"], "links": []})
+        assert updated.status_code == 200
+        versions = client.get(f"{base}/{code}").json()["data"]["versions"]
+        assert versions[0]["links"] == []
+        assert versions[1]["links"] == created.json()["data"]["links"]
+        assert versions[1]["status"] == "PUBLISHED"
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        with SessionLocal() as db:
+            ids = select(BusinessRule.id).where(BusinessRule.rule_code == code)
+            db.execute(delete(BusinessRuleAsset).where(BusinessRuleAsset.rule_id.in_(ids)))
+            db.execute(delete(BusinessRule).where(BusinessRule.rule_code == code))
+            db.execute(delete(User).where(User.id == admin.id))
             db.commit()

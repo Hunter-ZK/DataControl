@@ -110,7 +110,8 @@ def test_upgrade_from_pre_alembic_p0_schema(tmp_path: Path) -> None:
         assert metric_row == ("各项贷款余额", "ADDITIVE", "BASE", "MAX")
 
         revision = connection.execute("SELECT version_num FROM alembic_version").fetchone()[0]
-        assert revision == "20261208_0009"
+        assert revision == "20261208_0010"
+        assert {"rule_id", "asset_type", "asset_id"} <= _columns(connection, "biz_business_rule_asset")
         assert {"id", "rule_code", "version", "rule_name", "rule_type", "content", "status", "created_by", "submitted_by", "reviewed_by", "review_note", "published_by", "published_at"} <= _columns(connection, "biz_business_rule")
         assert {"id", "user_id", "title", "result_json"} <= _columns(connection, "sys_naming_run")
         assert "task_tier" in _columns(connection, "sys_agent_conversation")
@@ -157,6 +158,7 @@ def test_upgrade_from_existing_0008_creates_business_rule_lifecycle_table(tmp_pa
         } <= columns
         assert connection.execute(
             "SELECT version_num FROM alembic_version"
-        ).fetchone()[0] == "20261208_0009"
+        ).fetchone()[0] == "20261208_0010"
+        assert {"rule_id", "asset_type", "asset_id"} <= _columns(connection, "biz_business_rule_asset")
     finally:
         connection.close()

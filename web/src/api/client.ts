@@ -580,6 +580,31 @@ export interface AdminMetadataOverview {
   quality: Record<string, number>
 }
 
+export interface RuleLink { assetType: string; assetId: string }
+export interface BusinessRule {
+  id: number; ruleCode: string; ruleName: string; ruleType: string; version: number
+  content: string; keywords: string; scope: string; sourceRef: string | null; ownerDept: string | null
+  status: string; links: RuleLink[]; reviewNote: string | null
+  reviewedBy: number | null; publishedBy: number | null; publishedAt: string | null
+}
+export interface RuleInput {
+  rule_name: string; rule_type: string; content: string; keywords: string; scope_desc: string
+  source_ref: string; owner_dept: string; links: Array<{asset_type: string; asset_id: string}>
+}
+const rulePath = (code: string) => '/admin/business-rules/' + encodeURIComponent(code)
+export const businessRuleApi = {
+  list: (params: Record<string, unknown>) => get<{items: BusinessRule[]; total: number}>('/admin/business-rules', {params}),
+  detail: (code: string) => get<{latestVersion: number; versions: BusinessRule[]}>(rulePath(code)),
+  create: (body: RuleInput & {rule_code: string}) => post<BusinessRule>('/admin/business-rules', body),
+  draft: (code: string) => post<BusinessRule>(rulePath(code) + '/draft'),
+  save: async (code: string, body: RuleInput & {expected_version: number}) =>
+    (await http.put<{code: string; data: BusinessRule}>(rulePath(code) + '/draft', body)).data.data,
+  submit: (code: string, version: number) => post<BusinessRule>(rulePath(code) + '/submit-review', {expected_version: version}),
+  review: (code: string, version: number, decision: 'APPROVE' | 'REJECT', note: string) =>
+    post<BusinessRule>(rulePath(code) + '/review', {expected_version: version, decision, review_note: note}),
+  publish: (code: string, version: number) => post<BusinessRule>(rulePath(code) + '/publish', {expected_version: version}),
+}
+
 export const adminApi = {
   metadataOverview: () => get<AdminMetadataOverview>('/admin/metadata/overview'),
   runs: (params?: Record<string, unknown>) => get<AdminAgentRun[]>('/admin/agent/runs', { params }),
