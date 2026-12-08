@@ -16,6 +16,7 @@
       <button :class="{ active: tab === 'runs' }" @click="tab = 'runs'"><Activity :size="16" /> Agent 运行调试 <span>{{ runs.length }}</span></button>
       <button :class="{ active: tab === 'rules' }" @click="tab = 'rules'"><ShieldCheck :size="16" /> Prompt 与规则中心</button>
       <button :class="{ active: tab === 'businessRules' }" @click="tab = 'businessRules'"><BookOpen :size="16" /> 业务规则</button>
+      <button :class="{ active: tab === 'sqlExamples' }" @click="tab = 'sqlExamples'"><BookOpen :size="16" /> SQL 案例</button>
       <button :class="{ active: tab === 'metadata' }" @click="tab = 'metadata'"><Database :size="16" /> 元数据管理</button>
     </nav>
 
@@ -143,6 +144,7 @@
     </section>
 
     <section v-else-if="tab === 'businessRules'" class="tab-panel"><BusinessRulesPanel /></section>
+    <section v-else-if="tab === 'sqlExamples'" class="tab-panel"><SqlExamplesPanel /></section>
     <section v-else class="tab-panel">
       <div class="section-heading"><div><h2>元数据管理</h2><p>使用真实元数据统计和完整性指标，统一进入现有的数据集、字段与语义资产模块。</p></div><button class="secondary-button" :disabled="metadataLoading" @click="loadMetadata"><RefreshCw :size="15" />刷新统计</button></div>
       <div v-if="metadataLoading" class="empty-state">正在读取元数据统计…</div>
@@ -168,6 +170,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import BusinessRulesPanel from '@/components/admin/BusinessRulesPanel.vue'
+import SqlExamplesPanel from '@/components/admin/SqlExamplesPanel.vue'
 import {
   Activity, AlertTriangle, ArrowUpRight, BookOpen, Boxes, CheckCircle2, ChevronDown,
   Copy, Database, FileText, Info, Layers3, RefreshCw, Search, Settings2, ShieldCheck,
@@ -175,7 +178,7 @@ import {
 } from 'lucide-vue-next'
 import { adminApi, type AdminAgentConfig, type AdminAgentRun, type AdminAgentRunDetail, type AdminAgentConfigFile, type AdminMetadataOverview, type AgentModelMode } from '@/api/client'
 
-type Tab = 'runs' | 'rules' | 'metadata' | 'businessRules'
+type Tab = 'runs' | 'rules' | 'metadata' | 'businessRules' | 'sqlExamples'
 const tab = ref<Tab>('runs')
 const pageError = ref('')
 const runs = ref<AdminAgentRun[]>([])

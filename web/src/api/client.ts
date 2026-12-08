@@ -324,7 +324,7 @@ export interface AgentDatasetEvidence {
 }
 
 export interface AgentEvidence {
-  taskContext?: { contextId?: string; status: string; sourceCallId?: string; tableCount: number; metricCount: number; lineageCount: number; businessRuleState?: string; businessRules?: Array<{ruleCode: string; version: number; name: string; matchBasis: string; sourceRef?: string}>; blockingGaps: Array<{code: string; subject?: string; message: string}> } | null
+  taskContext?: { contextId?: string; status: string; sourceCallId?: string; tableCount: number; metricCount: number; lineageCount: number; sqlExampleState?: string; sqlExamples?: Array<{sqlCode: string; version: number; title: string; verifiedAt?: string; truncated?: boolean}>; businessRuleState?: string; businessRules?: Array<{ruleCode: string; version: number; name: string; matchBasis: string; sourceRef?: string}>; blockingGaps: Array<{code: string; subject?: string; message: string}> } | null
   assets?: Array<{ assetId: string; assetType: string; title: string; technicalName?: string; sourceCallId?: string }>
   metrics?: AgentMetricEvidence[]
   datasets?: AgentDatasetEvidence[]
@@ -603,6 +603,19 @@ export const businessRuleApi = {
   review: (code: string, version: number, decision: 'APPROVE' | 'REJECT', note: string) =>
     post<BusinessRule>(rulePath(code) + '/review', {expected_version: version, decision, review_note: note}),
   publish: (code: string, version: number) => post<BusinessRule>(rulePath(code) + '/publish', {expected_version: version}),
+}
+
+export interface SqlExample {
+  sqlCode:string; title:string; question:string; sqlText:string; dialect:string; description:string
+  status:string; reviewStatus:string; version:number; reviewedAt:string|null; reviewNote:string|null
+  tables:string[]; datasetIds:string[]; metricCodes:string[]
+}
+export interface SqlExampleInput {title:string; question:string; sql_text:string; dialect:string; description:string; metric_codes:string[]}
+export const sqlExampleApi = {
+  list:(q:string,offset:number)=>get<{items:SqlExample[];total:number}>('/admin/sql-examples',{params:{q,offset,limit:50}}),
+  create:(body:SqlExampleInput & {sql_code:string})=>post<SqlExample>('/admin/sql-examples',body),
+  save:async(code:string,body:SqlExampleInput & {expected_version:number})=>(await http.put<{code:string;data:SqlExample}>('/admin/sql-examples/'+encodeURIComponent(code),body)).data.data,
+  review:(code:string,version:number,decision:'APPROVE'|'REJECT'|'INVALIDATE',note:string)=>post<SqlExample>('/admin/sql-examples/'+encodeURIComponent(code)+'/review',{expected_version:version,decision,review_note:note}),
 }
 
 export const adminApi = {

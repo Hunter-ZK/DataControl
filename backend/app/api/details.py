@@ -117,6 +117,8 @@ def table_common_sql(asset_id: str, db: Session = Depends(get_db)):
                 "title": x.title,
                 "question": x.question,
                 "sqlText": x.sql_text,
+                "reviewStatus": x.review_status,
+                "version": x.version,
                 "dialect": x.dialect,
                 "description": x.description,
             }

@@ -108,6 +108,8 @@ def test_context_hydrates_portal_schema_and_keeps_lineage_distinct_from_join():
                      "dataType": "string", "codeTableNo": "CD_REGION"}
                 ]
             }})
+        if path.endswith("/agent-assets/sql-examples"):
+            return httpx.Response(200, json={"data": {"items": []}})
         if path.endswith("/agent-assets/business-rules"):
             return httpx.Response(200, json={"data": {"rules": [], "scopedCount": 0, "scopeTruncated": False}})
         if path.endswith("/agent-assets/lineage/TABLE/DS1"):
@@ -206,3 +208,29 @@ def test_rule_service_failure_blocks_metric_and_sql_analysis():
         assert result["businessRuleState"] == "unavailable"
         assert "BUSINESS_RULE_RETRIEVAL_UNAVAILABLE" in {x["code"] for x in result["blockingGaps"]}
         assert not result["businessRules"]
+
+
+def test_persistent_examples_reference_only_and_scoped():
+    from agent3.services.core import Agent3Core
+    base = build_demo_core()
+
+    class Provider:
+        def __getattr__(self, name):
+            return getattr(base.metadata, name)
+
+        def get_sql_examples(self, authz, question, **kwargs):
+            valid = {"sqlCode": "SQL_DEMO", "version": 2, "title": "合成案例", "question": "按地区查贷款",
+                     "sqlText": "SELECT region_code FROM dw.dwd_loan_snapshot",
+                     "reviewStatus": "APPROVED", "authority": "reference_only",
+                     "reviewedAt": "2026-01-01", "tables": ["dw.dwd_loan_snapshot"], "metricCodes": ["loan_balance"]}
+            return [valid, {**valid, "sqlCode": "SQL_WRONG_SCOPE", "tables": ["other.table"]},
+                    {**valid, "sqlCode": "SQL_UNAPPROVED", "reviewStatus": "PENDING"}]
+
+    core = Agent3Core(metadata=Provider(), semantics=base.semantics)
+    result = core.build_task_context(AuthzContext.system(), "贷款余额",
+        task_type="metric_query", metric_ids=("loan_balance",))
+    assert [x["sqlCode"] for x in result["examples"]] == ["SQL_DEMO"]
+    assert result["examples"][0]["currentTaskValidated"] is False
+    assert result["sqlExampleState"] == "available"
+    assert all(x["authority"] == "reference_only" for x in core.search_verified_sql(
+        AuthzContext.system(), "贷款")["items"])

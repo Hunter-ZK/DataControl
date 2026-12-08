@@ -12,7 +12,7 @@ from agent3.context.builder import ContextBuilder
 from agent3.context.linker import link_field, select_columns
 from agent3.contracts.authz import AuthzContext
 from agent3.knowledge.injection import scan_retrieved_evidence
-from agent3.knowledge.verified_sql import InMemoryVerifiedSQLStore
+from agent3.knowledge.verified_sql import InMemoryVerifiedSQLStore, reference_evidence
 from agent3.metadata.models import TableMetadata
 from agent3.metadata.provider import MetadataProvider
 from agent3.semantic.compiler import SemanticCompiler, SemanticCompileError
@@ -330,15 +330,39 @@ class ContextService:
                     gap("BUSINESS_RULE_RETRIEVAL_UNAVAILABLE", "", "业务规则服务不可用，无法确认规则证据。")
 
         examples = []
-        for example in self.verified_sql.search(authz, question, limit=3):
-            if not set(example.tables).intersection(tables):
-                continue
-            if scan_retrieved_evidence(example.question + "\n" + example.sql_text):
-                warnings.append("instruction_like_example_excluded")
-                continue
-            examples.append({"question": text(example.question), "sql": example.sql_text[:1200],
-                "truncated": len(example.sql_text) > 1200, "tables": list(example.tables),
-                "verifiedAt": example.verified_at, "authority": "reference_only"})
+        example_state = "demo_only"
+        example_lookup = getattr(self.metadata, "get_sql_examples", None)
+        if example_lookup:
+            example_state = "scope_required"
+            confirmed = {table.full_name for table in tables.values()
+                         if roles[table.full_name].intersection({"requested", "metric_source"})}
+            if confirmed:
+                try:
+                    rows = example_lookup(authz, question, table_names=tuple(sorted(confirmed)),
+                                          metric_codes=tuple(sorted(governed)), limit=3)
+                    example_state = "available"
+                    for row in rows[:3]:
+                        item = reference_evidence(row, sql_limit=2400)
+                        if item is None:
+                            warnings.append("untrusted_sql_example_excluded")
+                            continue
+                        if not item["tables"] or not set(item["tables"]).issubset(confirmed):
+                            continue
+                        examples.append(item)
+                except (RuntimeError, ValueError, KeyError, TypeError):
+                    example_state = "unavailable"
+                    warnings.append("sql_example_retrieval_unavailable")
+        else:
+            for example in self.verified_sql.search(authz, question, limit=3):
+                if not set(example.tables).intersection(tables):
+                    continue
+                if scan_retrieved_evidence(example.question + "\n" + example.sql_text):
+                    warnings.append("instruction_like_example_excluded")
+                    continue
+                examples.append({"question": text(example.question), "sql": example.sql_text[:1200],
+                    "truncated": len(example.sql_text) > 1200, "tables": list(example.tables),
+                    "verifiedAt": example.verified_at, "authority": "reference_only",
+                    "currentTaskValidated": False})
 
         return ContextBuilder.build({
             "schemaVersion": 1, "question": question, "taskType": task_type,
@@ -348,7 +372,7 @@ class ContextService:
             "metricDependencies": dependency_definitions, "metricDependencyLinks": dependency_links,
             "metricCandidates": list(metric_candidates.values())[:10], "dimensionLinks": links,
             "lineage": lineage, "businessRules": business_rules, "businessRuleState": rule_state,
-            "examples": examples, "blockingGaps": gaps, "warnings": warnings,
+            "examples": examples, "sqlExampleState": example_state, "blockingGaps": gaps, "warnings": warnings,
             "semanticPreflight": preflight,
             "time": {"requestedValues": list(time_values), "comparison": comparison_kind.value,
                      "defaultParameter": "${dt}", "actualLatestKnown": False},

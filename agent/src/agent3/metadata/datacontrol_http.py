@@ -147,6 +147,18 @@ class PortalMetadataProvider:
             raise PortalMetadataError("Invalid business rule response")
         return result
 
+    def get_sql_examples(self, authz: AuthzContext, question: str, *,
+                         table_names: tuple[str, ...] = (), metric_codes: tuple[str, ...] = (),
+                         limit: int = 5) -> list[dict[str, Any]]:
+        _ = authz
+        result = self._get("/agent-assets/sql-examples", params={
+            "q": question[:500], "table_name": list(table_names), "metric_code": list(metric_codes),
+            "limit": max(1, min(limit, 12)),
+        })
+        if not isinstance(result, dict) or not isinstance(result.get("items"), list):
+            raise PortalMetadataError("Invalid SQL reference response")
+        return result["items"]
+
     def all_tables(self, authz: AuthzContext) -> tuple[TableMetadata, ...]:
         _ = authz
         tables: list[TableMetadata] = []

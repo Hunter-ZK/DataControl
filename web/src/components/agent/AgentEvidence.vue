@@ -16,6 +16,8 @@
           <small>{{rule.matchBasis === 'asset_link' ? '资产关联' : '文字候选'}}<template v-if="rule.sourceRef"> · {{rule.sourceRef}}</template></small>
         </div>
       </div>
+      <p v-if="evidence.taskContext.sqlExampleState === 'unavailable'" class="context-gap">SQL 案例服务不可用</p>
+      <div v-if="evidence.taskContext.sqlExamples?.length" class="rule-evidence"><b>已审核 SQL 参考案例（非当前 SQL 校验）</b><div v-for="item in evidence.taskContext.sqlExamples" :key="item.sqlCode + ':' + item.version"><span>{{item.title}} · {{item.sqlCode}} v{{item.version}}</span><small>{{item.verifiedAt || ''}}<template v-if="item.truncated"> · 内容截断</template></small></div></div>
       <p v-for="(gap, index) in evidence.taskContext.blockingGaps" :key="index" class="context-gap">{{ gap.subject ? gap.subject + '：' : '' }}{{ gap.message }}</p>
     </div>
     <div v-if="evidence?.period" class="evidence-row"><span>统计期间</span><b>{{ evidence.period.label }}</b></div>

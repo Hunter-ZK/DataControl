@@ -412,6 +412,9 @@ def parse_event_stream(stdout: str) -> dict[str, Any]:
                         "metricCount": len(result.get("metrics", [])),
                         "lineageCount": len(result.get("lineage", [])),
                         "businessRuleState": result.get("businessRuleState"),
+                        "sqlExampleState": result.get("sqlExampleState"),
+                        "sqlExamples": [{key: row.get(key) for key in ("sqlCode", "version", "title", "verifiedAt", "truncated")}
+                                        for row in result.get("examples", [])[:3] if isinstance(row, dict) and row.get("sqlCode")],
                         "businessRules": [{key: row.get(key) for key in ("ruleCode", "version", "name", "matchBasis", "sourceRef")}
                                           for row in result.get("businessRules", [])[:6] if isinstance(row, dict)],
                         "blockingGaps": [

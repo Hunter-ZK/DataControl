@@ -6,7 +6,7 @@ from typing import Any
 from agent3.contracts.authz import AuthzContext
 from agent3.context.service import ContextService
 from agent3.knowledge.injection import scan_retrieved_evidence
-from agent3.knowledge.verified_sql import InMemoryVerifiedSQLStore
+from agent3.knowledge.verified_sql import InMemoryVerifiedSQLStore, reference_evidence
 from agent3.metadata.provider import MetadataProvider
 from agent3.semantic.compiler import SemanticCompileError, SemanticCompiler
 from agent3.semantic.models import (
@@ -245,6 +245,14 @@ class Agent3Core:
         }
 
     def search_verified_sql(self, authz: AuthzContext, query: str, *, limit: int = 5) -> dict[str, Any]:
+        lookup = getattr(self.metadata, "get_sql_examples", None)
+        if lookup:
+            try:
+                items = [reference_evidence(row) for row in lookup(authz, query, limit=limit)]
+            except (RuntimeError, ValueError, TypeError, KeyError):
+                return {"items": [], "status": "reference_service_unavailable"}
+            return {"items": [item for item in items if item is not None][:limit],
+                    "status": "available", "authority": "reference_only"}
         return {"items": [asdict(item) for item in self.verified_sql.search(authz, query, limit=limit)]}
 
     def validate_sql(

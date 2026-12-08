@@ -39,3 +39,24 @@ class InMemoryVerifiedSQLStore:
                 scored.append((score, -index, item))
         scored.sort(key=lambda row: (-row[0], row[1]))
         return tuple(row[2] for row in scored[:limit])
+
+
+def reference_evidence(row: dict, *, sql_limit: int = 6000) -> dict | None:
+    from agent3.knowledge.injection import scan_retrieved_evidence
+
+    if not isinstance(row, dict) or row.get("reviewStatus") != "APPROVED" or row.get("authority") != "reference_only":
+        return None
+    if not row.get("sqlCode") or not row.get("reviewedAt") or not row.get("version"):
+        return None
+    sql = str(row.get("sqlText") or "")
+    question = str(row.get("question") or "")
+    text = "\n".join(str(row.get(key) or "") for key in ("title", "question", "sqlText", "description", "reviewNote"))
+    if not sql or scan_retrieved_evidence(text):
+        return None
+    return {
+        "sqlCode": row["sqlCode"], "version": row["version"], "title": str(row.get("title") or "")[:200],
+        "question": question[:500], "sql": sql[:sql_limit], "truncated": len(sql) > sql_limit,
+        "dialect": row.get("dialect"), "tables": row.get("tables", []), "metrics": row.get("metricCodes", []),
+        "verifiedAt": row["reviewedAt"], "verifiedBy": row.get("reviewedBy"),
+        "authority": "reference_only", "currentTaskValidated": False,
+    }
