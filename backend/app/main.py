@@ -8,6 +8,7 @@ from backend.app.api.admin import router as admin_router
 from backend.app.api.agent import router as agent_router
 from backend.app.api.agent_history import router as agent_history_router
 from backend.app.api.agent_assets import router as agent_assets_router
+from backend.app.api.business_rules import router as business_rules_router
 from backend.app.api.assets import router as assets_router
 from backend.app.api.auth import router as auth_router
 from backend.app.api.details import router as details_router
@@ -40,6 +41,7 @@ app.include_router(semantic_router)
 app.include_router(agent_router)
 app.include_router(agent_history_router)
 app.include_router(agent_assets_router)
+app.include_router(business_rules_router)
 app.include_router(activity_router)
 app.include_router(admin_router)
 

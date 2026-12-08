@@ -121,3 +121,41 @@ def test_upgrade_from_pre_alembic_p0_schema(tmp_path: Path) -> None:
         assert "uq_agent_one_open_turn" in indices
     finally:
         connection.close()
+
+
+def test_upgrade_from_existing_0008_creates_business_rule_lifecycle_table(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy_0008.db"
+    connection = sqlite3.connect(db_path)
+    connection.executescript(
+        """
+        CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY);
+        INSERT INTO alembic_version(version_num) VALUES ('20261029_0008');
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    env = os.environ.copy()
+    env["DATACONTROL_DATABASE_URL"] = f"sqlite:///{db_path}"
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=ROOT,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    connection = sqlite3.connect(db_path)
+    try:
+        columns = _columns(connection, "biz_business_rule")
+        assert {
+            "id", "rule_code", "version", "rule_name", "rule_type", "content",
+            "status", "created_by", "submitted_by", "reviewed_by", "review_note",
+            "published_by", "published_at",
+        } <= columns
+        assert connection.execute(
+            "SELECT version_num FROM alembic_version"
+        ).fetchone()[0] == "20261208_0009"
+    finally:
+        connection.close()

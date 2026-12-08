@@ -232,3 +232,36 @@ class ViewLog(Base):
     asset_type: Mapped[str] = mapped_column(String(24))
     asset_id: Mapped[str] = mapped_column(String(40), index=True)
     viewed_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+
+
+class BusinessRule(Base):
+    """One immutable business-rule version in the draft/review/publish lifecycle."""
+
+    __tablename__ = "biz_business_rule"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    rule_code: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    rule_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    rule_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    keywords: Mapped[str] = mapped_column(String(1000), default="", nullable=False)
+    scope_desc: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    source_ref: Mapped[str | None] = mapped_column(String(500))
+    owner_dept: Mapped[str | None] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(24), default="DRAFT", nullable=False, index=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("sys_user.id"))
+    submitted_by: Mapped[int | None] = mapped_column(ForeignKey("sys_user.id"))
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("sys_user.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    review_note: Mapped[str | None] = mapped_column(Text)
+    published_by: Mapped[int | None] = mapped_column(ForeignKey("sys_user.id"))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("rule_code", "version", name="uq_biz_business_rule_code_version"),
+    )
