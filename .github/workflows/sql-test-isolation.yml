@@ -1,0 +1,32 @@
+name: sql-test-isolation
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  synthetic-container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build development candidate
+        run: docker build -f deploy/sql-test/Dockerfile -t datacontrol-sql-test:ci .
+      - name: Execute fixture in restricted container
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -i --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m --cap-drop ALL --security-opt no-new-privileges --memory 256m --cpus 1 --pids-limit 32 datacontrol-sql-test:ci < deploy/sql-test/example.json > result.json
+          python -c "import json; x=json.load(open('result.json')); assert x['assertion']=='passed' and x['productionExecution'] is False, x"
+      - name: Reject unauthorized table and incorrect expected answer
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -c "import json; x=json.load(open('deploy/sql-test/example.json')); x['sql']='SELECT * FROM absent'; print(json.dumps(x))" > rejected.json
+          python -c "import json; x=json.load(open('deploy/sql-test/example.json')); x['expected_rows']=[[99]]; print(json.dumps(x))" > incorrect.json
+          for fixture in rejected incorrect; do
+            code=0
+            docker run --rm -i --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m --cap-drop ALL --security-opt no-new-privileges --memory 256m --cpus 1 --pids-limit 32 datacontrol-sql-test:ci < "$fixture.json" > "$fixture-result.json" || code=$?
+            test "$code" = 1
+          done
+          python -c "import json; assert json.load(open('rejected-result.json'))['status']=='rejected'; assert json.load(open('incorrect-result.json'))['assertion']=='failed'"

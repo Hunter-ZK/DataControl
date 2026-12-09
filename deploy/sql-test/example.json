@@ -1,0 +1,34 @@
+{
+  "dialect": "duckdb",
+  "sql": "SELECT SUM(n) AS total FROM sample",
+  "tables": [
+    {
+      "name": "sample",
+      "columns": [
+        {
+          "name": "n",
+          "type": "BIGINT"
+        }
+      ],
+      "rows": [
+        [
+          1
+        ],
+        [
+          2
+        ],
+        [
+          2
+        ]
+      ]
+    }
+  ],
+  "expected_columns": [
+    "total"
+  ],
+  "expected_rows": [
+    [
+      5
+    ]
+  ]
+}

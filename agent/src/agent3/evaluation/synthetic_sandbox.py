@@ -99,7 +99,7 @@ def run_synthetic_query(sql: str, *, dialect: str = "maxcompute", fixture: SQLTe
     with tempfile.TemporaryDirectory(prefix="agent3-synthetic-") as directory:
         try:
             child = subprocess.run([sys.executable, "-m", "agent3.evaluation.synthetic_sandbox"],
-                input=json.dumps({"sql": translated, "fixture": fixture.model_dump(mode="json") if fixture else None}), text=True, encoding="utf-8",
+                input=json.dumps({"sql": translated, "fixture": fixture.model_dump(mode="json") if fixture else None}, ensure_ascii=False), text=True, encoding="utf-8",
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=directory, env=env,
                 timeout=12, check=False)
         except subprocess.TimeoutExpired:
@@ -185,7 +185,7 @@ def _worker(sql: str, fixture: SQLTestCase | None = None) -> dict:
 
 if __name__ == "__main__":
     try:
-        request = json.loads(sys.stdin.read(450000))
+        request = json.loads(sys.stdin.read(450001))
         from agent3.evaluation.sql_test_cases import SQLTestCase
         fixture = SQLTestCase.model_validate(request["fixture"]) if request.get("fixture") is not None else None
         print(json.dumps(_worker(request["sql"], fixture), ensure_ascii=True, allow_nan=False))

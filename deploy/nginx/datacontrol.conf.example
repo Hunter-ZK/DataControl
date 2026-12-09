@@ -1,0 +1,32 @@
+# Candidate only; cannot be used to bypass S6 or the loopback cookie policy.
+# Replace certificate and domain with the approved internal CA and DNS name.
+# Uvicorn remains private (loopback); Gateway, MCP and workers are not exposed.
+limit_req_zone $binary_remote_addr zone=dc_api:10m rate=20r/s;
+limit_req_zone $binary_remote_addr zone=dc_login:10m rate=5r/m;
+server {
+    listen 443 ssl;
+    server_name datacontrol.example.invalid;
+    ssl_certificate /etc/nginx/tls/datacontrol.crt;
+    ssl_certificate_key /etc/nginx/tls/datacontrol.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    client_max_body_size 2m;
+    client_body_timeout 15s;
+    limit_req_status 429;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy no-referrer always;
+    # No internal service endpoints or development UI at the network boundary.
+    location ^~ /api/v1/internal/ { return 404; }
+    location ^~ /prototype { return 404; }
+    location = /api/v1/auth/login {
+        limit_req zone=dc_login burst=5 nodelay;
+        include /etc/nginx/datacontrol-proxy.conf;
+    }
+    location /api/ {
+        limit_req zone=dc_api burst=30 nodelay;
+        include /etc/nginx/datacontrol-proxy.conf;
+    }
+    location / {
+        include /etc/nginx/datacontrol-proxy.conf;
+    }
+}
