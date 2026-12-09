@@ -129,7 +129,8 @@ def resumable_session(db, conv):
     last = db.scalar(select(AgentTurn).where(AgentTurn.conversation_id == conv.id,
                             AgentTurn.status == "completed").order_by(AgentTurn.created_at.desc()).limit(1))
     result = _decode(last.result_json, {}) if last else {}
-    return conv.session_id if (result.get("knowledgeRevision") == knowledge_epoch.current(db)\n                               and result.get("harnessPin") == "0.2.2-rc.5") else None
+    return conv.session_id if (result.get("knowledgeRevision") == knowledge_epoch.current(db)
+                               and result.get("harnessPin") == "0.2.2-rc.5") else None
 
 
 def reserve(db: Session, user_id: int, conversation_id: str, run_id: str,
