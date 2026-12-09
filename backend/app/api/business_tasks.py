@@ -18,6 +18,7 @@ router = APIRouter(prefix="/api/v1/agent/tasks", tags=["business-tasks"])
 class TaskNew(BaseModel):
     requestKey: UUID
     question: str = Field(min_length=2, max_length=4000)
+    taskType: Literal["general", "extraction"] = "general"
 
 
 class TaskDecision(BaseModel):
@@ -30,7 +31,7 @@ class TaskDecision(BaseModel):
 @router.post("")
 def create(body: TaskNew, user: User = Depends(get_current_user)):
     with SessionLocal() as db:
-        row = tasks.create(db, user.id, str(body.requestKey), body.question)
+        row = tasks.create(db, user.id, str(body.requestKey), body.question, body.taskType)
         return {"code": "OK", "data": tasks.serialize(db, row, detail=True)}
 
 

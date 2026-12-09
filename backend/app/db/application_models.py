@@ -94,6 +94,8 @@ class AgentBusinessTask(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("sys_user.id"), nullable=False, index=True)
     request_key: Mapped[str] = mapped_column(String(36), nullable=False)
+    task_type: Mapped[str] = mapped_column(String(24), nullable=False, default="general", server_default="general")
+    plan_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     question: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
@@ -126,4 +128,18 @@ class AgentTaskDecision(Base):
     actor_id: Mapped[int] = mapped_column(ForeignKey("sys_user.id"), nullable=False)
     kind: Mapped[str] = mapped_column(String(24), nullable=False)
     note: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class AgentTaskCheckpoint(Base):
+    """Immutable completed stage, reusable only for the same task plan revision."""
+    __tablename__ = "sys_agent_task_checkpoint"
+    __table_args__ = (UniqueConstraint("task_id", "plan_revision", "stage", name="uq_agent_task_checkpoint_stage"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    task_id: Mapped[str] = mapped_column(ForeignKey("sys_agent_business_task.id"), nullable=False, index=True)
+    plan_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    stage: Mapped[str] = mapped_column(String(24), nullable=False)
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False)
+    result_json: Mapped[str] = mapped_column(Text, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)

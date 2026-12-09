@@ -17,7 +17,8 @@ from sqlalchemy.orm import Session
 from fastapi import HTTPException
 
 from backend.app.agent.history import _safe_answer, public_answer
-from backend.app.db.application_models import AgentBusinessTask, AgentTaskArtifact, AgentTaskDecision
+from backend.app.agent import task_plan
+from backend.app.db.application_models import AgentBusinessTask, AgentTaskArtifact, AgentTaskDecision, AgentTaskCheckpoint
 from backend.app.db.models import User
 
 TERMINAL = {"completed", "failed", "cancelled"}
@@ -35,21 +36,23 @@ def owned(db: Session, user_id: int, task_id: str):
     return row
 
 
-def create(db: Session, user_id: int, request_key: str, question: str):
+def create(db: Session, user_id: int, request_key: str, question: str, task_type="general"):
     question = question.strip()
+    if task_type not in {"general", "extraction"}:
+        raise HTTPException(422, "Unsupported task type")
     if not question or len(question) > 4000:
         raise HTTPException(422, "Invalid business task question")
     def existing():
         row = db.scalar(select(AgentBusinessTask).where(
             AgentBusinessTask.user_id == user_id, AgentBusinessTask.request_key == request_key))
-        if row and row.question != question:
+        if row and (row.question != question or row.task_type != task_type):
             raise HTTPException(409, "Request key already belongs to another task")
         return row
     row = existing()
     if row:
         return row
     row = AgentBusinessTask(id=str(uuid4()), user_id=user_id, request_key=request_key,
-                            question=question, status="queued", version=1, attempt=0,
+                            question=question, task_type=task_type, plan_revision=1, status="queued", version=1, attempt=0,
                             max_attempts=3, created_at=now(), updated_at=now())
     db.add(row)
     try:
@@ -99,7 +102,8 @@ def claim(db: Session, *, lease_seconds: int = LEASE_SECONDS):
             _cas(db, row, require_expired=row.status == "running", status="running", attempt=row.attempt + 1,
                  lease_until=stamp + timedelta(seconds=lease_seconds), error=None)
             claimed = {"taskId": row.id, "fence": row.version + 1, "attempt": row.attempt + 1,
-                       "question": row.question}
+                       "question": row.question, "taskType": row.task_type,
+                       "planRevision": row.plan_revision}
             db.commit()
             return claimed
         except HTTPException as exc:
@@ -146,7 +150,59 @@ def fail(db, task_id, fence, *, retryable=True):
     db.commit()
 
 
-def publish_draft(db, task_id, fence, result):
+def _safe_result(result):
+    if (not isinstance(result, dict) or result.get("sqlExecuted") is not False
+            or result.get("hiddenReasoningExposed") is not False
+            or not isinstance(result.get("answer"), str) or not result["answer"].strip()):
+        raise ValueError("Invalid or unsafe Agent result")
+    return public_answer(_safe_answer(result))
+
+
+def _content(value):
+    content = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    if len(content.encode("utf-8")) > 512_000:
+        raise ValueError("Artifact exceeds size budget")
+    return content, hashlib.sha256(content.encode()).hexdigest()
+
+
+def checkpoints(db, row):
+    return {c.stage: c for c in db.scalars(select(AgentTaskCheckpoint).where(
+        AgentTaskCheckpoint.task_id == row.id, AgentTaskCheckpoint.plan_revision == row.plan_revision)).all()}
+
+
+def _checkpoint(db, row, stage, safe):
+    content, digest = _content(safe)
+    db.add(AgentTaskCheckpoint(id=str(uuid4()), task_id=row.id, plan_revision=row.plan_revision,
+                              stage=stage, attempt=row.attempt, result_json=content,
+                              content_sha256=digest, created_at=now()))
+
+
+def save_checkpoint(db, task_id, fence, stage, result):
+    row = _worker_row(db, task_id, fence)
+    if row.task_type != "extraction" or stage not in task_plan.STAGE_IDS[:-1]:
+        raise ValueError("Unknown intermediate stage")
+    safe = _safe_result(result)
+    if task_plan.stage_issues(stage, safe):
+        raise ValueError("Stage does not have sufficient evidence")
+    prior = checkpoints(db, row)
+    expected = task_plan.STAGE_IDS[:task_plan.STAGE_IDS.index(stage)]
+    if any(s not in prior for s in expected):
+        raise ValueError("Stage dependencies incomplete")
+    if stage in prior:
+        return  # first committed checkpoint remains immutable
+    # Fence check and insert in one transaction; no lease/version change.
+    changed = db.execute(update(AgentBusinessTask).where(
+        AgentBusinessTask.id == task_id, AgentBusinessTask.version == fence,
+        AgentBusinessTask.status == "running", AgentBusinessTask.lease_until > now()
+    ).values(updated_at=now()).execution_options(synchronize_session=False)).rowcount
+    if changed != 1:
+        db.rollback()
+        raise HTTPException(409, "Worker lease lost")
+    _checkpoint(db, row, stage, safe)
+    db.commit()
+
+
+def publish_draft(db, task_id, fence, result, *, stage=None):
     row = _worker_row(db, task_id, fence)
     if (not isinstance(result, dict) or result.get("sqlExecuted") is not False
             or result.get("hiddenReasoningExposed") is not False
@@ -157,14 +213,27 @@ def publish_draft(db, task_id, fence, result):
         _cas(db, row, require_live=True, status="failed", lease_until=None, error="Owner disabled")
         db.commit()
         raise HTTPException(409, "Task owner no longer enabled")
-    safe = public_answer(_safe_answer(result))
-    content = json.dumps(safe, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    if len(content.encode("utf-8")) > 512_000:
-        raise ValueError("Artifact exceeds size budget")
+    safe = _safe_result(result)
+    if row.task_type == "extraction":
+        prior = checkpoints(db, row)
+        issues = task_plan.stage_issues(stage, safe) if stage in task_plan.STAGE_IDS else ["unknown_stage"]
+        missing = [s for s in task_plan.STAGE_IDS[:-1] if s not in prior]
+        if stage == "delivery" and not issues and not missing:
+            _checkpoint(db, row, stage, safe)
+        safe["deliverable"] = {
+            "planId": task_plan.PLAN_ID, "planRevision": row.plan_revision, "lastStage": stage,
+            "sections": [{"stage": s, "sha256": prior[s].content_sha256,
+                          "result": json.loads(prior[s].result_json)}
+                         for s in task_plan.STAGE_IDS[:-1] if s in prior],
+            "validation": {"complete": stage == "delivery" and not issues and not missing,
+                           "issues": issues + ["missing_stage:" + s for s in missing],
+                           "businessCorrectness": "manual_review_required", "productionExecution": False},
+        }
+    content, digest = _content(safe)
     status = "waiting_input" if safe.get("clarification") else "waiting_review"
     _cas(db, row, require_live=True, status=status, lease_until=None, error=None)
     db.add(AgentTaskArtifact(id=str(uuid4()), task_id=task_id, attempt=row.attempt,
-                             content_json=content, content_sha256=hashlib.sha256(content.encode()).hexdigest(),
+                             content_json=content, content_sha256=digest,
                              created_at=now()))
     db.commit()
 
@@ -201,6 +270,13 @@ def decide(db, user_id, task_id, version, kind, note, artifact_id=None):
                          and (e.get("tool"), e.get("callId")) in calls}
             if result.get("clarification"):
                 raise HTTPException(409, "Clarification remains unresolved")
+            if row.task_type == "extraction":
+                package = result.get("deliverable") or {}
+                if (package.get("planRevision") != row.plan_revision
+                        or (package.get("validation") or {}).get("complete") is not True
+                        or set(checkpoints(db, row)) != set(task_plan.STAGE_IDS)
+                        or task_plan.stage_issues("delivery", result)):
+                    raise HTTPException(409, "Extraction deliverable has incomplete stage or validation evidence")
             if result.get("sql"):
                 validation = result.get("validation") or {}
                 trust = (result.get("evidence") or {}).get("sqlTrust") or {}
@@ -220,7 +296,8 @@ def decide(db, user_id, task_id, version, kind, note, artifact_id=None):
             raise HTTPException(409, "Decision not allowed in current state")
         if target == "queued" and row.attempt >= row.max_attempts:
             raise HTTPException(409, "Task attempt budget exhausted")
-    _cas(db, row, status=target, lease_until=None, error=None)
+    revision = row.plan_revision + 1 if target == "queued" else row.plan_revision
+    _cas(db, row, status=target, lease_until=None, error=None, plan_revision=revision)
     db.add(AgentTaskDecision(id=str(uuid4()), task_id=task_id, task_version=version,
                             actor_id=user_id, artifact_id=artifact.id if artifact else None,
                             kind=kind, note=note, created_at=now()))
@@ -232,9 +309,18 @@ def decide(db, user_id, task_id, version, kind, note, artifact_id=None):
 def serialize(db, row, *, detail=False):
     data = {"id": row.id, "question": row.question, "status": row.status,
             "version": row.version, "attempt": row.attempt, "maxAttempts": row.max_attempts,
+            "taskType": row.task_type, "planRevision": row.plan_revision,
             "createdAt": row.created_at.isoformat() + "Z", "updatedAt": row.updated_at.isoformat() + "Z",
             "error": row.error, "productionExecution": False}
     if detail:
+        if row.task_type == "extraction":
+            prior = checkpoints(db, row)
+            data["plan"] = {"id": task_plan.PLAN_ID, "stages": [
+                {"id": s, "title": title, "dependsOn": list(task_plan.STAGE_IDS[:i]),
+                 "status": "saved" if s in prior else "pending",
+                 "attempt": prior[s].attempt if s in prior else None,
+                 "sha256": prior[s].content_sha256 if s in prior else None}
+                for i, (s, title, _) in enumerate(task_plan.STAGES)]}
         data["artifacts"] = [{"id": a.id, "attempt": a.attempt, "sha256": a.content_sha256,
                               "result": json.loads(a.content_json)}
                              for a in db.scalars(select(AgentTaskArtifact).where(
