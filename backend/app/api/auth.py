@@ -3,14 +3,14 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from typing import Literal
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from backend.app.api.assets import get_db
 from backend.app.core.security import decode_token, hash_password, verify_password
 from backend.app.core import auth_sessions, browser_security
 from backend.app.core.security import TOKEN_TTL_SECONDS
-from backend.app.core import access_policy, login_throttle
+from backend.app.core import access_policy, login_throttle, shared_login_limit, account_management
 from backend.app.db.models import User
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -67,12 +67,20 @@ def login(body: LoginRequest, request: Request, response: Response, db: Session 
         raise HTTPException(403, "Browser origin or client header rejected")
     if access_policy.ENV != "test":
         source = request.client.host if request.client else "unknown"
-        if not login_throttle.admit(source):
+        if not login_throttle.admit(source) or not shared_login_limit.admit(db, source, body.username):
             raise HTTPException(429, "Too many login attempts", headers={"Retry-After": "60"})
     user = db.execute(select(User).where(User.username == body.username)).scalar_one_or_none()
     valid = verify_password(body.password, (user.password_hash if user and user.password_hash else _DUMMY_HASH))
     if user is None or user.status != "ENABLED" or not user.password_hash or not valid:
         raise HTTPException(status_code=401, detail="Invalid username or password")
+    # Lock the observed account credential in the same transaction as session creation.
+    # A concurrent password reset or disable cannot mint a new session from the old password.
+    observed = user.password_hash
+    if db.execute(update(User).where(User.id == user.id, User.password_hash == observed,
+                  User.status == "ENABLED").values(password_hash=observed)
+                  .execution_options(synchronize_session=False)).rowcount != 1:
+        db.rollback()
+        raise HTTPException(401, "Invalid username or password")
     token = auth_sessions.issue(db, user)
     if body.transport == "cookie":
         response.set_cookie(browser_security.COOKIE, token, httponly=True, samesite="strict",
@@ -103,3 +111,27 @@ def logout_all(response: Response, user: User = Depends(get_current_user), db: S
     auth_sessions.revoke(db, getattr(user, "_auth_session_digest", None), user.id, all_sessions=True)
     response.delete_cookie(browser_security.COOKIE, path="/api", httponly=True, samesite="strict")
     return {"code": "OK", "data": {"revoked": True}}
+
+
+class PasswordChange(BaseModel):
+    currentPassword: str = Field(min_length=1, max_length=512)
+    newPassword: str = Field(min_length=15, max_length=128)
+
+
+@router.post("/password")
+def change_password(body: PasswordChange, response: Response,
+                    user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    previous = user.password_hash
+    if not verify_password(body.currentPassword, previous):
+        raise HTTPException(401, "Current password is incorrect")
+    if verify_password(body.newPassword, previous):
+        raise HTTPException(422, "Choose a different password")
+    try:
+        account_management.replace_password(db, user, body.newPassword, actor_id=user.id,
+                                             previous_hash=previous)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except account_management.AccountConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    response.delete_cookie(browser_security.COOKIE, path="/api", httponly=True, samesite="strict")
+    return {"code":"OK", "data":{"changed":True, "sessionsRevoked":True}}

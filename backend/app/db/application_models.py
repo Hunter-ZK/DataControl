@@ -180,3 +180,11 @@ class KnowledgeEpoch(Base):
     __tablename__ = "sys_knowledge_epoch"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class LoginThrottleBucket(Base):
+    """Shared fixed-window login limit; identifiers are hashes, not account names."""
+    __tablename__ = "sys_login_throttle"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    window: Mapped[int] = mapped_column(Integer, primary_key=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False)
