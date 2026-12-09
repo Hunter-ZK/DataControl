@@ -16,6 +16,8 @@
     "search_verified_sql",
     "validate_sql",
     "explain_sql",
+    "analyze_sql",
+    "compare_sql",
     "compile_query",
     "check_naming",
     "generate_ddl",

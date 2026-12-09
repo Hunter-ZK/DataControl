@@ -97,6 +97,8 @@ export function activityLabel(event: AgentActivity) {
     compile_query: '编译语义查询',
     validate_sql: '静态校验 SQL',
     explain_sql: '解析 SQL',
+    analyze_sql: '复杂 SQL 结构及血缘分析',
+    compare_sql: 'SQL 结构差异比较',
     search_verified_sql: '检索可信 SQL',
   }
   return labels[event.tool || ''] || event.tool || 'Agent3 工具'

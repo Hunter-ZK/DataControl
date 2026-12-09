@@ -90,6 +90,14 @@ class MCPToolAdapter:
             metric_id=metric_id,
         )
 
+    def analyze_sql(self, sql: str, dialect: str = "maxcompute") -> dict[str, Any]:
+        """Inspect statement scopes, physical sources and metadata-grounded output lineage."""
+        return self._core.analyze_sql(self._authz(), sql, dialect=dialect)
+
+    def compare_sql(self, before: str, after: str, dialect: str = "maxcompute") -> dict[str, Any]:
+        """Compare AST and scope facts, without claiming semantic equivalence."""
+        return self._core.compare_sql(self._authz(), before, after, dialect=dialect)
+
     def explain_sql(self, sql: str, dialect: str = "maxcompute") -> dict[str, Any]:
         return self._core.explain_sql(self._authz(), sql, dialect=dialect)
 

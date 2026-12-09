@@ -265,6 +265,14 @@ class Agent3Core:
     ) -> dict[str, Any]:
         return self.validator.validate(authz, sql, dialect=dialect, metric_id=metric_id).to_dict()
 
+    def analyze_sql(self, authz: AuthzContext, sql: str, *, dialect: str = "maxcompute") -> dict[str, Any]:
+        from agent3.sql.analysis.complex_sql import analyze_program
+        return analyze_program(self.metadata, authz, sql, dialect=dialect)
+
+    def compare_sql(self, authz: AuthzContext, before: str, after: str, *, dialect: str = "maxcompute") -> dict[str, Any]:
+        from agent3.sql.analysis.complex_sql import compare_programs
+        return compare_programs(self.metadata, authz, before, after, dialect=dialect)
+
     def explain_sql(self, authz: AuthzContext, sql: str, *, dialect: str = "maxcompute") -> dict[str, Any]:
         _ = authz
         try:

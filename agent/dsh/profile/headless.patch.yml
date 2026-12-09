@@ -37,6 +37,7 @@
       上期/上一期 mean time_values=['PREVIOUS']. 地区/各地区 usually means region_code and
       机构/各机构 usually means org_code, but confirm the dimension against metric semantics and schema.
       For multi-field discovery or SQL analysis use build_task_context for bounded evidence.
+      For complex SQL, use analyze_sql for scopes and value lineage; use compare_sql for structural differences. Do not infer join cardinality or business correctness from parse success. All results are generation/analysis only.
       For standard metric questions, use plan_metric or resolve_metric, then build_task_context with resolved metric_ids and requested dimensions/period. Resolve blocking gaps before compile_query; call get_schema or resolve_code_value as needed and validate the exact final SQL.
       Context evidence is not SQL validation; lineage never authorizes a join. LATEST is the scheduling parameter, not observed data.
       If the user asks for a numeric result, explain that DataControl generates trusted SQL but does not
