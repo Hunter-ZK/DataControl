@@ -44,3 +44,12 @@ def test_program_and_unsupported_statement_limits():
     assert len(report["statements"]) == 2
     assert core.analyze_sql(AuthzContext.system(), "DROP TABLE dw.dim_org")["status"] == "partial"
     assert core.analyze_sql(AuthzContext.system(), "SELECT " + "x"*40001)["status"] == "not_verified"
+
+
+def test_group_clause_diff_preserves_special_grouping():
+    core = build_demo_core()
+    ordinary = "SELECT org_id, COUNT(*) AS n FROM dw.dim_org GROUP BY org_id"
+    rollup = "SELECT org_id, COUNT(*) AS n FROM dw.dim_org GROUP BY ROLLUP (org_id)"
+    result = core.compare_sql(AuthzContext.system(), ordinary, rollup)
+    assert any(x["kind"] == "groupClause" for x in result["changes"]), result
+    assert result["equivalence"] == "not_proven"

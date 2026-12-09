@@ -78,8 +78,16 @@ def diagnose_program(metadata: MetadataProvider, authz: AuthzContext, sql: str, 
                 node = _query(trees[0])
                 group = node.args.get("group")
                 expressions = group.expressions if group else []
-                if any(not isinstance(x, exp.Column) for x in expressions) or len(expected_grain) > 20:
-                    add(1, None, "GRAIN_CONTRACT_UNSUPPORTED", "表达式或位置分组需要人工核对。")
+                # A column-name contract cannot represent multiple grouping sets,
+                # ordinal/expression grouping, or qualified source identities.
+                modifiers = bool(group and any(value for key, value in group.args.items()
+                                               if key != "expressions"))
+                if (modifiers or any(not isinstance(x, exp.Column) for x in expressions)
+                        or len(expected_grain) > 20
+                        or any(not x.strip() or "." in x for x in expected_grain)
+                        or (not expressions and not expected_grain)):
+                    add(1, None, "GRAIN_CONTRACT_UNSUPPORTED",
+                        "特殊分组、表达式、来源限定或无显式分组的粒度契约需要人工核对。")
                 else:
                     actual = sorted({x.name.casefold() for x in expressions})
                     expected = sorted({x.casefold() for x in expected_grain})
@@ -87,6 +95,12 @@ def diagnose_program(metadata: MetadataProvider, authz: AuthzContext, sql: str, 
                         add(1, None, "OUTPUT_GROUP_GRAIN_MISMATCH",
                             "外层 GROUP BY 字段与显式给定的预期分组不一致。", level="contract_mismatch",
                             evidence={"expected": expected, "actual": actual})
+                    elif (len({(x.table.casefold(), x.name.casefold()) for x in expressions}) != len(actual)
+                          or node.args.get("joins")):
+                        add(1, None, "GRAIN_CONTRACT_UNSUPPORTED",
+                            "多来源或同名分组字段无法仅凭字段名证明粒度一致，需核对来源和关联。",
+                            evidence={"expected": expected,
+                                      "actual": [x.sql(dialect=_dialect(dialect)) for x in expressions]})
                     else:
                         add(1, None, "OUTPUT_GROUP_GRAIN_MATCH",
                             "外层 GROUP BY 字段名与显式预期一致；不代表行唯一性已证明。",

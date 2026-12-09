@@ -28,3 +28,26 @@ def test_metric_validation_checks_cross_period_and_filter():
     validation = result["standardMetricValidation"]
     assert not validation["valid"]
     assert {"MISSING_MANDATORY_FILTER", "NON_ADDITIVE_OVER_TIME"} <= {x["code"] for x in validation["issues"]}
+
+
+def test_group_contract_does_not_confirm_same_named_columns_across_sources():
+    sql = """SELECT a.org_id AS left_id, b.org_id AS right_id, COUNT(*) AS n
+             FROM dw.dwd_loan_snapshot a JOIN dw.dim_org b ON a.org_id=b.org_id
+             GROUP BY a.org_id, b.org_id"""
+    result = build_demo_core().diagnose_sql(AuthzContext.system(), sql, expected_grain=("org_id",))
+    codes = {x["code"] for x in result["findings"]}
+    assert "GRAIN_CONTRACT_UNSUPPORTED" in codes
+    assert "OUTPUT_GROUP_GRAIN_MATCH" not in codes
+
+
+def test_group_contract_requires_explicit_simple_grouping():
+    core = build_demo_core()
+    for sql, grain in (
+        ("SELECT org_id FROM dw.dim_org", ()),
+        ("SELECT org_id, COUNT(*) AS n FROM dw.dim_org GROUP BY org_id", ("dw.dim_org.org_id",)),
+        ("SELECT org_id, COUNT(*) AS n FROM dw.dim_org GROUP BY ROLLUP (org_id)", ("org_id",)),
+    ):
+        result = core.diagnose_sql(AuthzContext.system(), sql, expected_grain=grain)
+        codes = {x["code"] for x in result["findings"]}
+        assert "GRAIN_CONTRACT_UNSUPPORTED" in codes, result
+        assert "OUTPUT_GROUP_GRAIN_MATCH" not in codes

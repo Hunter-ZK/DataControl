@@ -78,6 +78,7 @@ def _scope_facts(query, dialect):
             "sources": sources, "outputs": list(tree.named_selects),
             "projections": [_render(x, dialect) for x in tree.selects],
             "groupBy": [_render(x, dialect) for x in (tree.args["group"].expressions if tree.args.get("group") else [])],
+            "groupClause": _render(tree.args.get("group"), dialect),
             "where": _render(tree.args.get("where"), dialect),
             "having": _render(tree.args.get("having"), dialect),
             "distinct": bool(tree.args.get("distinct")), "joins": joins,
@@ -188,7 +189,7 @@ def compare_programs(metadata: MetadataProvider, authz: AuthzContext, before: st
         report["astEdits"] = dict(edits)
         for x, y in zip(left["statements"], right["statements"]):
             for i, (s, t) in enumerate(zip(x["scopes"], y["scopes"]), 1):
-                for key in ("sources", "projections", "where", "groupBy", "having", "joins", "distinct", "windows", "limit", "setOperation"):
+                for key in ("sources", "projections", "where", "groupBy", "groupClause", "having", "joins", "distinct", "windows", "limit", "setOperation"):
                     if s[key] != t[key]:
                         report["changes"].append({"statement": x["statement"], "scopeOrdinal": i,
                                                    "kind": key, "before": s[key], "after": t[key]})
