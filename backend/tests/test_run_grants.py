@@ -40,3 +40,32 @@ def test_one_shot_grant_revocation_and_disabled_user(db):  # noqa: F811
     db.commit()
     with pytest.raises(run_grants.GrantDenied):
         run_grants.verify(db, token)
+
+
+def test_concurrent_local_admission_uses_one_durable_slot(db):  # noqa: F811
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from sqlalchemy.orm import Session
+
+    requests = []
+    for _ in range(4):
+        run_id = str(uuid4())
+        token = run_grants.issue(db, user_id=1, run_id=run_id, purpose="one_shot",
+                                 model_mode="local-deepseek", task_tier="standard")
+        requests.append((run_id, token))
+    engine = db.get_bind()
+    barrier = Barrier(len(requests))
+
+    def compete(item):
+        with Session(engine) as session:
+            barrier.wait(timeout=10)
+            try:
+                run_grants.activate(session, item[1], run_id=item[0],
+                                    model_mode="local-deepseek", task_tier="standard")
+                return True
+            except run_grants.CapacityUnavailable:
+                return False
+
+    with ThreadPoolExecutor(max_workers=len(requests)) as pool:
+        outcomes = list(pool.map(compete, requests))
+    assert sum(outcomes) == 1

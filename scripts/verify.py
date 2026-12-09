@@ -53,6 +53,7 @@ with tempfile.TemporaryDirectory(prefix="datacontrol-verify-") as directory:
         [sys.executable, "agent/scripts/check_architecture.py"],
         [sys.executable, "-m", "pytest", "-q", "agent/tests"],
         [sys.executable, "agent/scripts/evaluate_p1_sql.py"],
+        [sys.executable, "agent/scripts/evaluate_p2_sql.py"],
     ]
     for command in agent_steps:
         print(">", " ".join(command))
@@ -74,5 +75,12 @@ with tempfile.TemporaryDirectory(prefix="datacontrol-verify-") as directory:
     guard = ROOT / "agent" / "guard-plugin"
     subprocess.run([npm, "run", "build"], cwd=guard, check=True)
     subprocess.run([npm, "test"], cwd=guard, check=True)
+
+    subprocess.run([sys.executable, "scripts/knowledge_snapshot.py", "--source",
+                    str(Path(directory) / "application.db"), "--output",
+                    str(Path(directory) / "knowledge.json")], cwd=ROOT, check=True)
+    subprocess.run([sys.executable, "scripts/backup_knowledge.py", "--source",
+                    str(Path(directory) / "application.db"), "--output",
+                    str(Path(directory) / "backup.db"), "--verify-rebuild"], cwd=ROOT, check=True)
 
     print("\nP3 MONOREPO VERIFICATION PASSED (shared Python runtime + Portal + Agent + frontend)")

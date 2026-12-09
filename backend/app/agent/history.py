@@ -70,7 +70,7 @@ def _safe_answer(result: dict) -> dict:
         "validationState", "sqlSourceCallId", "validationCallId",
         "clarification", "researchPolicy", "semanticPlan",
         "semanticValidation", "evidence", "sqlExecuted", "hiddenReasoningExposed",
-        "durationMs", "toolCallCount", "knowledgeRevision",
+        "durationMs", "toolCallCount", "knowledgeRevision", "harnessPin",
     )
     clean = {key: result[key] for key in permitted if key in result}
     clean["sqlExecuted"] = False
@@ -129,7 +129,7 @@ def resumable_session(db, conv):
     last = db.scalar(select(AgentTurn).where(AgentTurn.conversation_id == conv.id,
                             AgentTurn.status == "completed").order_by(AgentTurn.created_at.desc()).limit(1))
     result = _decode(last.result_json, {}) if last else {}
-    return conv.session_id if result.get("knowledgeRevision") == knowledge_epoch.current(db) else None
+    return conv.session_id if (result.get("knowledgeRevision") == knowledge_epoch.current(db)\n                               and result.get("harnessPin") == "0.2.2-rc.5") else None
 
 
 def reserve(db: Session, user_id: int, conversation_id: str, run_id: str,

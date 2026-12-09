@@ -1025,6 +1025,7 @@ class HeadlessHarnessRunner:
             result["sessionId"] = "free-test:" + result["sessionId"]
         if self.local_model and result.get("sessionId"):
             result["sessionId"] = "local-deepseek:" + str(local_identity) + ":" + result["sessionId"]
+        result["harnessPin"] = "0.2.2-rc.5"
         result["durationMs"] = int((time.monotonic() - started) * 1000)
         result["toolCallCount"] = sum(
             1 for event in result["events"] if event["type"] == "tool_call"
