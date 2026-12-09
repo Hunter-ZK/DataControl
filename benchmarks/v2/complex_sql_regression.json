@@ -141,6 +141,34 @@
       "variant": "WITH cur AS (SELECT customer_id, SUM(balance) AS bal FROM deposit_snapshot WHERE period='202610' AND customer_type='R' GROUP BY customer_id), prev AS (SELECT customer_id, SUM(balance) AS bal FROM deposit_snapshot WHERE period='202510' GROUP BY customer_id) SELECT COUNT(*) AS n FROM cur c LEFT JOIN prev p ON c.customer_id=p.customer_id WHERE c.bal>p.bal",
       "expectedReference": 2,
       "expectedVariant": 1
+    },
+    {
+      "id": "cross_org_distinct_count_not_additive",
+      "reference": "SELECT COUNT(DISTINCT customer_id) AS n FROM deposit_snapshot WHERE period='202610'",
+      "variant": "SELECT SUM(n) AS n FROM (SELECT org_id, COUNT(DISTINCT customer_id) AS n FROM deposit_snapshot WHERE period='202610' GROUP BY org_id) t",
+      "expectedReference": 6,
+      "expectedVariant": 7
+    },
+    {
+      "id": "customer_threshold_after_aggregation",
+      "reference": "SELECT COUNT(*) AS n FROM (SELECT customer_id,SUM(balance) AS bal FROM deposit_snapshot WHERE period='202610' GROUP BY customer_id HAVING SUM(balance)>=100) t",
+      "variant": "SELECT COUNT(DISTINCT customer_id) AS n FROM deposit_snapshot WHERE period='202610' AND balance>=100",
+      "expectedReference": 1,
+      "expectedVariant": 0
+    },
+    {
+      "id": "history_filter_in_where_loses_unmatched",
+      "reference": "WITH cur AS (SELECT customer_id,SUM(balance) AS bal FROM deposit_snapshot WHERE period='202610' AND customer_type='R' GROUP BY customer_id), prev AS (SELECT customer_id,period,SUM(balance) AS bal FROM deposit_snapshot WHERE period='202510' GROUP BY customer_id,period) SELECT COUNT(*) AS n FROM cur c LEFT JOIN prev p ON c.customer_id=p.customer_id AND p.period='202510' WHERE c.bal>COALESCE(p.bal,0)",
+      "variant": "WITH cur AS (SELECT customer_id,SUM(balance) AS bal FROM deposit_snapshot WHERE period='202610' AND customer_type='R' GROUP BY customer_id), prev AS (SELECT customer_id,period,SUM(balance) AS bal FROM deposit_snapshot WHERE period='202510' GROUP BY customer_id,period) SELECT COUNT(*) AS n FROM cur c LEFT JOIN prev p ON c.customer_id=p.customer_id WHERE p.period='202510' AND c.bal>COALESCE(p.bal,0)",
+      "expectedReference": 2,
+      "expectedVariant": 1
+    },
+    {
+      "id": "distinct_amount_discards_equal_values",
+      "reference": "SELECT SUM(balance) AS n FROM deposit_snapshot WHERE customer_id IN ('A','F')",
+      "variant": "SELECT SUM(DISTINCT balance) AS n FROM deposit_snapshot WHERE customer_id IN ('A','F')",
+      "expectedReference": 230,
+      "expectedVariant": 210
     }
   ]
 }
