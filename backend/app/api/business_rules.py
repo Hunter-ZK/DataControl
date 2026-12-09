@@ -15,6 +15,11 @@ from backend.app.core import access_policy
 from backend.app.api.admin import require_admin
 from backend.app.core.permissions import allowed
 
+from backend.app.api.assets import get_db
+from backend.app.api.agent_assets import ASSET_MODELS
+from backend.app.db.models import BusinessRule, BusinessRuleAsset, User
+
+router = APIRouter(prefix="/api/v1/admin/business-rules", tags=["business-rules"])
 
 def rule_permission(permission: str):
     def authorize(user: User = Depends(require_admin)) -> User:
@@ -22,11 +27,7 @@ def rule_permission(permission: str):
             raise HTTPException(403, "Permission denied")
         return user
     return authorize
-from backend.app.api.assets import get_db
-from backend.app.api.agent_assets import ASSET_MODELS
-from backend.app.db.models import BusinessRule, BusinessRuleAsset, User
 
-router = APIRouter(prefix="/api/v1/admin/business-rules", tags=["business-rules"])
 
 RULE_STATUSES = {"DRAFT", "PENDING_REVIEW", "APPROVED", "REJECTED", "PUBLISHED", "SUPERSEDED"}
 NEW_DRAFT_ALLOWED_FROM = {"PUBLISHED", "REJECTED", "SUPERSEDED"}

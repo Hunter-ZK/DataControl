@@ -11,7 +11,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 from fastapi import HTTPException
@@ -24,6 +24,8 @@ from backend.app.db.models import User
 
 TERMINAL = {"completed", "failed", "cancelled"}
 LEASE_SECONDS = 180
+MAX_ACTIVE_TASKS_PER_USER = 10
+MAX_ACTIVE_TASKS_GLOBAL = 100
 
 
 def now():
@@ -49,9 +51,29 @@ def create(db: Session, user_id: int, request_key: str, question: str, task_type
         if row and (row.question != question or row.task_type != task_type):
             raise HTTPException(409, "Request key already belongs to another task")
         return row
-    row = existing()
+    # Serialize admission before reading counts. SQLite serializes writers;
+    # PostgreSQL/multi-host admission requires a separate verified global lock.
+    if db.get_bind().dialect.name != "sqlite":
+        raise HTTPException(503, "Task admission database is not yet certified")
+    if db.execute(update(User).where(User.id == user_id, User.status == "ENABLED")
+                  .values(status=User.status).execution_options(synchronize_session=False)).rowcount != 1:
+        db.rollback()
+        raise HTTPException(403, "Task owner is not enabled")
+    try:
+        row = existing()
+    except HTTPException:
+        db.rollback()
+        raise
     if row:
+        db.commit()
         return row
+    active = AgentBusinessTask.status.not_in(TERMINAL)
+    active_total = db.scalar(select(func.count()).select_from(AgentBusinessTask).where(active))
+    active_user = db.scalar(select(func.count()).select_from(AgentBusinessTask).where(
+        active, AgentBusinessTask.user_id == user_id))
+    if active_total >= MAX_ACTIVE_TASKS_GLOBAL or active_user >= MAX_ACTIVE_TASKS_PER_USER:
+        db.rollback()
+        raise HTTPException(429, "Active task quota reached", headers={"Retry-After": "30"})
     row = AgentBusinessTask(id=str(uuid4()), user_id=user_id, request_key=request_key,
                             question=question, task_type=task_type, plan_revision=1, status="queued", version=1, attempt=0,
                             max_attempts=3, created_at=now(), updated_at=now())
