@@ -3,11 +3,13 @@ import axios, { type AxiosRequestConfig } from 'axios'
 // The marker indicates a browser session, not a credential. Old real browser
 // bearer values are discarded on upgrade; fixture tokens remain test-compatible.
 const COOKIE_MARKER = 'cookie-session'
+const ADMIN_SURFACE = import.meta.env.VITE_DATACONTROL_SURFACE === 'admin'
 if (typeof localStorage !== 'undefined' && localStorage.getItem('datacontrol_token')?.startsWith('dc_session_')) {
   localStorage.removeItem('datacontrol_token')
   localStorage.removeItem('datacontrol_user')
 }
 function legacyBearer(): string | null {
+  if (ADMIN_SURFACE) return null
   const token = localStorage.getItem('datacontrol_token')
   return token && token !== COOKIE_MARKER ? token : null
 }
@@ -20,6 +22,8 @@ const http = axios.create({
 
 http.interceptors.request.use((config) => {
   const token = legacyBearer()
+  if (ADMIN_SURFACE && config.url === '/search') config.url = '/admin/asset-search'
+  if (ADMIN_SURFACE && config.url?.startsWith('/auth/')) config.url = '/admin' + config.url
   config.headers['X-DataControl-Client'] = 'browser'
   if (token) config.headers.Authorization = `Bearer ${token}`
   return config
@@ -27,9 +31,11 @@ http.interceptors.request.use((config) => {
 
 // Expired local credentials must not leave the UI silently displaying stale data.
 http.interceptors.response.use(response => response, error => {
-  if (error.response?.status === 401 && !String(error.config?.url || '').startsWith('/auth/login')) {
-    localStorage.removeItem('datacontrol_token')
-    localStorage.removeItem('datacontrol_user')
+  if (error.response?.status === 401 && !String(error.config?.url || '').endsWith('/auth/login')) {
+    if (!ADMIN_SURFACE) {
+      localStorage.removeItem('datacontrol_token')
+      localStorage.removeItem('datacontrol_user')
+    }
     if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
       const redirect = window.location.pathname + window.location.search
       window.location.assign('/login?redirect=' + encodeURIComponent(redirect))

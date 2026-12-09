@@ -1,0 +1,9 @@
+{
+  "extends": "@vue/tsconfig/tsconfig.dom.json",
+  "compilerOptions": {
+    "target":"ES2021", "lib":["ES2021","DOM","DOM.Iterable"],
+    "types":["vite/client"], "strict":true, "noUnusedLocals":true, "noUnusedParameters":true,
+    "baseUrl":".", "paths":{"@/*":["../web/src/*"]}
+  },
+  "include":["src/**/*.ts","src/**/*.vue"]
+}

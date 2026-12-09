@@ -150,9 +150,9 @@
       <div v-if="metadataLoading" class="empty-state">正在读取元数据统计…</div>
       <template v-else-if="metadata">
         <div class="metadata-grid">
-          <RouterLink v-for="item in metadataCards" :key="item.key" :to="item.to" class="metadata-card">
-            <span class="metadata-icon"><component :is="item.icon" :size="18" /></span><span class="metadata-count">{{ metadata.counts[item.key] ?? 0 }}</span><b>{{ item.label }}</b><small>{{ item.description }}</small><span class="open-link">进入管理 <ArrowUpRight :size="14" /></span>
-          </RouterLink>
+          <a v-for="item in metadataCards" :key="item.key" :href="portalUrl ? portalUrl + item.to : undefined" class="metadata-card">
+            <span class="metadata-icon"><component :is="item.icon" :size="18" /></span><span class="metadata-count">{{ metadata.counts[item.key] ?? 0 }}</span><b>{{ item.label }}</b><small>{{ item.description }}</small><span class="open-link">在用户端查看 <ArrowUpRight :size="14" /></span>
+          </a>
         </div>
         <div class="quality-panel panel-card">
           <div class="section-heading"><div><h3>元数据完整性检查</h3><p>以下数字由当前数据库直接统计，不是模型推断。</p></div></div>
@@ -168,9 +168,8 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
-import BusinessRulesPanel from '@/components/admin/BusinessRulesPanel.vue'
-import SqlExamplesPanel from '@/components/admin/SqlExamplesPanel.vue'
+import BusinessRulesPanel from '../components/BusinessRulesPanel.vue'
+import SqlExamplesPanel from '../components/SqlExamplesPanel.vue'
 import {
   Activity, AlertTriangle, ArrowUpRight, BookOpen, Boxes, CheckCircle2, ChevronDown,
   Copy, Database, FileText, Info, Layers3, RefreshCw, Search, Settings2, ShieldCheck,
@@ -178,6 +177,7 @@ import {
 } from 'lucide-vue-next'
 import { adminApi, type AdminAgentConfig, type AdminAgentRun, type AdminAgentRunDetail, type AdminAgentConfigFile, type AdminMetadataOverview, type AgentModelMode } from '@/api/client'
 
+const portalUrl = (import.meta.env.VITE_PORTAL_URL || (import.meta.env.DEV ? 'http://127.0.0.1:5173' : '')).replace(/\/$/, '')
 type Tab = 'runs' | 'rules' | 'metadata' | 'businessRules' | 'sqlExamples'
 const tab = ref<Tab>('runs')
 const pageError = ref('')

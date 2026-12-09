@@ -1,0 +1,12 @@
+import { fileURLToPath, URL } from 'node:url'
+import { defineConfig } from 'vitest/config'
+import vue from '@vitejs/plugin-vue'
+export default defineConfig({
+  plugins: [vue()],
+  define: {'import.meta.env.VITE_DATACONTROL_SURFACE': JSON.stringify('admin')},
+  resolve: {alias:{'@':fileURLToPath(new URL('../web/src',import.meta.url))},dedupe:['vue','vue-router','axios','element-plus']},
+  server: {host:'127.0.0.1',port:5174,strictPort:true,fs:{allow:[fileURLToPath(new URL('..',import.meta.url))]},proxy:{
+    '/api/v1/admin':'http://127.0.0.1:8000',
+  }},
+  test:{environment:'jsdom',include:['src/**/*.{test,spec}.{ts,tsx,js,jsx}'],passWithNoTests:true},
+})

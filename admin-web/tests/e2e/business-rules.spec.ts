@@ -1,10 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 test('admin edits linked rules, reviews, publishes and preserves the prior version', async ({ page }) => {
-  await page.addInitScript(() => {
-    localStorage.setItem('datacontrol_token','fixture-token')
-    localStorage.setItem('datacontrol_user',JSON.stringify({id:11,username:'tester',role:'ADMIN'}))
-  })
+  await page.route('**/api/v1/admin/auth/me', route=>route.fulfill({json:{code:'OK',data:{id:11,username:'tester',role:'ADMIN',displayName:'测试管理员'}}}))
   type Rule = {
     id: number; ruleCode: string; ruleName: string; ruleType: string; version: number
     content: string; keywords: string; scope: string; sourceRef: string; ownerDept: string
@@ -15,7 +12,7 @@ test('admin edits linked rules, reviews, publishes and preserves the prior versi
   await page.route('**/api/v1/admin/agent/runs**', route => route.fulfill({json:{code:'OK',data:[]}}))
   await page.route('**/api/v1/admin/agent/config**', route => route.fulfill({json:{code:'OK',data:{files:[],limitations:[],captureEnabled:false}}}))
   await page.route('**/api/v1/admin/metadata/overview**', route => route.fulfill({json:{code:'OK',data:{counts:{},quality:{}}}}))
-  await page.route('**/api/v1/search?**', route => route.fulfill({json:{code:'OK',data:{
+  await page.route('**/api/v1/admin/asset-search?**', route => route.fulfill({json:{code:'OK',data:{
     items:[{assetId:'DS_TEST',assetType:'TABLE',title:'合成贷款表',technicalName:'demo.loan'}],
     total:1,facets:{assetTypes:{TABLE:1},layers:{},catalogs:{},statuses:{}}
   }}}))
@@ -49,7 +46,7 @@ test('admin edits linked rules, reviews, publishes and preserves the prior versi
     }else{throw new Error('Unexpected rule request: '+method+' '+path)}
     await route.fulfill({json:{code:'OK',data}})
   })
-  await page.goto('/admin')
+  await page.goto('/')
   await page.getByRole('button',{name:'业务规则',exact:true}).click()
   await page.getByLabel('规则编码').fill('RULE_UI_TEST')
   await page.getByLabel('规则名称').fill('合成规则')
