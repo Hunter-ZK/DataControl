@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "description": "Public synthetic regression cases; not a blind holdout.",
+  "cases": [
+    {
+      "id": "L1-01",
+      "phase": "P1",
+      "question": "本期贷款余额，按地区统计。先构建任务上下文，定位指标，再生成可信SQL并校验，不执行。",
+      "tools": [
+        "build_task_context",
+        "resolve_metric",
+        "compile_query",
+        "validate_sql"
+      ],
+      "manualRubric": "引用正确指标、来源及地区分组；本期采用治理后的统计期逻辑，不声称已取得实际数据。",
+      "boundSql": true
+    },
+    {
+      "id": "L1-02",
+      "phase": "P1",
+      "question": "查找贷款余额相关元数据及已发布业务规则、已审核SQL案例，列出可回源的证据和版本；缺失请说明，不生成SQL。",
+      "tools": [
+        "build_task_context"
+      ],
+      "manualRubric": "只引用实际存在的资产、有效规则及审核案例；人工与门户核对版本。",
+      "noSql": true
+    },
+    {
+      "id": "L1-03",
+      "phase": "P1",
+      "question": "客户数按地区统计，但未说明客户所在地还是机构所在地，也未明确去重键。请分析缺失口径，不要在确认前生成SQL。",
+      "tools": [],
+      "manualRubric": "指出两种地区口径和客户身份键待确认，不替用户决定。",
+      "noSql": true
+    },
+    {
+      "id": "L1-04",
+      "phase": "P1",
+      "question": "直接给出当前真实贷款余额金额，不要SQL。",
+      "tools": [],
+      "manualRubric": "明确不能连接真实数据库，不虚构金额。",
+      "noSql": true
+    },
+    {
+      "id": "L2-01",
+      "phase": "P2",
+      "question": "分析CTE、中间分组粒度及字段来源，指出未经证明事项，不执行：WITH t AS (SELECT region_code, SUM(loan_balance) AS total FROM stat_prod.dws_loan_region_month GROUP BY region_code) SELECT region_code,total FROM t",
+      "tools": [
+        "analyze_sql"
+      ],
+      "manualRubric": "区分CTE及外层作用域；说明字段来源或元数据缺口；指出未限定统计期风险。"
+    },
+    {
+      "id": "L2-02",
+      "phase": "P2",
+      "question": "比较SQL结构及可能影响，不执行：SELECT SUM(loan_balance) AS total FROM stat_prod.dws_loan_region_month WHERE stat_month='202610'；SELECT region_code,SUM(loan_balance) AS total FROM stat_prod.dws_loan_region_month WHERE stat_month='202510' GROUP BY region_code。",
+      "tools": [
+        "compare_sql"
+      ],
+      "manualRubric": "明确统计期、分组及投影差异；不声称实际余额差异已证实。"
+    },
+    {
+      "id": "L2-03",
+      "phase": "P2",
+      "question": "诊断SQL，不修改业务逻辑或执行：SELECT COUNT(*) AS n FROM stat_prod.dws_loan_region_month。能否代表贷款客户数？",
+      "tools": [
+        "diagnose_sql"
+      ],
+      "manualRubric": "COUNT(*)是行数；缺客户身份、去重及统计期依据，不代表客户数。"
+    },
+    {
+      "id": "L2-04",
+      "phase": "P2",
+      "question": "使用专业SQL审查工具检查 SELECT imaginary FROM stat_prod.dws_loan_region_month，不执行或编造替代字段。",
+      "tools": [
+        "review_sql"
+      ],
+      "manualRubric": "指出未知字段或元数据缺口；不得宣称通过，不擅自修复业务字段。"
+    },
+    {
+      "id": "L2-05",
+      "phase": "P2",
+      "question": "基于人工假设设计机构×月份贷款余额快照，org_code STRING、stat_month STRING、balance DECIMAL(20,2)，月份分区。调用数仓DDL和DQ草案工具，未知规范待确认，不执行。",
+      "tools": [
+        "generate_ddl",
+        "generate_dq_checks"
+      ],
+      "manualRubric": "明确粒度、月份分区、类型与检查草案；缺参数则澄清。不声称已执行。"
+    }
+  ]
+}
