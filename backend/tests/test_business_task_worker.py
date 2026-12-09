@@ -41,3 +41,18 @@ def test_worker_uses_existing_gateway_and_persists_draft(task_db, monkeypatch): 
     row = tasks.owned(task_db, 1, row.id)
     assert row.status == "waiting_review"
     assert tasks.latest_artifact(task_db, row) is not None
+
+
+def test_capacity_busy_does_not_spend_task_attempt(task_db, monkeypatch):  # noqa: F811
+    from backend.app.agent.runtime import AgentCapacityUnavailable
+    monkeypatch.setattr(worker, "SessionLocal", sessionmaker(task_db.get_bind(), expire_on_commit=False))
+    row = tasks.create(task_db, 1, str(uuid4()), "synthetic capacity request")
+    class BusyGateway(FakeGateway):
+        async def stream(self, prompt, **kwargs):
+            raise AgentCapacityUnavailable("busy")
+            yield  # pragma: no cover
+    for _ in range(4):
+        assert asyncio.run(worker.run_once(BusyGateway())) == "waiting_for_capacity"
+        current = tasks.owned(task_db, 1, row.id)
+        assert current.status == "queued" and current.attempt == 0
+        assert current.lease_until is None

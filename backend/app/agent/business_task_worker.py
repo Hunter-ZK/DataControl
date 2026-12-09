@@ -14,7 +14,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from backend.app.agent import business_tasks as tasks, task_plan
-from backend.app.agent.runtime import EmbeddedAgentGateway
+from backend.app.agent.runtime import EmbeddedAgentGateway, AgentCapacityUnavailable
 from backend.app.db.session import SessionLocal
 
 MAX_ATTEMPT_SECONDS = 600
@@ -123,6 +123,14 @@ async def run_once(runtime=None):
             lease.result()
             raise RuntimeError("Lease renewal ended unexpectedly")
         raise TimeoutError("Attempt budget exceeded")
+    except AgentCapacityUnavailable:
+        with SessionLocal() as db:
+            try:
+                tasks.defer_capacity(db, claim["taskId"], claim["fence"])
+            except HTTPException as exc:
+                if exc.status_code != 409:
+                    raise
+        return "waiting_for_capacity"
     except Exception as exc:
         with SessionLocal() as db:
             try:
@@ -151,7 +159,7 @@ async def serve(poll_seconds=5.0, runtime=None):
     while True:
         try:
             outcome = await run_once(runtime)
-            if outcome not in {"no_task", "local_model_not_ready"}:
+            if outcome not in {"no_task", "local_model_not_ready", "waiting_for_capacity"}:
                 print("DataControl task worker:", outcome, flush=True)
         except Exception as exc:
             # Do not log prompts, SQL, credentials or provider response bodies.

@@ -155,6 +155,14 @@ def fail(db, task_id, fence, *, retryable=True, reason="Agent attempt failed"):
     db.commit()
 
 
+def defer_capacity(db, task_id, fence):
+    """No failed model attempt occurred; preserve checkpoints and retry budget."""
+    row = _worker_row(db, task_id, fence)
+    _cas(db, row, require_live=True, status="queued", attempt=max(0, row.attempt - 1),
+         lease_until=None, error="Waiting for local model capacity")
+    db.commit()
+
+
 def _safe_result(result):
     if (not isinstance(result, dict) or result.get("sqlExecuted") is not False
             or result.get("hiddenReasoningExposed") is not False

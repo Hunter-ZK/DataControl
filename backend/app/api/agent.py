@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from backend.app.agent.runtime import AgentRuntimeError, EmbeddedAgentGateway
+from backend.app.agent.runtime import AgentRuntimeError, AgentCapacityUnavailable, EmbeddedAgentGateway
 from backend.app.core.access_policy import external_models_allowed
 from backend.app.agent import history
 from backend.app.api.auth import get_current_user, get_optional_user
@@ -87,6 +87,8 @@ async def agent_query(body: AgentQuery, user: User = Depends(get_current_user)):
             task_tier=body.taskTier, quick_max_tokens=body.quickMaxTokens, user_id=user.id,
             auth_session_digest=getattr(user, "_auth_session_digest", None),
         )
+    except AgentCapacityUnavailable as exc:
+        raise HTTPException(429, "Agent execution capacity unavailable", headers={"Retry-After":"5"}) from exc
     except AgentRuntimeError as exc:
         raise HTTPException(502, detail=str(exc)) from exc
     return {"code": "OK", "data": history.public_answer(data)}
@@ -195,9 +197,12 @@ async def agent_query_stream(body: AgentQuery, user: User | None = Depends(get_o
                     if not isinstance(result, dict) or result.get("sqlExecuted") is True or result.get("hiddenReasoningExposed") is True:
                         raise AgentRuntimeError("Agent result violates safety contract")
                     clean = history._safe_answer(result)
-                    if persisted:
-                        history.transition(run_id, "completed", result=clean)
-                    event = {"type": "result", "result": history.public_answer(clean)}
+                    accepted = not persisted or history.transition(run_id, "completed", result=clean)
+                    if not accepted:
+                        history.transition(run_id, "cancelled")
+                        event = {"type": "cancelled"}
+                    else:
+                        event = {"type": "result", "result": history.public_answer(clean)}
                     terminal = True
                 elif event_type == "cancelled":
                     if persisted:
@@ -231,8 +236,13 @@ async def agent_query_stream(body: AgentQuery, user: User | None = Depends(get_o
                     history.transition(run_id, "interrupted", error="Stream ended without terminal event")
                 yield (json.dumps({"type": "error", "message": "Agent 连接中断，结果未确认。"}, ensure_ascii=False) + "\n").encode("utf-8")
                 terminal = True
+        except AgentCapacityUnavailable:
+            if persisted:
+                history.transition(run_id, "failed", error="CAPACITY_BUSY: retry with a new run")
+            yield b'{"type":"error","reason":"failed","code":"CAPACITY_BUSY","message":"Agent execution capacity unavailable; retry later"}\n'
+            terminal = True
         except AgentRuntimeError:
-            LOG.exception("Agent stream failed")
+            LOG.warning("Agent stream failed")
             if persisted:
                 history.transition(run_id, "interrupted", error="Agent stream disconnected")
             yield (json.dumps({
@@ -274,9 +284,11 @@ async def agent_cancel(run_id: UUID, user: User = Depends(get_current_user)):
             history.owned(db, user.id, turn.conversation_id)
             if turn.status in history.TERMINAL:
                 return {"code": "OK", "data": {"cancelled": False, "status": turn.status}}
-    cancelled = await EmbeddedAgentGateway().cancel(str(run_id))
-    if cancelled and turn is not None:
-        history.transition(str(run_id), "cancel_requested")
+    # Record cancellation before contacting Gateway, closing the authorization fence.
+    requested = history.transition(str(run_id), "cancel_requested")
+    cancelled = await EmbeddedAgentGateway().cancel(str(run_id)) if requested else False
+    if requested and not cancelled:
+        history.transition(str(run_id), "cancelled")
     return {"code": "OK", "data": {
-        "cancelled": cancelled, "status": "cancel_requested" if cancelled else "unknown"
+        "cancelled": bool(requested), "status": "cancel_requested" if cancelled else "cancelled" if requested else "unknown"
     }}

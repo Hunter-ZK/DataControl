@@ -12,7 +12,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -157,36 +157,41 @@ def reserve(db: Session, user_id: int, conversation_id: str, run_id: str,
 
 
 def transition(run_id: str, status: str, *, result=None, error=None):
+    """CAS the observed state; a late result must not override cancellation."""
     if status not in (*ACTIVE, *TERMINAL):
         raise ValueError("Unknown Agent status")
     with SessionLocal() as db:
         turn = db.get(AgentTurn, run_id)
         if not turn or turn.status in TERMINAL:
-            return
-        # Never overwrite a cancellation intent with a delayed 'running' signal.
-        if turn.status == "cancel_requested" and status == "running":
-            return
-        turn.status = status
+            return False
+        old = turn.status
+        if old == "cancel_requested" and status in ("running", "completed"):
+            return False
+        values = {"status": status}
+        safe = None
         if status in TERMINAL:
-            turn.finished_at = datetime.utcnow()
+            values["finished_at"] = datetime.utcnow()
             if result is not None and status == "completed":
                 if result.get("sqlExecuted") is True or result.get("hiddenReasoningExposed") is True:
-                    turn.status = "failed"
+                    values["status"] = "failed"
                     error = "Agent result violated execution or reasoning policy"
                 else:
                     safe = _safe_answer(result)
-                    turn.result_json = _json(safe)
-                    conv = db.get(AgentConversation, turn.conversation_id)
-                    if conv:
-                        conv.session_id = safe.get("sessionId")
-                        conv.updated_at = datetime.utcnow()
-            if turn.status != "completed":
-                conv = db.get(AgentConversation, turn.conversation_id)
-                if conv:
-                    conv.session_id = None
-                    conv.updated_at = datetime.utcnow()
-            turn.error = str(error)[:240] if error else None
+                    values["result_json"] = _json(safe)
+            values["error"] = str(error)[:240] if error else None
+        changed = db.execute(update(AgentTurn).where(
+            AgentTurn.id == run_id, AgentTurn.status == old
+        ).values(**values).execution_options(synchronize_session=False)).rowcount
+        if changed != 1:
+            db.rollback()
+            return False
+        if status in TERMINAL:
+            conv = db.get(AgentConversation, turn.conversation_id)
+            if conv:
+                conv.session_id = safe.get("sessionId") if safe is not None else None
+                conv.updated_at = datetime.utcnow()
         db.commit()
+        return values["status"] == status
 
 
 def append_activity(run_id: str, activity: dict):
