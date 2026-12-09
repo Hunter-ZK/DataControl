@@ -20,7 +20,10 @@ def final_result():
     result["events"].extend([{"type": "tool_call", "tool": "validate_sql", "callId": "v"},
                              {"type": "tool_result", "tool": "validate_sql", "callId": "v", "status": "completed"}])
     result["evidence"]["sqlTrust"] = {"status": "static_checked",
-                                      "sqlSha256": hashlib.sha256(sql.encode()).hexdigest()}
+                                      "sqlSha256": hashlib.sha256(sql.encode()).hexdigest(),
+                                      "contextId": "context-1", "contextState": "assembled",
+                                      "finalTextMismatch": False, "laterDraftNotSelected": False,
+                                      "executionPerformed": False}
     return result
 
 
@@ -71,3 +74,21 @@ def test_prompt_budget_does_not_silently_truncate():
     import pytest
     with pytest.raises(ValueError, match="prompt budget"):
         build_stage_prompt("x" * 16000, [], "scope", [])
+
+
+def test_continuous_worker_polls_multiple_tasks(monkeypatch):
+    import pytest
+    outcomes = []
+    async def fake_run_once(runtime):
+        outcomes.append(runtime)
+        return "no_task"
+    async def stop_after_two_polls(seconds):
+        assert seconds == 5
+        if len(outcomes) == 2:
+            raise asyncio.CancelledError()
+    monkeypatch.setattr(worker, "run_once", fake_run_once)
+    monkeypatch.setattr(worker.asyncio, "sleep", stop_after_two_polls)
+    runtime = object()
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(worker.serve(5, runtime))
+    assert outcomes == [runtime, runtime]

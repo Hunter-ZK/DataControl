@@ -12,7 +12,7 @@ def stage_result():
     return {"answer": "synthetic scope", "sqlExecuted": False, "hiddenReasoningExposed": False,
             "events": [{"type": "tool_call", "tool": "build_task_context", "callId": "ctx"},
                        {"type": "tool_result", "tool": "build_task_context", "callId": "ctx", "status": "completed"}],
-            "evidence": {"taskContext": {"status": "assembled", "tableCount": 1, "sourceCallId": "ctx"}}}
+            "evidence": {"taskContext": {"status": "assembled", "tableCount": 1, "sourceCallId": "ctx", "contextId": "context-1"}}}
 
 
 def test_stage_dependencies_and_recovery(db):  # noqa: F811
@@ -45,3 +45,13 @@ def test_stage_requires_successful_bound_context():
     assert task_plan.stage_issues("scope", result) == []
     result["events"].pop()
     assert "missing_assembled_asset_context" in task_plan.stage_issues("scope", result)
+
+
+def test_only_one_live_business_worker_claim_across_users(db):  # noqa: F811
+    tasks.create(db, 1, str(uuid4()), "first task", "extraction")
+    tasks.create(db, 2, str(uuid4()), "second task", "extraction")
+    claim = tasks.claim(db)
+    assert claim is not None
+    assert tasks.claim(db) is None
+    tasks.fail(db, claim["taskId"], claim["fence"], retryable=False)
+    assert tasks.claim(db)["taskId"] != claim["taskId"]

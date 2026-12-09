@@ -655,7 +655,7 @@ export interface BusinessTask {
   id: string; question: string; status: BusinessTaskStatus; version: number
   attempt: number; maxAttempts: number; createdAt: string; updatedAt: string
   taskType: BusinessTaskType; planRevision: number
-  plan?: {id: string; stages: Array<{id: string; title: string; dependsOn: string[]; status: 'saved' | 'pending'; attempt?: number|null; sha256?: string|null}>}
+  plan?: {id: string; stages: Array<{id: string; title: string; dependsOn: string[]; status: 'saved' | 'pending'; attempt?: number|null; sha256?: string|null; result?: {answer?: string; evidence?: unknown}|null}>}
   error?: string | null; productionExecution: false
   artifacts?: Array<{id: string; attempt: number; sha256: string; result: {answer?: string; sql?: string; validationState?: string; evidence?: unknown; clarification?: unknown; deliverable?: BusinessTaskPackage}}>
   decisions?: Array<{kind: BusinessTaskDecision; note: string; artifactId?: string | null; taskVersion: number}>

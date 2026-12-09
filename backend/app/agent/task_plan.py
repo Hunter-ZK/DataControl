@@ -62,8 +62,15 @@ def stage_issues(stage, result):
         issues.append("missing_assembled_asset_context")
     if stage in {"scope", "design"} and result.get("sql"):
         issues.append("premature_sql")
-    if stage == "delivery" and not sql_evidence_ok(result, query_only=True):
-        issues.append("missing_bound_query_validation")
+    if stage == "delivery":
+        trust = obj(obj(result.get("evidence")).get("sqlTrust"))
+        if (not sql_evidence_ok(result, query_only=True) or not context.get("contextId")
+                or trust.get("contextId") != context.get("contextId")
+                or trust.get("contextState") != "assembled"
+                or trust.get("finalTextMismatch") is not False
+                or trust.get("laterDraftNotSelected") is not False
+                or trust.get("executionPerformed") is not False):
+            issues.append("missing_bound_query_validation")
     return issues
 
 

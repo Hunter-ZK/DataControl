@@ -24,8 +24,12 @@
         <p v-if="selected.error" class="task-error">{{selected.error}}</p>
         <div v-if="selected.plan" class="task-plan">
           <b>阶段计划 · 修订 {{selected.planRevision}}</b>
-          <div v-for="stage in selected.plan.stages" :key="stage.id" class="task-stage">
-            <span>{{stage.title}}</span><b>{{stage.status==='saved'?'成果已保存':'尚未完成'}}</b>
+          <div v-for="stage in selected.plan.stages" :key="stage.id">
+            <div class="task-stage"><span>{{stage.title}}</span><b>{{stage.status==='saved'?'成果已保存':'尚未完成'}}</b></div>
+            <details v-if="stage.result" class="task-section"><summary>查看已保存阶段成果</summary>
+              <AgentMarkdown :text="stage.result.answer || '无回答'"/>
+              <details v-if="stage.result.evidence"><summary>来源证据</summary><pre>{{JSON.stringify(stage.result.evidence,null,2)}}</pre></details>
+            </details>
           </div>
           <small>执行异常重试时保留已保存阶段；人工确认或修订后建立新的计划版本。</small>
         </div>

@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 from fastapi import HTTPException
 
 from backend.app.agent.history import _safe_answer, public_answer
@@ -65,7 +65,7 @@ def create(db: Session, user_id: int, request_key: str, question: str, task_type
     return row
 
 
-def _cas(db, row, *, require_live=False, require_expired=False, **values):
+def _cas(db, row, *, require_live=False, require_expired=False, require_idle=False, **values):
     conditions = [
         AgentBusinessTask.id == row.id, AgentBusinessTask.version == row.version,
         AgentBusinessTask.status == row.status,
@@ -74,6 +74,10 @@ def _cas(db, row, *, require_live=False, require_expired=False, **values):
         conditions.append(AgentBusinessTask.lease_until > now())
     if require_expired:
         conditions.append(AgentBusinessTask.lease_until <= now())
+    if require_idle:
+        other = aliased(AgentBusinessTask)
+        conditions.append(~select(other.id).where(other.status == "running",
+                                                 other.lease_until > now()).exists())
     count = db.execute(update(AgentBusinessTask).where(*conditions).values(version=row.version + 1, updated_at=now(), **values)
        .execution_options(synchronize_session=False)).rowcount
     if count != 1:
@@ -99,7 +103,8 @@ def claim(db: Session, *, lease_seconds: int = LEASE_SECONDS):
                      error="Owner disabled or attempt budget exhausted")
                 db.commit()
                 continue
-            _cas(db, row, require_expired=row.status == "running", status="running", attempt=row.attempt + 1,
+            _cas(db, row, require_expired=row.status == "running", require_idle=True,
+                 status="running", attempt=row.attempt + 1,
                  lease_until=stamp + timedelta(seconds=lease_seconds), error=None)
             claimed = {"taskId": row.id, "fence": row.version + 1, "attempt": row.attempt + 1,
                        "question": row.question, "taskType": row.task_type,
@@ -179,6 +184,9 @@ def _checkpoint(db, row, stage, safe):
 
 def save_checkpoint(db, task_id, fence, stage, result):
     row = _worker_row(db, task_id, fence)
+    user = db.get(User, row.user_id, populate_existing=True)
+    if user is None or user.status != "ENABLED":
+        raise HTTPException(409, "Task owner no longer enabled")
     if row.task_type != "extraction" or stage not in task_plan.STAGE_IDS[:-1]:
         raise ValueError("Unknown intermediate stage")
     safe = _safe_result(result)
@@ -319,7 +327,8 @@ def serialize(db, row, *, detail=False):
                 {"id": s, "title": title, "dependsOn": list(task_plan.STAGE_IDS[:i]),
                  "status": "saved" if s in prior else "pending",
                  "attempt": prior[s].attempt if s in prior else None,
-                 "sha256": prior[s].content_sha256 if s in prior else None}
+                 "sha256": prior[s].content_sha256 if s in prior else None,
+                 "result": json.loads(prior[s].result_json) if s in prior else None}
                 for i, (s, title, _) in enumerate(task_plan.STAGES)]}
         data["artifacts"] = [{"id": a.id, "attempt": a.attempt, "sha256": a.content_sha256,
                               "result": json.loads(a.content_json)}

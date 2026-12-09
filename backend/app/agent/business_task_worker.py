@@ -77,6 +77,7 @@ async def run_stages(runtime, claim, confirmed, active):
             continue
         prompt = task_plan.build_stage_prompt(claim["question"], confirmed, stage, previous)
         active["runId"] = str(uuid4())
+        print("DataControl stage:", claim["taskId"], "attempt", claim["attempt"], stage, flush=True)
         result = await asyncio.wait_for(consume(runtime, active["runId"], prompt),
                                         timeout=MAX_ATTEMPT_SECONDS)
         with SessionLocal() as db:
