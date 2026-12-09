@@ -11,7 +11,10 @@ import os
 import subprocess
 import sys
 import tempfile
-from typing import Any
+from typing import Any, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from agent3.evaluation.sql_test_cases import SQLTestCase
 
 from sqlglot import exp, parse
 from sqlglot.errors import ErrorLevel
@@ -31,7 +34,8 @@ class SandboxRejected(ValueError):
     pass
 
 
-def _checked_query(sql: str, dialect: str) -> exp.Expression:
+def _checked_query(sql: str, dialect: str, tables: set[str] | None = None) -> exp.Expression:
+    tables = _TABLES if tables is None else tables
     if not isinstance(sql, str) or not sql.strip() or len(sql) > _MAX_SQL:
         raise SandboxRejected("SQL is empty or exceeds the size limit")
     try:
@@ -58,7 +62,7 @@ def _checked_query(sql: str, dialect: str) -> exp.Expression:
             raise SandboxRejected("Unsupported scope or scope budget exceeded")
         for scope in scopes:
             for _, (_, source) in scope.selected_sources.items():
-                if isinstance(source, exp.Table) and source.name.casefold() not in _TABLES:
+                if isinstance(source, exp.Table) and source.name.casefold() not in tables:
                     raise SandboxRejected("Table outside the synthetic fixture")
         return tree
     except SandboxRejected:
@@ -67,24 +71,25 @@ def _checked_query(sql: str, dialect: str) -> exp.Expression:
         raise SandboxRejected("Query cannot be safely parsed: " + str(exc)[:180]) from exc
 
 
-def translate_query(sql: str, dialect: str) -> str:
+def translate_query(sql: str, dialect: str, tables: set[str] | None = None) -> str:
     if dialect not in _DIALECTS:
         raise SandboxRejected("Dialect is not supported by the fixture runner")
-    tree = _checked_query(sql, _DIALECTS[dialect])
+    tree = _checked_query(sql, _DIALECTS[dialect], tables)
     try:
         translated = tree.sql(dialect="duckdb", unsupported_level=ErrorLevel.RAISE)
     except Exception as exc:
         raise SandboxRejected("Dialect translation is not supported") from exc
-    _checked_query(translated, "duckdb")
+    _checked_query(translated, "duckdb", tables)
     return translated
 
 
-def run_synthetic_query(sql: str, *, dialect: str = "maxcompute") -> dict[str, Any]:
+def run_synthetic_query(sql: str, *, dialect: str = "maxcompute", fixture: SQLTestCase | None = None) -> dict[str, Any]:
     """Parent validates both source and translated SQL; the worker validates again."""
     base = {"syntheticOnly": True, "productionExecution": False,
             "businessCorrectness": "not_verified", "sourceDialect": dialect}
     try:
-        translated = translate_query(sql, dialect)
+        tables = {table.name.casefold() for table in fixture.tables} if fixture else None
+        translated = translate_query(sql, dialect, tables)
     except SandboxRejected as exc:
         return {**base, "status": "rejected", "syntheticExecuted": False, "error": str(exc)}
     # Keep only OS bootstrap environment. Do not inherit API keys or database credentials.
@@ -94,7 +99,7 @@ def run_synthetic_query(sql: str, *, dialect: str = "maxcompute") -> dict[str, A
     with tempfile.TemporaryDirectory(prefix="agent3-synthetic-") as directory:
         try:
             child = subprocess.run([sys.executable, "-m", "agent3.evaluation.synthetic_sandbox"],
-                input=json.dumps({"sql": translated}), text=True, encoding="utf-8",
+                input=json.dumps({"sql": translated, "fixture": fixture.model_dump(mode="json") if fixture else None}), text=True, encoding="utf-8",
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=directory, env=env,
                 timeout=12, check=False)
         except subprocess.TimeoutExpired:
@@ -112,10 +117,11 @@ def run_synthetic_query(sql: str, *, dialect: str = "maxcompute") -> dict[str, A
     return {**base, **result, "translatedSql": translated}
 
 
-def _worker(sql: str) -> dict:
+def _worker(sql: str, fixture: SQLTestCase | None = None) -> dict:
     import duckdb
 
-    _checked_query(sql, "duckdb")
+    tables = {table.name.casefold() for table in fixture.tables} if fixture else None
+    _checked_query(sql, "duckdb", tables)
     connection = duckdb.connect(":memory:", config={
         "enable_external_access": "false", "allow_unsigned_extensions": "false",
         "autoinstall_known_extensions": "false", "autoload_known_extensions": "false",
@@ -123,35 +129,51 @@ def _worker(sql: str) -> dict:
     })
     executed = False
     try:
-        # All data are fictional and deliberately exercise edge cases:
-        # A has two institutions; B falls; C has no history; D is history-only;
-        # E is zero balance; F is unchanged; G moves between categories.
-        connection.execute("""CREATE TABLE deposit_snapshot (
-            period VARCHAR, customer_id VARCHAR, org_id VARCHAR,
-            customer_type VARCHAR, balance BIGINT)""")
-        connection.executemany("INSERT INTO deposit_snapshot VALUES (?, ?, ?, ?, ?)", [
-            ("202610", "A", "X", "R", 60), ("202610", "A", "Y", "R", 50),
-            ("202510", "A", "X", "R", 80),
-            ("202610", "B", "X", "R", 30), ("202510", "B", "X", "R", 40),
-            ("202610", "C", "Y", "R", 25), ("202510", "D", "X", "R", 100),
-            ("202610", "E", "X", "R", 0), ("202610", "F", "X", "R", 20),
-            ("202510", "F", "X", "R", 20), ("202610", "G", "X", "R", 45),
-            ("202510", "G", "X", "C", 60),
-        ])
-        connection.execute("CREATE TABLE customer_dim (customer_id VARCHAR, tag VARCHAR)")
-        connection.executemany("INSERT INTO customer_dim VALUES (?, ?)",
-                               [("A", "one"), ("A", "two"), ("B", "one"), ("C", "one")])
+        if fixture is not None:
+            # Identifiers and column types have been validated; rows are bound parameters.
+            for table in fixture.tables:
+                columns = ", ".join(f'"{col.name}" {col.type}' for col in table.columns)
+                connection.execute(f'CREATE TABLE "{table.name}" ({columns})')
+                if table.rows:
+                    placeholders = ", ".join("?" for _ in table.columns)
+                    connection.executemany(f'INSERT INTO "{table.name}" VALUES ({placeholders})', table.rows)
+        else:
+            # All data are fictional and deliberately exercise edge cases:
+            # A has two institutions; B falls; C has no history; D is history-only;
+            # E is zero balance; F is unchanged; G moves between categories.
+            connection.execute("""CREATE TABLE deposit_snapshot (
+                period VARCHAR, customer_id VARCHAR, org_id VARCHAR,
+                customer_type VARCHAR, balance BIGINT)""")
+            connection.executemany("INSERT INTO deposit_snapshot VALUES (?, ?, ?, ?, ?)", [
+                ("202610", "A", "X", "R", 60), ("202610", "A", "Y", "R", 50),
+                ("202510", "A", "X", "R", 80),
+                ("202610", "B", "X", "R", 30), ("202510", "B", "X", "R", 40),
+                ("202610", "C", "Y", "R", 25), ("202510", "D", "X", "R", 100),
+                ("202610", "E", "X", "R", 0), ("202610", "F", "X", "R", 20),
+                ("202510", "F", "X", "R", 20), ("202610", "G", "X", "R", 45),
+                ("202510", "G", "X", "C", 60),
+            ])
+            connection.execute("CREATE TABLE customer_dim (customer_id VARCHAR, tag VARCHAR)")
+            connection.executemany("INSERT INTO customer_dim VALUES (?, ?)",
+                                   [("A", "one"), ("A", "two"), ("B", "one"), ("C", "one")])
         connection.execute("SET lock_configuration = true")
         executed = True
         cursor = connection.execute("SELECT * FROM (" + sql + ") AS synthetic_result LIMIT 101")
+        if len(cursor.description) > 32:
+            return {"status": "column_limit", "syntheticExecuted": True}
         rows = cursor.fetchmany(_MAX_ROWS + 1)
         if len(rows) > _MAX_ROWS:
             return {"status": "row_limit", "syntheticExecuted": True}
         # Restrict result transport; don't serialize arbitrary engine objects.
         def scalar(value):
             if value is None or isinstance(value, (str, int, float, bool)):
-                return value if not isinstance(value, str) else value[:256]
-            return str(value)[:256]
+                if isinstance(value, str) and len(value) > 256:
+                    raise ValueError("Result cell exceeds limit")
+                return value
+            value = str(value)
+            if len(value) > 256:
+                raise ValueError("Result cell exceeds limit")
+            return value
         return {"status": "completed", "syntheticExecuted": True,
                 "columns": [x[0] for x in cursor.description],
                 "rows": [[scalar(value) for value in row] for row in rows]}
@@ -163,7 +185,9 @@ def _worker(sql: str) -> dict:
 
 if __name__ == "__main__":
     try:
-        request = json.loads(sys.stdin.read(50000))
-        print(json.dumps(_worker(request["sql"]), ensure_ascii=True, allow_nan=False))
+        request = json.loads(sys.stdin.read(450000))
+        from agent3.evaluation.sql_test_cases import SQLTestCase
+        fixture = SQLTestCase.model_validate(request["fixture"]) if request.get("fixture") is not None else None
+        print(json.dumps(_worker(request["sql"], fixture), ensure_ascii=True, allow_nan=False))
     except Exception:
         raise SystemExit(1)
