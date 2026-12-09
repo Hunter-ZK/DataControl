@@ -94,6 +94,13 @@ class MCPToolAdapter:
         """Inspect statement scopes, physical sources and metadata-grounded output lineage."""
         return self._core.analyze_sql(self._authz(), sql, dialect=dialect)
 
+    def diagnose_sql(self, sql: str, dialect: str = "maxcompute", expected_grain: list[str] | None = None,
+                     metric_id: str | None = None) -> dict[str, Any]:
+        """Review join, deduplication, grain and filter risks. Pass only confirmed expected group fields."""
+        return self._core.diagnose_sql(self._authz(), sql, dialect=dialect,
+                                       expected_grain=tuple(expected_grain) if expected_grain is not None else None,
+                                       metric_id=metric_id)
+
     def compare_sql(self, before: str, after: str, dialect: str = "maxcompute") -> dict[str, Any]:
         """Compare AST and scope facts, without claiming semantic equivalence."""
         return self._core.compare_sql(self._authz(), before, after, dialect=dialect)

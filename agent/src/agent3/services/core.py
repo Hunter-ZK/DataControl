@@ -269,6 +269,14 @@ class Agent3Core:
         from agent3.sql.analysis.complex_sql import analyze_program
         return analyze_program(self.metadata, authz, sql, dialect=dialect)
 
+    def diagnose_sql(self, authz: AuthzContext, sql: str, *, dialect: str = "maxcompute",
+                     expected_grain: tuple[str, ...] | None = None, metric_id: str | None = None) -> dict[str, Any]:
+        from agent3.sql.analysis.diagnostic import diagnose_program
+        report = diagnose_program(self.metadata, authz, sql, dialect=dialect, expected_grain=expected_grain)
+        if metric_id and report["analysis"]["status"] != "not_verified":
+            report["standardMetricValidation"] = self.validate_sql(authz, sql, dialect=dialect, metric_id=metric_id)
+        return report
+
     def compare_sql(self, authz: AuthzContext, before: str, after: str, *, dialect: str = "maxcompute") -> dict[str, Any]:
         from agent3.sql.analysis.complex_sql import compare_programs
         return compare_programs(self.metadata, authz, before, after, dialect=dialect)

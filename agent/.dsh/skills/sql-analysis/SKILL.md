@@ -7,3 +7,5 @@ Trigger: complex SQL, CTE, nested scope, column lineage, query discrepancy.
 3. Request metadata or business rules when missing. Value lineage does not describe every row-selection dependency; inspect WHERE, ON and HAVING independently. Never assume a join is many-to-one based on a column name or table lineage.
 4. State exact scope, evidence and impact hypothesis; distinguish verified structural changes from possible result differences. Do not execute SQL or claim actual values. MaxCompute is parsed using Hive compatibility, not certified engine equivalence.
 5. Any correction is a new candidate, independently validate_sql. Use compile_query only within its governed standard metric scope.
+
+6. Call diagnose_sql for join, deduplication and grain review. Only supply expected_grain when the user or governed contract has confirmed the outer GROUP BY fields. Treat diagnostic findings as hypotheses unless explicitly labeled a contract mismatch; never convert missing cardinality evidence into a proven data discrepancy.

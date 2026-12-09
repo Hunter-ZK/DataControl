@@ -18,6 +18,7 @@
     "explain_sql",
     "analyze_sql",
     "compare_sql",
+    "diagnose_sql",
     "compile_query",
     "check_naming",
     "generate_ddl",
