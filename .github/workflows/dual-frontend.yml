@@ -24,7 +24,7 @@ jobs:
       - run: npm --prefix web run build
       - run: npm --prefix admin-web run build
   browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
