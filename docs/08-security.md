@@ -1,43 +1,32 @@
 # 08 · Security boundary
 
-## Portal
+See [S0 system architecture](v2/S0-system-architecture.md) for threat model, ADRs and the S0–S6 implementation order.
 
-- user-facing asset services remain read-only;
-- authentication/authorization is enforced by Portal endpoints where currently implemented;
-- stable asset IDs are used for references;
-- application audit data remains Portal-owned;
-- the development Token signing secret may use a fixed local-only fallback; staging/production must set `DATACONTROL_ENV=staging|production` and a unique `DATACONTROL_AUTH_SECRET` of at least 32 UTF-8 bytes. Startup fails closed if either production requirement is not met.
+## Scope and release gate
 
-Generate a secret outside the repository, for example:
+DataControl permanently excludes real business databases, production SQL execution and real business records (including masked records). Only metadata and human-created examples/synthetic fixtures enter the domain corpus. Current development is for controlled loopback use with synthetic assets, not approved for organizational deployment. Staging/production startup is deliberately blocked at Portal, Gateway and MCP until the S6 acceptance gate is implemented.
 
-```bash
-python -c "import secrets; print(secrets.token_urlsafe(48))"
-```
+## Implemented local controls
 
-Inject it through the deployment secret manager or process environment. Do not commit it to `.env`, Git, logs or images. Changing the secret invalidates previously issued tokens.
+- All ordinary Portal API routes require a valid user in development; login and health have limited exceptions. Object ownership and administrator authorization continue to apply. Separate internal service credentials have a restricted metadata-read/introspection scope and are not user credentials.
+- Development signing keys are random by default; the historical fixed key is rejected in development. Existing sessions may require login after restart. The HMAC browser token is transitional, not the production identity design.
+- Portal and Gateway service tokens are created by the launcher in the ignored local security directory. The Gateway client sends its token to the configured loopback origin only. Do not print or commit credentials.
+- Portal issues opaque, expiring run grants (only hashes are persisted). Gateway checks run ID/mode/tier; MCP validates grants via Portal and binds request identity, without exposing the token to the model prompt. Grants check current user and resource state, including task lease/fence, and are revoked when the run finishes. Test fixtures alone can retain the historical static identity.
+- Agent child environment is allowlisted, output and event buffers are bounded, and local-model calls share one admission slot across one-shot and streaming Gateway calls. Markdown does not load remote images or external links. External models are denied by default. Explicit developer opt-in is for synthetic experiments only, never internal metadata.
+- Governance objects have separate content versions and optimistic row revisions; protected write/approval requests must submit the revision they read. Concurrent changes produce a conflict rather than silently replacing reviewed content.
+- Installation no longer reseeds a populated application database. Verification uses a temporary application/search database. Local runtime directories are ignored by Git.
 
-## Embedded DataAgent
+## Remaining pre-production blockers
 
-- DataAgent code is shipped under `DataControl/agent`, not fetched from another repository at runtime;
-- dsh is a replaceable Agent Runtime, not a security boundary by itself;
-- MCP/HTTP/CLI adapters must remain thin protocol projections;
-- Agent3 Core owns deterministic semantic/SQL validation and policy decisions;
-- production database credentials are never given to dsh;
-- production SQL execution is disabled in the current product boundary;
-- unexpected write/approval surfaces are rejected unless explicitly introduced by a later approved scope;
-- hidden model reasoning is not exposed to the Portal;
-- detailed debug capture is disabled by default; when explicitly enabled it records bounded event metadata only, not prompts, SQL, tool inputs/results, model output, raw stdout or stderr.
+- S1: replace transitional browser tokens with approved server-side sessions/SSO and explicit CSRF/revocation controls; password policy, account lifecycle and shared login limits. Confirm whether organization requires asset-level metadata ACLs. Internal metadata service remains a scoped service account, not asset-level delegated authorization.
+- S2: operating-system/container-level filesystem, process, network and secret isolation, default-deny egress, task capability replay/renewal controls, tool allowlist regression. Environment filtering alone is not a sandbox. Local secrets under the same OS account remain readable by that account; Windows ACL deployment is not certified.
+- S3: transaction/load tests on the approved application database, evidence snapshot provenance and independent review. SQLite remains the development baseline; optimistic row revisions do not establish global multi-user consistency.
+- S4: unify task/agent execution lifecycle, durable capacity coordination and failure recovery. Current Gateway admission is in-process, not distributed.
+- S5: dependency locking, SBOM, vulnerability/secret/static scans, approved offline release, audit retention, backup/restore and deployment topology.
+- S6: protected end-to-end, multi-user negative/chaos and restore tests in the target environment; independent review before release. Do not remove the startup block just to run a demo.
 
-## Known pre-production blockers
-
-Scope clarification: DataControl permanently excludes real business databases, business records (including masked records), production SQL execution and production row-level data access. Only metadata and human-created examples/test fixtures enter the domain corpus. Full multi-user identity/metadata authorization is deferred until relevant deployment; local single-user development on synthetic assets may proceed. The findings below describe historical code gaps, not a requirement to add production data access.
-
-- The current MCP server is deliberately gated by `AGENT3_MCP_POC_MODE=1` and uses a static development identity. It is not a multi-user authorization design.
-- The Portal currently authenticates Agent conversations, but the user identity is not propagated into the dsh/MCP request context. Future identity propagation is for conversation ownership, task/artifact isolation and metadata maintenance. The historical RowFilterPolicy is not a product requirement; production row-level data authorization is out of scope.
-- Some asset and semantic read APIs remain unauthenticated in the current development portal. Keep the development service loopback-restricted; define endpoint authentication before internal multi-user deployment. Fine-grained metadata ACLs are required only if the organization restricts metadata access.
-- The Agent Gateway has no independent end-user authentication and must remain bound to loopback behind the authenticated Portal. Do not expose port 8910 or MCP port 8900 to a user network.
-- DuckDB is an evaluation backend, not a secure sandbox boundary. Any future sandbox must add OS/container isolation, resource quotas, no production credentials and default-deny network access.
+DuckDB remains an evaluation backend, not a secure execution boundary. No live production-data connector may be added.
 
 ## Migration gate
 
-The source baseline is `Hunter-ZK/DataAgent-dsh@f04e266c6fe93e6e89d7e4b5c6e31128082a8c96`. Migration must preserve its architecture/security invariants rather than blindly copy files. `agent/runtime-manifest.json` remains `integrated: false` until the local runtime and end-to-end acceptance pass.
+The source baseline is `Hunter-ZK/DataAgent-dsh@f04e266c6fe93e6e89d7e4b5c6e31128082a8c96`. Agent3 Core remains deterministic; dsh is a replaceable runtime, not the security authority. CI on a local stub validates the call chain but is not real-model or production acceptance. `agent/runtime-manifest.json` remains subject to its own integration gate.
