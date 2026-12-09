@@ -13,6 +13,15 @@ from sqlalchemy.orm.exc import StaleDataError
 from backend.app.core import access_policy
 
 from backend.app.api.admin import require_admin
+from backend.app.core.permissions import allowed
+
+
+def rule_permission(permission: str):
+    def authorize(user: User = Depends(require_admin)) -> User:
+        if not allowed(user.role, permission):
+            raise HTTPException(403, "Permission denied")
+        return user
+    return authorize
 from backend.app.api.assets import get_db
 from backend.app.api.agent_assets import ASSET_MODELS
 from backend.app.db.models import BusinessRule, BusinessRuleAsset, User
@@ -131,7 +140,7 @@ def _commit(db: Session) -> None:
 @router.post("", status_code=201)
 def create_business_rule(
     body: RuleCreate,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(rule_permission("rule:create")),
     db: Session = Depends(get_db),
 ):
     existing = db.scalar(
@@ -162,7 +171,7 @@ def list_business_rules(
     keyword: str | None = None,
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
-    _admin: User = Depends(require_admin),
+    _admin: User = Depends(rule_permission("rule:read")),
     db: Session = Depends(get_db),
 ):
     if status and status not in RULE_STATUSES:
@@ -210,7 +219,7 @@ def list_business_rules(
 @router.get("/{rule_code}")
 def get_business_rule(
     rule_code: str,
-    _admin: User = Depends(require_admin),
+    _admin: User = Depends(rule_permission("rule:read")),
     db: Session = Depends(get_db),
 ):
     rows = db.execute(
@@ -233,7 +242,7 @@ def get_business_rule(
 @router.post("/{rule_code}/draft", status_code=201)
 def create_business_rule_draft(
     rule_code: str,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(rule_permission("rule:create")),
     db: Session = Depends(get_db),
 ):
     latest = _latest(db, rule_code)
@@ -266,7 +275,7 @@ def create_business_rule_draft(
 def update_business_rule_draft(
     rule_code: str,
     body: RuleDraftUpdate,
-    _admin: User = Depends(require_admin),
+    _admin: User = Depends(rule_permission("rule:update")),
     db: Session = Depends(get_db),
 ):
     row = _latest(db, rule_code)
@@ -289,7 +298,7 @@ def update_business_rule_draft(
 def submit_business_rule_for_review(
     rule_code: str,
     body: VersionTransition,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(rule_permission("rule:submit")),
     db: Session = Depends(get_db),
 ):
     row = _latest(db, rule_code)
@@ -310,7 +319,7 @@ def submit_business_rule_for_review(
 def review_business_rule(
     rule_code: str,
     body: RuleReview,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(rule_permission("rule:review")),
     db: Session = Depends(get_db),
 ):
     row = _latest(db, rule_code)
@@ -331,7 +340,7 @@ def review_business_rule(
 def publish_business_rule(
     rule_code: str,
     body: VersionTransition,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(rule_permission("rule:publish")),
     db: Session = Depends(get_db),
 ):
     row = _latest(db, rule_code)

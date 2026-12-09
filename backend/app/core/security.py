@@ -8,6 +8,11 @@ import os
 import time
 from dataclasses import dataclass
 
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
+
+_PASSWORD_HASHER = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=1)
+
 _DEVELOPMENT_AUTH_SECRET = "datacontrol-dev-secret-change-me"
 _ENVIRONMENT = os.getenv("DATACONTROL_ENV", "development").strip().lower()
 _ALLOWED_ENVIRONMENTS = {"development", "test", "staging", "production"}
@@ -42,12 +47,22 @@ if not 60 <= TOKEN_TTL_SECONDS <= 86400:
 
 
 def hash_password(password: str, salt: bytes | None = None) -> str:
+    return _PASSWORD_HASHER.hash(password, salt=salt)
+
+
+def _legacy_hash(password: str, salt: bytes | None = None) -> str:
+    """Compatibility only for the original stored scrypt format."""
     salt = salt or os.urandom(16)
     digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
     return f"{base64.urlsafe_b64encode(salt).decode()}${base64.urlsafe_b64encode(digest).decode()}"
 
 
 def verify_password(password: str, encoded: str | None) -> bool:
+    if encoded and encoded.startswith("$argon2id$"):
+        try:
+            return _PASSWORD_HASHER.verify(encoded, password)
+        except (VerificationError, InvalidHashError, ValueError):
+            return False
     if not encoded or "$" not in encoded:
         return False
     salt_text, digest_text = encoded.split("$", 1)
@@ -60,6 +75,11 @@ def verify_password(password: str, encoded: str | None) -> bool:
         return False
     actual = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
     return hmac.compare_digest(actual, expected)
+
+
+def password_needs_upgrade(encoded: str) -> bool:
+    return (not encoded.startswith("$argon2id$") or
+            _PASSWORD_HASHER.check_needs_rehash(encoded))
 
 
 def _b64(data: bytes) -> str:

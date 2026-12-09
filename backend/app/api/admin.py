@@ -14,6 +14,7 @@ from backend.app.agent.runtime import EmbeddedAgentGateway
 from backend.app.agent import history
 from backend.app.api.assets import get_db
 from backend.app.api.auth import get_current_user
+from backend.app.core.permissions import allowed
 from backend.app.db.application_models import AgentConversation, AgentDebugEvent, AgentToolEvent, AgentTurn
 from backend.app.db.models import (
     CodeTable, CodeValue, Column, DataStandard, Dataset, Metric,
@@ -25,7 +26,7 @@ router = APIRouter(prefix="/api/v1/admin", tags=["admin-workbench"])
 
 
 def require_admin(user: User = Depends(get_current_user)) -> User:
-    if str(user.role or "").upper() not in {"ADMIN", "DEVELOPER"}:
+    if not allowed(user.role, "admin:access"):
         raise HTTPException(403, "Administrator role is required")
     return user
 

@@ -7,7 +7,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from backend.app.api.assets import get_db
-from backend.app.core.security import decode_token, hash_password, verify_password
+from backend.app.core.security import decode_token, hash_password, password_needs_upgrade, verify_password
 from backend.app.core import auth_sessions, browser_security
 from backend.app.core.security import TOKEN_TTL_SECONDS
 from backend.app.core import access_policy, login_throttle, shared_login_limit, account_management
@@ -76,8 +76,9 @@ def login(body: LoginRequest, request: Request, response: Response, db: Session 
     # Lock the observed account credential in the same transaction as session creation.
     # A concurrent password reset or disable cannot mint a new session from the old password.
     observed = user.password_hash
+    upgraded = hash_password(body.password) if password_needs_upgrade(observed) else observed
     if db.execute(update(User).where(User.id == user.id, User.password_hash == observed,
-                  User.status == "ENABLED").values(password_hash=observed)
+                  User.status == "ENABLED").values(password_hash=upgraded)
                   .execution_options(synchronize_session=False)).rowcount != 1:
         db.rollback()
         raise HTTPException(401, "Invalid username or password")
