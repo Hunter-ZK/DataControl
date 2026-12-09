@@ -9,6 +9,7 @@ import argparse
 import json
 import subprocess
 import sys
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -37,25 +38,33 @@ def main() -> None:
         (REPORT_DIR / "agent-quality-contracts.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         raise SystemExit(completed.returncode)
-    command = [sys.executable, "scripts/p3_agent_question_suite.py",
-               "--limit", str(max(1, args.limit))]
-    completed = subprocess.run(command, cwd=ROOT, check=False)
-    source = REPORT_DIR / "p3-question-suite-report.json"
-    if not source.exists():
-        raise SystemExit("Real-model evaluation report not created; check the Agent service")
-    report = json.loads(source.read_text(encoding="utf-8"))
-    rate = float(report.get("passRate", 0))
+    # Unique report path: a failed startup must never reuse an earlier result.
+    with tempfile.TemporaryDirectory(prefix="datacontrol-quality-") as directory:
+        source = Path(directory) / "report.json"
+        command = [sys.executable, "scripts/p3_agent_question_suite.py",
+                   "--limit", str(max(1, args.limit)), "--output", str(source)]
+        completed = subprocess.run(command, cwd=ROOT, check=False)
+        if not source.exists():
+            raise SystemExit("No fresh real-model evaluation report; check the Agent service")
+        report = json.loads(source.read_text(encoding="utf-8"))
+    (REPORT_DIR / "p3-question-suite-report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    if completed.returncode or not report.get("count"):
+        raise SystemExit("Real-model suite failed; baseline left unchanged")
+    rate = float(report["passRate"])
+    identity = {key: report[key] for key in ("suiteSha256", "provider", "model", "count")}
     if args.set_baseline or not BASELINE.exists():
         BASELINE.write_text(json.dumps({
             "createdAt": datetime.now(UTC).isoformat(),
-            "count": report["count"], "passRate": rate,
+            **identity, "passRate": rate,
             "note": "Measured local real-model result, not a predefined pass guarantee",
         }, ensure_ascii=False, indent=2), encoding="utf-8")
     baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
+    if any(baseline.get(key) != value for key, value in identity.items()):
+        raise SystemExit("Baseline is not comparable; explicitly re-establish it with --set-baseline")
     print(f"Real-model pass rate: {rate:.2%}; baseline {baseline['passRate']:.2%}")
     if rate + 0.02 < float(baseline["passRate"]):
         raise SystemExit("Real-model quality regression exceeds 2 percentage points")
-    raise SystemExit(completed.returncode)
 
 
 if __name__ == "__main__":

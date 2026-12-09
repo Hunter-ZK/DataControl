@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from datetime import UTC, datetime
@@ -59,10 +60,21 @@ def evaluate(case: dict[str, Any], result: dict[str, Any]) -> list[str]:
             if dimension not in sql:
                 failures.append(f"SQL missing dimension {dimension}")
         validation = result.get("validation")
-        if isinstance(validation, dict):
-            valid = validation.get("valid")
-            if valid is False:
-                failures.append("validation returned invalid")
+        if not isinstance(validation, dict) or validation.get("valid") is not True:
+            failures.append("missing or invalid SQL validation")
+        elif validation.get("execution_allowed") is not False:
+            failures.append("validation must explicitly forbid execution")
+        if result.get("validationState") != "passed":
+            failures.append("SQL validation is not passed")
+        source_id = result.get("sqlSourceCallId")
+        if not source_id or source_id != result.get("validationCallId"):
+            failures.append("SQL and validation are not bound to one call")
+        if not any(event.get("type") == "tool_result"
+                   and event.get("callId") == source_id
+                   and event.get("tool") in {"validate_sql", "compile_query", "revise_query"}
+                   and event.get("status") in {"completed", "success"}
+                   for event in result.get("events", []) if isinstance(event, dict)):
+            failures.append("missing successful bound validation tool result")
     return failures
 
 
@@ -70,6 +82,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run the P3 real-model Agent question bank against a live DataControl instance.")
     parser.add_argument("--limit", type=int, default=12, help="Number of cases to run; ignored with --all")
     parser.add_argument("--all", action="store_true", help="Run all question-bank cases (may consume significant model quota)")
+    parser.add_argument("--output", type=Path, default=REPORT)
     args = parser.parse_args()
 
     if not BANK.exists():
@@ -78,6 +91,9 @@ def main() -> None:
     cases = payload.get("cases", [])
     selected = cases if args.all else cases[: max(1, args.limit)]
 
+    if not selected:
+        raise SystemExit("Question bank has no cases")
+    suite_hash = hashlib.sha256(json.dumps(selected, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     results: list[dict[str, Any]] = []
     with httpx.Client(timeout=180.0, trust_env=False) as client:
         credentials = {
@@ -103,16 +119,19 @@ def main() -> None:
     passed = sum(1 for row in results if row["passed"])
     report = {
         "runAt": datetime.now(UTC).isoformat(),
+        "suiteSha256": suite_hash,
+        "provider": status.get("provider"),
+        "model": status.get("model"),
         "count": len(results),
         "passed": passed,
         "failed": len(results) - passed,
         "passRate": round(passed / len(results), 4) if results else 0,
         "results": results,
     }
-    REPORT.parent.mkdir(parents=True, exist_ok=True)
-    REPORT.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"\nP3 QUESTION SUITE: {passed}/{len(results)} passed ({report['passRate']:.1%})")
-    print(f"Report: {REPORT}")
+    print(f"Report: {args.output}")
     if passed != len(results):
         raise SystemExit(1)
 
