@@ -277,6 +277,16 @@ class Agent3Core:
             report["standardMetricValidation"] = self.validate_sql(authz, sql, dialect=dialect, metric_id=metric_id)
         return report
 
+    def review_sql(self, authz: AuthzContext, sql: str, *, dialect: str = "maxcompute",
+                   expected_grain: tuple[str, ...] | None = None, metric_id: str | None = None,
+                   propose_repair: bool = False) -> dict[str, Any]:
+        from agent3.sql.validation.review import review_sql
+        diagnostic = self.diagnose_sql(authz, sql, dialect=dialect, expected_grain=expected_grain)
+        return review_sql(sql, dialect=dialect, diagnostic=diagnostic,
+                          validate=lambda candidate: self.validate_sql(authz, candidate, dialect=dialect,
+                                                                       metric_id=metric_id),
+                          propose_repair=propose_repair)
+
     def compare_sql(self, authz: AuthzContext, before: str, after: str, *, dialect: str = "maxcompute") -> dict[str, Any]:
         from agent3.sql.analysis.complex_sql import compare_programs
         return compare_programs(self.metadata, authz, before, after, dialect=dialect)

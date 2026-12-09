@@ -9,3 +9,5 @@ Trigger: complex SQL, CTE, nested scope, column lineage, query discrepancy.
 5. Any correction is a new candidate, independently validate_sql. Use compile_query only within its governed standard metric scope.
 
 6. Call diagnose_sql for join, deduplication and grain review. Only supply expected_grain when the user or governed contract has confirmed the outer GROUP BY fields. Treat diagnostic findings as hypotheses unless explicitly labeled a contract mismatch; never convert missing cardinality evidence into a proven data discrepancy.
+
+7. Use review_sql for a single evidence-grade report. A static_checked result is not business correctness. A repair candidate is separate from the original SQL and requires confirmation; never silently adopt it or claim execution.

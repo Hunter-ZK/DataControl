@@ -79,6 +79,7 @@ jobs:
       - run: python agent/scripts/check_architecture.py
       - run: python -m pytest -q agent/tests
       - run: python agent/scripts/evaluate_p1_sql.py
+      - run: python agent/scripts/evaluate_p2_sql.py
       - name: Exercise npm 12 install-script approvals on Windows
         if: runner.os == 'Windows'
         run: |

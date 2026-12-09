@@ -1,0 +1,146 @@
+{
+  "schemaVersion": 1,
+  "description": "Fixed artificial deposit snapshot and demo metadata; expected outputs are hand-derived, not sampled business data.",
+  "staticCases": [
+    {
+      "id": "simple_dimension",
+      "sql": "SELECT org_id FROM dw.dim_org",
+      "expectedReview": false
+    },
+    {
+      "id": "valid_metric",
+      "sql": "SELECT org_id, SUM(balance_amt) AS total FROM dw.dwd_loan_snapshot WHERE status <> 'cancelled' AND dt='2026-08-31' GROUP BY org_id",
+      "metricId": "loan_balance",
+      "expectedReview": false
+    },
+    {
+      "id": "grain_mismatch",
+      "sql": "SELECT region_code, COUNT(*) AS n FROM dw.dim_org GROUP BY region_code",
+      "expectedGrain": [
+        "org_id"
+      ],
+      "expectedReview": true,
+      "expectedCodes": [
+        "OUTPUT_GROUP_GRAIN_MISMATCH"
+      ]
+    },
+    {
+      "id": "join_fanout_unknown",
+      "sql": "SELECT a.org_id, SUM(a.balance_amt) AS total FROM dw.dwd_loan_snapshot a LEFT JOIN dw.dim_org b ON a.org_id=b.org_id WHERE a.dt='2026-08-31' GROUP BY a.org_id",
+      "expectedReview": true,
+      "expectedCodes": [
+        "JOIN_CARDINALITY_UNVERIFIED"
+      ]
+    },
+    {
+      "id": "left_join_filter",
+      "sql": "SELECT a.org_id FROM dw.dwd_loan_snapshot a LEFT JOIN dw.dim_org b ON a.org_id=b.org_id WHERE a.dt='2026-08-31' AND b.region_code='440000'",
+      "expectedReview": true,
+      "expectedCodes": [
+        "LEFT_JOIN_RIGHT_FILTER"
+      ]
+    },
+    {
+      "id": "row_count_vs_customer",
+      "sql": "SELECT COUNT(*) AS n FROM dw.dim_org",
+      "expectedReview": true,
+      "expectedCodes": [
+        "ROW_COUNT_NOT_ENTITY_COUNT"
+      ]
+    },
+    {
+      "id": "mandatory_filter",
+      "sql": "SELECT SUM(balance_amt) AS total FROM dw.dwd_loan_snapshot WHERE dt='2026-08-31'",
+      "metricId": "loan_balance",
+      "expectedReview": true,
+      "expectedCodes": [
+        "MISSING_MANDATORY_FILTER"
+      ]
+    },
+    {
+      "id": "unknown_column",
+      "sql": "SELECT imaginary FROM dw.dim_org",
+      "expectedReview": true,
+      "expectedCodes": [
+        "UNKNOWN_COLUMN"
+      ]
+    },
+    {
+      "id": "unknown_table",
+      "sql": "SELECT id FROM dw.unknown",
+      "expectedReview": true,
+      "expectedCodes": [
+        "UNKNOWN_TABLE"
+      ]
+    },
+    {
+      "id": "unbounded_snapshot",
+      "sql": "SELECT SUM(balance_amt) AS total FROM dw.dwd_loan_snapshot WHERE status <> 'cancelled'",
+      "metricId": "loan_balance",
+      "expectedReview": true,
+      "expectedCodes": [
+        "NON_ADDITIVE_OVER_TIME"
+      ]
+    },
+    {
+      "id": "window_dedup",
+      "sql": "SELECT org_id, ROW_NUMBER() OVER (PARTITION BY org_id ORDER BY org_name) AS rn FROM dw.dim_org",
+      "expectedReview": true,
+      "expectedCodes": [
+        "WINDOW_GRAIN_REVIEW"
+      ]
+    },
+    {
+      "id": "distinct_group",
+      "sql": "SELECT DISTINCT org_id FROM dw.dim_org GROUP BY org_id",
+      "expectedReview": true,
+      "expectedCodes": [
+        "DISTINCT_AND_GROUP"
+      ]
+    }
+  ],
+  "syntheticPairs": [
+    {
+      "id": "current_cohort_history_missing_zero",
+      "reference": "WITH cur AS (SELECT customer_id, SUM(balance) AS bal FROM deposit_snapshot WHERE period='202610' AND customer_type='R' GROUP BY customer_id), prev AS (SELECT customer_id, SUM(balance) AS bal FROM deposit_snapshot WHERE period='202510' GROUP BY customer_id) SELECT COUNT(*) AS n FROM cur c LEFT JOIN prev p ON c.customer_id=p.customer_id WHERE c.bal>COALESCE(p.bal,0)",
+      "variant": "WITH cur AS (SELECT customer_id, SUM(balance) AS bal FROM deposit_snapshot WHERE period='202610' AND customer_type='R' GROUP BY customer_id), prev AS (SELECT customer_id, SUM(balance) AS bal FROM deposit_snapshot WHERE period='202510' GROUP BY customer_id) SELECT COUNT(*) AS n FROM cur c INNER JOIN prev p ON c.customer_id=p.customer_id WHERE c.bal>COALESCE(p.bal,0)",
+      "expectedReference": 2,
+      "expectedVariant": 1
+    },
+    {
+      "id": "fixed_current_cohort_historical_category",
+      "reference": "WITH cur AS (SELECT customer_id, SUM(balance) AS bal FROM deposit_snapshot WHERE period='202610' AND customer_type='R' GROUP BY customer_id), prev AS (SELECT customer_id, SUM(balance) AS bal FROM deposit_snapshot WHERE period='202510' GROUP BY customer_id) SELECT COUNT(*) AS n FROM cur c LEFT JOIN prev p ON c.customer_id=p.customer_id WHERE c.bal>COALESCE(p.bal,0)",
+      "variant": "WITH cur AS (SELECT customer_id, SUM(balance) AS bal FROM deposit_snapshot WHERE period='202610' AND customer_type='R' GROUP BY customer_id), prev AS (SELECT customer_id, SUM(balance) AS bal FROM deposit_snapshot WHERE period='202510' AND customer_type='R' GROUP BY customer_id) SELECT COUNT(*) AS n FROM cur c LEFT JOIN prev p ON c.customer_id=p.customer_id WHERE c.bal>COALESCE(p.bal,0)",
+      "expectedReference": 2,
+      "expectedVariant": 3
+    },
+    {
+      "id": "customer_dedup_across_org",
+      "reference": "SELECT COUNT(DISTINCT customer_id) AS n FROM deposit_snapshot WHERE period='202610'",
+      "variant": "SELECT COUNT(*) AS n FROM deposit_snapshot WHERE period='202610'",
+      "expectedReference": 6,
+      "expectedVariant": 7
+    },
+    {
+      "id": "join_amount_fanout",
+      "reference": "SELECT SUM(balance) AS n FROM deposit_snapshot WHERE period='202610'",
+      "variant": "SELECT SUM(s.balance) AS n FROM deposit_snapshot s LEFT JOIN customer_dim d ON s.customer_id=d.customer_id WHERE s.period='202610'",
+      "expectedReference": 230,
+      "expectedVariant": 340
+    },
+    {
+      "id": "snapshot_not_additive",
+      "reference": "SELECT SUM(balance) AS n FROM deposit_snapshot WHERE period='202610'",
+      "variant": "SELECT SUM(balance) AS n FROM deposit_snapshot",
+      "expectedReference": 230,
+      "expectedVariant": 530
+    },
+    {
+      "id": "missing_history_not_null",
+      "reference": "WITH cur AS (SELECT customer_id, SUM(balance) AS bal FROM deposit_snapshot WHERE period='202610' AND customer_type='R' GROUP BY customer_id), prev AS (SELECT customer_id, SUM(balance) AS bal FROM deposit_snapshot WHERE period='202510' GROUP BY customer_id) SELECT COUNT(*) AS n FROM cur c LEFT JOIN prev p ON c.customer_id=p.customer_id WHERE c.bal>COALESCE(p.bal,0)",
+      "variant": "WITH cur AS (SELECT customer_id, SUM(balance) AS bal FROM deposit_snapshot WHERE period='202610' AND customer_type='R' GROUP BY customer_id), prev AS (SELECT customer_id, SUM(balance) AS bal FROM deposit_snapshot WHERE period='202510' GROUP BY customer_id) SELECT COUNT(*) AS n FROM cur c LEFT JOIN prev p ON c.customer_id=p.customer_id WHERE c.bal>p.bal",
+      "expectedReference": 2,
+      "expectedVariant": 1
+    }
+  ]
+}

@@ -101,6 +101,13 @@ class MCPToolAdapter:
                                        expected_grain=tuple(expected_grain) if expected_grain is not None else None,
                                        metric_id=metric_id)
 
+    def review_sql(self, sql: str, dialect: str = "maxcompute", expected_grain: list[str] | None = None,
+                   metric_id: str | None = None, propose_repair: bool = False) -> dict[str, Any]:
+        """Grade static evidence, with an optional separate syntax-only repair candidate. No execution."""
+        return self._core.review_sql(self._authz(), sql, dialect=dialect,
+                    expected_grain=tuple(expected_grain) if expected_grain is not None else None,
+                    metric_id=metric_id, propose_repair=propose_repair)
+
     def compare_sql(self, before: str, after: str, dialect: str = "maxcompute") -> dict[str, Any]:
         """Compare AST and scope facts, without claiming semantic equivalence."""
         return self._core.compare_sql(self._authz(), before, after, dialect=dialect)

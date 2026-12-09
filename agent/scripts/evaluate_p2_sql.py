@@ -1,0 +1,27 @@
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from agent3.evaluation.complex_sql import evaluate_complex_sql
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def main():
+    parser = argparse.ArgumentParser(description="P2 deterministic static and synthetic SQL regression")
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    fixture = json.loads((ROOT / "benchmarks/v2/complex_sql_regression.json").read_text(encoding="utf-8"))
+    report = evaluate_complex_sql(fixture)
+    print(json.dumps(report, ensure_ascii=True, indent=2))
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    if not report["passed"]:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()
