@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.models import Base
@@ -85,3 +85,45 @@ class AgentDebugEvent(Base):
     source: Mapped[str | None] = mapped_column(String(32))
     payload_json: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AgentBusinessTask(Base):
+    """A durable business task, independent of transient conversation turns."""
+    __tablename__ = "sys_agent_business_task"
+    __table_args__ = (UniqueConstraint("user_id", "request_key", name="uq_agent_task_request"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("sys_user.id"), nullable=False, index=True)
+    request_key: Mapped[str] = mapped_column(String(36), nullable=False)
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    error: Mapped[str | None] = mapped_column(String(240))
+
+
+class AgentTaskArtifact(Base):
+    __tablename__ = "sys_agent_task_artifact"
+    __table_args__ = (UniqueConstraint("task_id", "attempt", name="uq_agent_task_artifact_attempt"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    task_id: Mapped[str] = mapped_column(ForeignKey("sys_agent_business_task.id"), nullable=False, index=True)
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_json: Mapped[str] = mapped_column(Text, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class AgentTaskDecision(Base):
+    __tablename__ = "sys_agent_task_decision"
+    __table_args__ = (UniqueConstraint("task_id", "task_version", name="uq_agent_task_decision_version"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    task_id: Mapped[str] = mapped_column(ForeignKey("sys_agent_business_task.id"), nullable=False, index=True)
+    task_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    artifact_id: Mapped[str | None] = mapped_column(ForeignKey("sys_agent_task_artifact.id"))
+    actor_id: Mapped[int] = mapped_column(ForeignKey("sys_user.id"), nullable=False)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)

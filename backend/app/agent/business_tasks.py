@@ -1,0 +1,227 @@
+"""P3 business-task state machine; no model loop or production execution.
+
+All transitions use compare-and-swap version fencing. Workers commit their
+artifact in the same transaction as the state transition. Never hold a DB
+transaction across a model call.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+from sqlalchemy import and_, or_, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from fastapi import HTTPException
+
+from backend.app.agent.history import _safe_answer, public_answer
+from backend.app.db.application_models import AgentBusinessTask, AgentTaskArtifact, AgentTaskDecision
+from backend.app.db.models import User
+
+TERMINAL = {"completed", "failed", "cancelled"}
+LEASE_SECONDS = 180
+
+
+def now():
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+def owned(db: Session, user_id: int, task_id: str):
+    row = db.get(AgentBusinessTask, task_id, populate_existing=True)
+    if row is None or row.user_id != user_id:
+        raise HTTPException(404, "Business task not found")
+    return row
+
+
+def create(db: Session, user_id: int, request_key: str, question: str):
+    question = question.strip()
+    if not question or len(question) > 4000:
+        raise HTTPException(422, "Invalid business task question")
+    def existing():
+        row = db.scalar(select(AgentBusinessTask).where(
+            AgentBusinessTask.user_id == user_id, AgentBusinessTask.request_key == request_key))
+        if row and row.question != question:
+            raise HTTPException(409, "Request key already belongs to another task")
+        return row
+    row = existing()
+    if row:
+        return row
+    row = AgentBusinessTask(id=str(uuid4()), user_id=user_id, request_key=request_key,
+                            question=question, status="queued", version=1, attempt=0,
+                            max_attempts=3, created_at=now(), updated_at=now())
+    db.add(row)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        row = existing()
+        if row is None:
+            raise
+    return row
+
+
+def _cas(db, row, **values):
+    count = db.execute(update(AgentBusinessTask).where(
+        AgentBusinessTask.id == row.id, AgentBusinessTask.version == row.version,
+        AgentBusinessTask.status == row.status,
+    ).values(version=row.version + 1, updated_at=now(), **values)
+       .execution_options(synchronize_session=False)).rowcount
+    if count != 1:
+        db.rollback()
+        raise HTTPException(409, "Task state changed; reload before retrying")
+
+
+def claim(db: Session, *, lease_seconds: int = LEASE_SECONDS):
+    """Claim a queued task or recover an expired attempt, using an atomic fence."""
+    if not 1 <= lease_seconds <= 900:
+        raise ValueError("Invalid lease duration")
+    stamp = now()
+    eligible = or_(AgentBusinessTask.status == "queued",
+                   and_(AgentBusinessTask.status == "running", AgentBusinessTask.lease_until <= stamp))
+    rows = db.scalars(select(AgentBusinessTask).where(eligible)
+                     .order_by(AgentBusinessTask.created_at, AgentBusinessTask.id).limit(20)).all()
+    for row in rows:
+        user = db.get(User, row.user_id)
+        try:
+            if user is None or user.status != "ENABLED" or row.attempt >= row.max_attempts:
+                _cas(db, row, status="failed", lease_until=None, error="Owner disabled or attempt budget exhausted")
+                db.commit()
+                continue
+            _cas(db, row, status="running", attempt=row.attempt + 1,
+                 lease_until=stamp + timedelta(seconds=lease_seconds), error=None)
+            db.commit()
+            db.refresh(row)
+            return {"taskId": row.id, "fence": row.version, "attempt": row.attempt,
+                    "question": row.question}
+        except HTTPException as exc:
+            if exc.status_code != 409:
+                raise
+    return None
+
+
+def _worker_row(db, task_id, fence):
+    row = db.get(AgentBusinessTask, task_id, populate_existing=True)
+    if (row is None or row.status != "running" or row.version != fence
+            or row.lease_until is None or row.lease_until <= now()):
+        raise HTTPException(409, "Worker lease expired or task changed")
+    return row
+
+
+def renew(db, task_id, fence, *, lease_seconds=LEASE_SECONDS):
+    if not 1 <= lease_seconds <= 900:
+        raise ValueError("Invalid lease duration")
+    row = _worker_row(db, task_id, fence)
+    changed = db.execute(update(AgentBusinessTask).where(
+        AgentBusinessTask.id == task_id, AgentBusinessTask.version == fence,
+        AgentBusinessTask.status == "running", AgentBusinessTask.lease_until > now()
+    ).values(lease_until=now() + timedelta(seconds=lease_seconds), updated_at=now())
+      .execution_options(synchronize_session=False)).rowcount
+    if changed != 1:
+        db.rollback()
+        raise HTTPException(409, "Worker lease lost")
+    db.commit()
+
+
+def decisions(db, task_id):
+    return db.scalars(select(AgentTaskDecision).where(AgentTaskDecision.task_id == task_id)
+                      .order_by(AgentTaskDecision.task_version)).all()
+
+
+def fail(db, task_id, fence, *, retryable=True):
+    row = _worker_row(db, task_id, fence)
+    status = "queued" if retryable and row.attempt < row.max_attempts else "failed"
+    _cas(db, row, status=status, lease_until=None, error="Agent attempt failed")
+    db.commit()
+
+
+def publish_draft(db, task_id, fence, result):
+    row = _worker_row(db, task_id, fence)
+    if (not isinstance(result, dict) or result.get("sqlExecuted") is not False
+            or result.get("hiddenReasoningExposed") is not False
+            or not isinstance(result.get("answer"), str) or not result["answer"].strip()):
+        raise ValueError("Invalid or unsafe Agent result")
+    user = db.get(User, row.user_id)
+    if user is None or user.status != "ENABLED":
+        _cas(db, row, status="failed", lease_until=None, error="Owner disabled")
+        db.commit()
+        return
+    safe = public_answer(_safe_answer(result))
+    content = json.dumps(safe, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    if len(content.encode("utf-8")) > 512_000:
+        raise ValueError("Artifact exceeds size budget")
+    status = "waiting_input" if safe.get("clarification") else "waiting_review"
+    _cas(db, row, status=status, lease_until=None, error=None)
+    db.add(AgentTaskArtifact(id=str(uuid4()), task_id=task_id, attempt=row.attempt,
+                             content_json=content, content_sha256=hashlib.sha256(content.encode()).hexdigest(),
+                             created_at=now()))
+    db.commit()
+
+
+def latest_artifact(db, row):
+    return db.scalar(select(AgentTaskArtifact).where(
+        AgentTaskArtifact.task_id == row.id, AgentTaskArtifact.attempt == row.attempt))
+
+
+def decide(db, user_id, task_id, version, kind, note, artifact_id=None):
+    row = owned(db, user_id, task_id)
+    note = note.strip()
+    if row.version != version or row.status in TERMINAL:
+        raise HTTPException(409, "Task state changed or is terminal")
+    if not note or len(note) > 2000:
+        raise HTTPException(422, "Decision requires a bounded note")
+    artifact = latest_artifact(db, row)
+    if kind == "cancel":
+        target = "cancelled"
+        artifact = None
+    else:
+        if not artifact or artifact.id != artifact_id:
+            raise HTTPException(409, "Decision must reference current artifact")
+        if kind == "clarify" and row.status == "waiting_input":
+            target = "queued"
+        elif kind == "revise" and row.status == "waiting_review":
+            target = "queued"
+        elif kind == "approve" and row.status == "waiting_review":
+            result = json.loads(artifact.content_json)
+            if result.get("clarification"):
+                raise HTTPException(409, "Clarification remains unresolved")
+            if result.get("sql"):
+                validation = result.get("validation") or {}
+                trust = (result.get("evidence") or {}).get("sqlTrust") or {}
+                if (result.get("validationState") != "passed" or validation.get("valid") is not True
+                        or validation.get("execution_allowed") is not False
+                        or trust.get("status") != "static_checked"
+                        or trust.get("sqlSha256") != hashlib.sha256(result["sql"].encode()).hexdigest()):
+                    raise HTTPException(409, "SQL lacks current bound static evidence")
+            elif not any(isinstance(e, dict) and e.get("type") == "tool_result"
+                         and e.get("status") in {"completed", "success"}
+                         for e in result.get("events", [])):
+                raise HTTPException(409, "No successful tool evidence for business deliverable")
+            target = "completed"
+        else:
+            raise HTTPException(409, "Decision not allowed in current state")
+        if target == "queued" and row.attempt >= row.max_attempts:
+            raise HTTPException(409, "Task attempt budget exhausted")
+    _cas(db, row, status=target, lease_until=None, error=None)
+    db.add(AgentTaskDecision(id=str(uuid4()), task_id=task_id, task_version=version,
+                            actor_id=user_id, artifact_id=artifact.id if artifact else None,
+                            kind=kind, note=note, created_at=now()))
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def serialize(db, row, *, detail=False):
+    data = {"id": row.id, "question": row.question, "status": row.status,
+            "version": row.version, "attempt": row.attempt, "maxAttempts": row.max_attempts,
+            "createdAt": row.created_at.isoformat() + "Z", "updatedAt": row.updated_at.isoformat() + "Z",
+            "error": row.error, "productionExecution": False}
+    if detail:
+        data["artifacts"] = [{"id": a.id, "attempt": a.attempt, "sha256": a.content_sha256,
+                              "result": json.loads(a.content_json)}
+                             for a in db.scalars(select(AgentTaskArtifact).where(
+                                 AgentTaskArtifact.task_id == row.id).order_by(AgentTaskArtifact.attempt)).all()]
+        data["decisions"] = [{"kind": d.kind, "note": d.note, "artifactId": d.artifact_id,
+                              "taskVersion": d.task_version} for d in decisions(db, row.id)]
+    return data
