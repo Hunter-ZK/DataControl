@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 PLUGIN="$ROOT/.local/dsh-our-free-model-v2.7.2"
 PROFILE="dataagent-headless-free"
-HOME_DIR="$ROOT/.local/dsh-home-v0.2.1-rc.3"
+HOME_DIR="$ROOT/.local/dsh-home-v0.2.2-rc.5"
 DSH="$ROOT/agent/dsh/node_modules/.bin/dsh"
 COMMIT="e1b347aec9cc956eda70a766219f028a811078e2"
 [ -x "$DSH" ] || { echo 'Install DataControl Agent first: bash start.sh setup' >&2; exit 1; }

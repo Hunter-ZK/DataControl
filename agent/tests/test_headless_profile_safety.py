@@ -22,7 +22,8 @@ def test_headless_profile_is_direct_and_does_not_depend_on_agent_presets():
     assert "mcp-agent3" in text
     assert "dataagent-query" not in text
     assert "- id: agent-presets" not in text
-    assert "mode: native" in text
+    assert _row_disabled(text, "tool-executor-ptc")
+    assert _row_disabled(text, "tool-agent-team")
 
 
 def test_headless_profile_enables_autonomy_but_blocks_unsafe_tools():
@@ -35,6 +36,8 @@ def test_headless_profile_enables_autonomy_but_blocks_unsafe_tools():
         "tool-fs",
         "tool-fs-search",
         "tool-web",
+        "tool-agent-team",
+        "tool-executor-ptc",
     }
     enabled = {
         "command-goal",
@@ -44,7 +47,6 @@ def test_headless_profile_enables_autonomy_but_blocks_unsafe_tools():
         "command-compact",
         "tool-result-pruner",
         "tool-subagent-control",
-        "tool-subagent-list-agents",
         "tool-subagent",
         "tool-subagent-fork",
         "workflow-ptc",
@@ -85,7 +87,7 @@ def test_web_profile_uses_v021_declarative_preset_registry():
 def test_overlays_reference_only_pinned_harness_plugin_ids():
     """Guard against patching absent rows (e.g. removed tool-ralph)."""
     registry = json.loads((AGENT_ROOT / "dsh" / "profile" / "pinned-plugin-ids.json").read_text(encoding="utf-8"))
-    assert registry["version"] == "0.2.1-rc.3"
+    assert registry["version"] == "0.2.2-rc.5"
     for patch, mode in ((HEADLESS_PATCH, "headless"), (MULTI_PATCH, "headless"), (WEB_PATCH, "web")):
         text = patch.read_text(encoding="utf-8")
         root_ids = re.findall(r"(?m)^- id: ([\w-]+)\s*$", text)

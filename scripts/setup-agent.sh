@@ -40,24 +40,26 @@ PYTHON="$ROOT/.venv/bin/python"
 
 echo "Embedded DataAgent Python: $PYTHON ($($PYTHON --version 2>&1))"
 
-# MCP currently brings in pyjwt[crypto]. cryptography 49+ no longer publishes
-# a CPython macOS x86_64 wheel, which makes Intel Macs fall back to a Rust/OpenSSL
-# source build. Install the newest wheel-compatible line explicitly and refuse
-# source compilation so setup stays self-contained.
-echo "Installing wheel-compatible cryptography runtime..."
-"$PYTHON" -m pip install --only-binary=:all: 'cryptography>=48.0.1,<49'
+# Do not downgrade to a vulnerable wheel for Intel macOS.
+echo "Installing patched cryptography runtime..."
+if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "x86_64" ]; then
+  command -v cargo >/dev/null || { echo "Intel macOS requires an approved Rust/OpenSSL toolchain or a prebuilt cryptography 50+ wheel." >&2; exit 1; }
+  "$PYTHON" -m pip install 'cryptography>=50.0.0,<51'
+else
+  "$PYTHON" -m pip install --only-binary=:all: 'cryptography>=50.0.0,<51'
+fi
 "$PYTHON" -m pip install -e './agent[all]'
 
 (cd agent/dsh && npm install --no-audit --no-fund)
 # Installing or repairing a development runtime must not run its test suite.
 # CI retains the full guard-plugin tests; local setup only needs the built guard.
 (cd agent/guard-plugin && npm install --no-audit --no-fund && npm run build)
-DSH_HOME="$ROOT/.local/dsh-home-v0.2.1-rc.3" bash agent/scripts/setup_dataagent.sh
+DSH_HOME="$ROOT/.local/dsh-home-v0.2.2-rc.5" bash agent/scripts/setup_dataagent.sh
 
 "$PYTHON" -c 'import agent3, dataagent_gateway, cryptography; print("Agent Python imports OK; cryptography=" + cryptography.__version__)'
 [ -x agent/dsh/node_modules/.bin/dsh ] || { echo "dsh installation did not produce agent/dsh/node_modules/.bin/dsh" >&2; exit 1; }
 for profile in dataagent dataagent-headless dataagent-headless-multi; do
-  [ -f ".local/dsh-home-v0.2.1-rc.3/profiles/$profile/package.json" ] || {
+  [ -f ".local/dsh-home-v0.2.2-rc.5/profiles/$profile/package.json" ] || {
     echo "DataAgent profile $profile bootstrap did not complete." >&2
     exit 1
   }

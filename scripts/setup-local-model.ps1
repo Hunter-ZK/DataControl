@@ -6,7 +6,7 @@ $python = Join-Path $root ".venv\Scripts\python.exe"
 $dshDir = Join-Path $root "agent\dsh\node_modules\.bin"
 $dsh = Join-Path $dshDir "dsh.cmd"
 $helper = Join-Path $root "agent\scripts\dsh_profile_cli.py"
-$dshHome = Join-Path $root ".local\dsh-home-v0.2.1-rc.3"
+$dshHome = Join-Path $root ".local\dsh-home-v0.2.2-rc.5"
 $logs = Join-Path $root ".local"
 if (-not(Test-Path $python)) { throw "Shared .venv is missing. Run start.bat setup first." }
 if (-not(Test-Path $dsh)) { throw "Pinned dsh is missing. Run .\scripts\setup-agent.ps1 first." }

@@ -13,9 +13,9 @@ $local = Join-Path $root ".local"
 $python = Join-Path $root ".venv\Scripts\python.exe"
 $vite = Join-Path $root "web\node_modules\.bin\vite.cmd"
 $portalMarker = Join-Path $local "portal-setup-ready.txt"
-$agentMarker = Join-Path $local "agent-setup-v0.2.1-rc.3-profile2.ready"
+$agentMarker = Join-Path $local "agent-setup-v0.2.2-rc.5-profile2.ready"
 $dsh = Join-Path $root "agent\dsh\node_modules\.bin\dsh.cmd"
-$headless = Join-Path $local "dsh-home-v0.2.1-rc.3\profiles\dataagent-headless\package.json"
+$headless = Join-Path $local "dsh-home-v0.2.2-rc.5\profiles\dataagent-headless\package.json"
 
 function Test-PortalReady {
   if (-not ((Test-Path $python) -and (Test-Path $vite))) { return $false }
@@ -48,7 +48,11 @@ function Test-AgentReady {
   if (-not (Test-Path (Join-Path $root "agent\guard-plugin\dist\index.js"))) {
     return $false
   }
-  & $python -c "import importlib.util as u; raise SystemExit(0 if all(u.find_spec(n) for n in ('agent3','dataagent_gateway')) else 1)"
+  & $python -c "import agent3, dataagent_gateway, cryptography; assert cryptography.__version__.split('.')[0] == '50'"
+  if ($LASTEXITCODE -ne 0) { return $false }
+  $installed = Join-Path $root 'agent\dsh\node_modules\@deepseek-ai\dsh\package.json'
+  if (-not (Test-Path $installed)) { return $false }
+  if ((Get-Content $installed -Raw | ConvertFrom-Json).version -ne '0.2.2-rc.5') { return $false }
   return ($LASTEXITCODE -eq 0)
 }
 

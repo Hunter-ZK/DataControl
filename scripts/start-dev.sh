@@ -62,10 +62,11 @@ export NO_PROXY="127.0.0.1,localhost,::1${NO_PROXY:+,$NO_PROXY}"
 export no_proxy="$NO_PROXY"
 
 # This is the same profile root used by the running Gateway and dsh.
-export DSH_HOME="$ROOT/.local/dsh-home-v0.2.1-rc.3"
+export DSH_HOME="$ROOT/.local/dsh-home-v0.2.2-rc.5"
 if [ "$SKIP_AGENT" -eq 0 ]; then
-  if ! "$PYTHON" -c 'import agent3, dataagent_gateway' >/dev/null 2>&1 \
+  if ! "$PYTHON" -c 'import agent3, dataagent_gateway, cryptography; assert cryptography.__version__.split(".")[0] == "50"' >/dev/null 2>&1 \
       || [ ! -x agent/dsh/node_modules/.bin/dsh ] \
+      || [ "$(node -p 'require("./agent/dsh/node_modules/@deepseek-ai/dsh/package.json").version' 2>/dev/null || true)" != "0.2.2-rc.5" ] \
       || [ ! -f agent/guard-plugin/dist/index.js ]; then
     echo "Installing missing Agent dependencies..."
     bash ./scripts/setup-agent.sh

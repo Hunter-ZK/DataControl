@@ -4,7 +4,7 @@ param([switch]$Repair)
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $local = Join-Path $root ".local"
-$marker = Join-Path $local "agent-setup-v0.2.1-rc.3-profile2.ready"
+$marker = Join-Path $local "agent-setup-v0.2.2-rc.5-profile2.ready"
 $dshRoot = Join-Path $root "agent\dsh"
 $dshModules = Join-Path $dshRoot "node_modules"
 $dshBin = Join-Path $dshModules ".bin\dsh.cmd"
@@ -52,7 +52,7 @@ try {
     if (Test-Path $installedPackage) {
       try { $installedVersion = (Get-Content $installedPackage -Raw -Encoding UTF8 | ConvertFrom-Json).version } catch {}
     }
-    $requiresReinstall = (-not (Test-Path $dshBin)) -or ($installedVersion -ne "0.2.1-rc.3")
+    $requiresReinstall = (-not (Test-Path $dshBin)) -or ($installedVersion -ne "0.2.2-rc.5")
     if ($requiresReinstall -and (Test-Path $dshModules)) {
       Write-Host "[DataControl] Damaged/mismatched dsh package; rebuilding only node_modules..."
       try {
@@ -62,12 +62,12 @@ try {
       }
     }
     if (-not $requiresReinstall) {
-      Write-Host "[DataControl] dsh 0.2.1-rc.3 installed; refreshing profile without npm reinstall."
+      Write-Host "[DataControl] dsh 0.2.2-rc.5 installed; refreshing profile without npm reinstall."
     }
 
-    & $python -c "import importlib.util as u; import importlib.metadata as m; a=all(u.find_spec(n) for n in ('agent3','dataagent_gateway','cryptography')); b=m.version('cryptography').startswith('48.') if a else False; raise SystemExit(0 if a and b else 1)"
+    & $python -c "import importlib.util as u; import importlib.metadata as m; a=all(u.find_spec(n) for n in ('agent3','dataagent_gateway','cryptography')); b=m.version('cryptography').startswith('50.') if a else False; raise SystemExit(0 if a and b else 1)"
     if ($LASTEXITCODE -ne 0) {
-      & $python -m pip install --only-binary=:all: "cryptography>=48.0.1,<49"
+      & $python -m pip install --only-binary=:all: "cryptography>=50.0.0,<51"
       Assert-Exit "cryptography setup"
       & $python -m pip install -e ".\agent[all]"
       Assert-Exit "Agent Python setup"
@@ -93,12 +93,12 @@ try {
       Assert-Exit "Guard plugin build"
     } finally { Pop-Location }
 
-    & (Join-Path $root "agent\scripts\setup_dataagent.ps1") -DshHome (Join-Path $local "dsh-home-v0.2.1-rc.3")
+    & (Join-Path $root "agent\scripts\setup_dataagent.ps1") -DshHome (Join-Path $local "dsh-home-v0.2.2-rc.5")
     & $python -c "import agent3, dataagent_gateway, cryptography"
     Assert-Exit "Agent Python imports"
 
     # Create the marker only after all dependencies and both dsh profiles succeed.
-    Set-Content -LiteralPath $marker -Value "dsh=0.2.1-rc.3; profile=dataagent-headless" -Encoding UTF8
+    Set-Content -LiteralPath $marker -Value "dsh=0.2.2-rc.5; profile=dataagent-headless" -Encoding UTF8
     if ($env:DATACONTROL_ALLOW_EXTERNAL_TEST -eq "1") {
     try {
       & (Join-Path $root "scripts\setup-free-model-test.ps1")

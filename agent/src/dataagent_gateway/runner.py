@@ -596,7 +596,7 @@ class HeadlessHarnessRunner:
         )
         self.timeout_seconds = timeout_seconds or float(os.getenv(timeout_variable, default_timeout))
         self.dsh_home = Path(
-            os.getenv("DSH_HOME", str(self.repo_root / ".local" / "dsh-home-v0.2.1-rc.3"))
+            os.getenv("DSH_HOME", str(self.repo_root / ".local" / "dsh-home-v0.2.2-rc.5"))
         ).resolve()
         suffix = "dsh.cmd" if os.name == "nt" else "dsh"
         self.dsh_bin = self.agent_root / "dsh" / "node_modules" / ".bin" / suffix

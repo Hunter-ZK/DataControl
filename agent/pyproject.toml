@@ -17,16 +17,15 @@ dependencies = [
 
 [project.optional-dependencies]
 http = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1"]
-# MCP pulls pyjwt[crypto] and therefore cryptography. cryptography 49+ dropped
-# CPython macOS x86_64 wheels; keep the newest line that still publishes a
-# universal2 wheel so Intel Macs do not need a local Rust/OpenSSL toolchain.
-mcp = ["mcp>=1.13,<2", "cryptography>=48.0.1,<49"]
+# Security floor: PYSEC-2026-3552/3553/3554 require cryptography 50+.
+# Intel macOS needs a trusted source-built wheel if no binary is published.
+mcp = ["mcp>=1.13,<2", "cryptography>=50.0.0,<51"]
 dev = ["pytest>=9,<10"]
 all = [
   "fastapi>=0.115,<1",
   "uvicorn>=0.30,<1",
   "mcp>=1.13,<2",
-  "cryptography>=48.0.1,<49",
+  "cryptography>=50.0.0,<51",
 ]
 
 [project.scripts]

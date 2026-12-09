@@ -1,4 +1,4 @@
-# Embedded DataControl DataAgent profile for @deepseek-ai/dsh 0.1.6-alpha.2.
+# Embedded DataControl DataAgent profile for @deepseek-ai/dsh 0.2.2-rc.5.
 - id: session-log-deepseek
   disabled: true
 - id: session-telemetry-otel
@@ -8,6 +8,10 @@
 - id: web-fetch-http
   disabled: true
 - id: tool-web
+  disabled: true
+- id: tool-agent-team
+  disabled: true
+- id: tool-executor-ptc
   disabled: true
 - id: llm-deepseek
   config:
@@ -42,7 +46,7 @@
         sandbox: workspace-write
         approval: ask
         name: 数据工程师
-# dsh 0.2.1 replaces filesystem-loaded agent-presets with declarative
+# dsh uses filesystem-loaded agent-presets with declarative
 # agent-preset-registry. The built-in standard preset is used in the optional
 # Harness Web debugger; the DataControl Portal uses dataagent-headless.
 - id: agent-preset-registry

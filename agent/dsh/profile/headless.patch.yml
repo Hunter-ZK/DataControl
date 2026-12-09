@@ -21,9 +21,10 @@
     provider: deepseek-official
     model: deepseek-flash
 
-- id: tools
-  config:
-    mode: native
+- id: tool-executor-ptc
+  disabled: true
+- id: tool-agent-team
+  disabled: true
 
 - id: system-prompt
   config:

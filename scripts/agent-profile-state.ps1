@@ -3,7 +3,7 @@
 function Test-DataAgentProfilesCurrent {
   param([Parameter(Mandatory=$true)][string]$RepoRoot)
 
-  $profilesRoot = Join-Path $RepoRoot ".local\dsh-home-v0.2.1-rc.3\profiles"
+  $profilesRoot = Join-Path $RepoRoot ".local\dsh-home-v0.2.2-rc.5\profiles"
   $checks = @(
     @{ Source="agent\dsh\profile\headless.patch.yml"; Active="dataagent-headless\cordis.patch.yml" },
     @{ Source="agent\dsh\profile\headless-multi.patch.yml"; Active="dataagent-headless-multi\cordis.patch.yml" },

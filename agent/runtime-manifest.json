@@ -15,5 +15,7 @@
   "sharedPythonEnvironment": true,
   "integrated": false,
   "realModelAccepted": false,
-  "nextGate": "Run scripts/p3_agent_acceptance.py with a real DEEPSEEK_API_KEY, then complete user acceptance"
+  "nextGate": "Protected local model and system security acceptance; staging/production remain blocked",
+  "harnessPin": "0.2.2-rc.5",
+  "harnessSourceCommit": "9c2670d3bce5275e0d1610272958121af87787bb"
 }
