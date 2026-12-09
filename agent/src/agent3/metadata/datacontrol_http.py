@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from agent3.contracts.authz import AuthzContext
+from agent3.metadata.service_auth import portal_headers
 from agent3.metadata.models import CodeValueMetadata, ColumnMetadata, TableMetadata
 
 
@@ -33,7 +34,7 @@ class PortalMetadataProvider:
 
     def __init__(self, base_url: str, *, client: httpx.Client | None = None) -> None:
         self.base_url = base_url.rstrip("/")
-        self._client = client or httpx.Client(timeout=10.0, trust_env=False)
+        self._client = client or httpx.Client(timeout=10.0, trust_env=False, headers=portal_headers(self.base_url))
 
     def _get(self, path: str, *, params: dict[str, Any] | None = None) -> Any:
         try:

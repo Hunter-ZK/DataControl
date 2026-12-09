@@ -50,6 +50,10 @@ mkdir -p .local
 # environment is already installed. Upgrade schema in place without reseeding
 # or deleting the user's existing local data.
 echo "[DataControl] Ensuring current local database schema..."
+security_json="$("$PYTHON" scripts/local_security.py)"
+export DATACONTROL_PORTAL_SERVICE_TOKEN="$(printf '%s' "$security_json" | "$PYTHON" -c 'import json,sys; print(json.load(sys.stdin)["DATACONTROL_PORTAL_SERVICE_TOKEN"])')"
+export DATACONTROL_GATEWAY_SERVICE_TOKEN="$(printf '%s' "$security_json" | "$PYTHON" -c 'import json,sys; print(json.load(sys.stdin)["DATACONTROL_GATEWAY_SERVICE_TOKEN"])')"
+unset security_json
 "$PYTHON" -m alembic upgrade head
 
 # DataControl's Portal/Gateway/MCP are loopback-only process boundaries. Preserve
@@ -173,8 +177,8 @@ if [ "$SKIP_AGENT" -eq 0 ]; then
   # Fail before MCP startup if the exact Portal facts required to build Agent3 Core
   # are unavailable. This turns a late MCP traceback into a precise startup gate.
   if ! "$PYTHON" - <<'PY'
-import httpx
-with httpx.Client(timeout=10.0, trust_env=False) as client:
+import httpx, os
+with httpx.Client(timeout=10.0, trust_env=False, headers={"X-DataControl-Service": os.environ["DATACONTROL_PORTAL_SERVICE_TOKEN"]}) as client:
     metric_response = client.get("http://127.0.0.1:8000/api/v1/metrics")
     metric_response.raise_for_status()
     metric_payload = metric_response.json()

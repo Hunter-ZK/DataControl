@@ -6,16 +6,34 @@ import logging
 import time
 from ipaddress import ip_address
 from typing import Any, Literal
+from contextlib import asynccontextmanager
 from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
 from dataagent_gateway.runner import HarnessRunError, HeadlessHarnessRunner, _debug_capture_enabled
 from dataagent_gateway.quick import LocalQuickFailure, LocalQuickRunner
 
-app = FastAPI(title="DataControl Embedded DataAgent Gateway", version="0.3.0-p3")
+from dataagent_gateway import access_policy
+
+@asynccontextmanager
+async def lifespan(app):
+    access_policy.check_startup()
+    yield
+
+
+app = FastAPI(title="DataControl Embedded DataAgent Gateway", version="0.3.0-p3",
+              lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.middleware("http")
+async def service_boundary(request: Request, call_next):
+    if request.url.path.startswith("/v1/") and not access_policy.authorized(request.headers.get("X-DataControl-Service")):
+        return JSONResponse({"detail": "Internal service authentication required"}, status_code=401)
+    return await call_next(request)
+
 
 
 class QueryRequest(BaseModel):
@@ -37,6 +55,8 @@ class QueryRequest(BaseModel):
 
 
 def allow_public_test(mode: str, consent: bool = False) -> None:
+    if mode != "local-deepseek" and not access_policy.external_models_allowed():
+        raise HTTPException(403, "External model access is disabled by local security policy")
     if mode != "free-test":
         return
     if consent is False:
@@ -46,6 +66,9 @@ def allow_public_test(mode: str, consent: bool = False) -> None:
 @app.get("/health")
 async def health(modelMode: Literal["deepseek", "free-test", "local-deepseek"] | None = None,
                  taskTier: Literal["standard", "multi", "quick"] = "standard"):
+    modelMode = modelMode or ("deepseek" if access_policy.external_models_allowed() else "local-deepseek")
+    if modelMode != "local-deepseek" and not access_policy.external_models_allowed():
+        return {"status": "degraded", "ready": False, "reason": "External models disabled"}
     if taskTier == "quick":
         if modelMode != "local-deepseek":
             raise HTTPException(422, "Quick mode only supports local DeepSeek")

@@ -12,6 +12,8 @@ from agent3.services.factory import build_datacontrol_core, build_demo_core
 
 def build_poc_server():
     """Build the local P3 MCP server. Static identity is development-only."""
+    if os.getenv("DATACONTROL_ENV", "development").strip().lower() not in {"development", "test"}:
+        raise RuntimeError("S0 release gate: static MCP identity forbidden in staging/production")
     if os.getenv("AGENT3_MCP_POC_MODE") != "1":
         raise RuntimeError(
             "Static MCP identity is PoC-only. Set AGENT3_MCP_POC_MODE=1 for local P3 verification."

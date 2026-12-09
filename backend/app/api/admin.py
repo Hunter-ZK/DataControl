@@ -217,7 +217,7 @@ async def agent_debug_config(
 ):
     runtime = EmbeddedAgentGateway()
     try:
-        async with httpx.AsyncClient(timeout=8.0, trust_env=False) as client:
+        async with httpx.AsyncClient(timeout=8.0, trust_env=False, headers=runtime.internal_headers()) as client:
             response = await client.get(
                 f"{runtime.gateway_url}/v1/debug/config",
                 params={"modelMode": modelMode, "taskTier": taskTier},

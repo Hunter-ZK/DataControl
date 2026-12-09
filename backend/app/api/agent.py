@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from backend.app.agent.runtime import AgentRuntimeError, EmbeddedAgentGateway
+from backend.app.core.access_policy import external_models_allowed
 from backend.app.agent import history
 from backend.app.api.auth import get_current_user, get_optional_user
 from backend.app.db.models import User
@@ -33,6 +34,8 @@ class AgentQuery(BaseModel):
 
 
 def check_public_test(mode: str, consent: bool = False) -> None:
+    if mode != "local-deepseek" and not external_models_allowed():
+        raise HTTPException(403, "External model access is disabled by local security policy")
     if mode != "free-test":
         return
     if not consent:

@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 
+from backend.app.core.access_policy import GATEWAY_KEY, service_headers, external_models_allowed
 from backend.app.core.config import (
     AGENT_GATEWAY_URL,
     AGENT_HOME,
@@ -47,6 +48,9 @@ class EmbeddedAgentGateway:
         self.gateway_url = AGENT_GATEWAY_URL
         self.timeout = AGENT_TIMEOUT_SECONDS
 
+    def internal_headers(self):
+        return service_headers(GATEWAY_KEY)
+
     @staticmethod
     def _read_json(path: Path) -> dict[str, Any]:
         if not path.exists():
@@ -67,7 +71,7 @@ class EmbeddedAgentGateway:
                               task_tier: str = "standard") -> tuple[bool, dict[str, Any]]:
         try:
             # 8910 is a loopback process boundary. Ignore developer proxy env here.
-            async with httpx.AsyncClient(timeout=1.5, trust_env=False) as client:
+            async with httpx.AsyncClient(timeout=1.5, trust_env=False, headers=self.internal_headers()) as client:
                 response = await client.get(f"{self.gateway_url}/health",
                                             params={"modelMode": model_mode, "taskTier": task_tier})
                 payload = response.json() if response.content else {}
@@ -102,7 +106,9 @@ class EmbeddedAgentGateway:
         gateway_health: dict[str, Any] = {}
         reason: str | None = None
 
-        if not self.agent_home.exists():
+        if model_mode != "local-deepseek" and not external_models_allowed():
+            reason = "External model access is disabled by local security policy"
+        elif not self.agent_home.exists():
             reason = f"embedded agent directory is missing: {self.agent_home}"
         elif not source_migrated:
             reason = "embedded DataAgent source migration is incomplete"
@@ -156,7 +162,7 @@ class EmbeddedAgentGateway:
             body["sessionId"] = session_id
         try:
             # 8910 is local-only; do not route it through HTTP(S)_PROXY/ALL_PROXY.
-            async with httpx.AsyncClient(timeout=self.timeout, trust_env=False) as client:
+            async with httpx.AsyncClient(timeout=self.timeout, trust_env=False, headers=self.internal_headers()) as client:
                 response = await client.post(f"{self.gateway_url}/v1/query", json=body)
                 response.raise_for_status()
                 payload = response.json()
@@ -195,7 +201,7 @@ class EmbeddedAgentGateway:
         if session_id:
             body["sessionId"] = session_id
         try:
-            async with httpx.AsyncClient(timeout=None, trust_env=False) as client:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(connect=5.0, read=60.0, write=30.0, pool=5.0), trust_env=False, headers=self.internal_headers()) as client:
                 async with client.stream("POST", f"{self.gateway_url}/v1/query/stream", json=body) as response:
                     response.raise_for_status()
                     async for line in response.aiter_lines():
@@ -206,7 +212,7 @@ class EmbeddedAgentGateway:
 
     async def cancel(self, run_id: str) -> bool:
         try:
-            async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
+            async with httpx.AsyncClient(timeout=5.0, trust_env=False, headers=self.internal_headers()) as client:
                 response = await client.post(f"{self.gateway_url}/v1/query/{run_id}/cancel")
                 response.raise_for_status()
                 return bool(response.json().get("cancelled"))

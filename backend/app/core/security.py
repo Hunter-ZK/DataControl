@@ -31,9 +31,14 @@ if _ENVIRONMENT in _PRODUCTION_ENVIRONMENTS:
     AUTH_SECRET = _configured_secret.encode("utf-8")
 else:
     # A predictable key is permitted only for local development and tests.
-    AUTH_SECRET = (_configured_secret or _DEVELOPMENT_AUTH_SECRET).encode("utf-8")
+    AUTH_SECRET = (_configured_secret.encode("utf-8") if _configured_secret else
+                   _DEVELOPMENT_AUTH_SECRET.encode("utf-8") if _ENVIRONMENT == "test" else os.urandom(32))
+    if _ENVIRONMENT == "development" and _configured_secret == _DEVELOPMENT_AUTH_SECRET:
+        raise RuntimeError("Development signing key must not be the historical fixed default")
 
 TOKEN_TTL_SECONDS = int(os.getenv("DATACONTROL_TOKEN_TTL_SECONDS", "28800"))
+if not 60 <= TOKEN_TTL_SECONDS <= 86400:
+    raise RuntimeError("Token TTL must be between 60 and 86400 seconds")
 
 
 def hash_password(password: str, salt: bytes | None = None) -> str:
@@ -83,6 +88,8 @@ class TokenPayload:
 
 
 def decode_token(token: str) -> TokenPayload | None:
+    if len(token) > 4096:
+        return None
     try:
         body, signature = token.split(".", 1)
         expected = _b64(hmac.new(AUTH_SECRET, body.encode(), hashlib.sha256).digest())
@@ -92,5 +99,5 @@ def decode_token(token: str) -> TokenPayload | None:
         if int(payload["exp"]) < int(time.time()):
             return None
         return TokenPayload(int(payload["uid"]), str(payload["sub"]), str(payload["role"]))
-    except (ValueError, KeyError, json.JSONDecodeError):
+    except (ValueError, KeyError, TypeError, OverflowError):
         return None

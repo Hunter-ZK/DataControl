@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from agent3.contracts.authz import AuthzContext
+from agent3.metadata.service_auth import portal_headers
 from agent3.metadata.datacontrol_http import PortalMetadataError, PortalMetadataProvider
 from agent3.semantic.models import Additivity, MandatoryFilter, MetricDefinition, MetricKind
 from agent3.semantic.registry import SemanticRegistry
@@ -55,7 +56,7 @@ def load_portal_semantics(
     # proxy settings for 127.0.0.1/localhost; desktop proxies can otherwise
     # return 502 for an otherwise healthy Portal.
     owned_client = client is None
-    http = client or httpx.Client(timeout=10.0, trust_env=False)
+    http = client or httpx.Client(timeout=10.0, trust_env=False, headers=portal_headers(base_url))
     try:
         response = http.get(f"{base_url.rstrip('/')}/metrics")
         response.raise_for_status()

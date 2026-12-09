@@ -77,6 +77,12 @@ if($LASTEXITCODE -ne 0){
 & $python -c "import backend.app.main"
 if($LASTEXITCODE -ne 0){throw "DataControl API import preflight failed. See the Python traceback above."}
 
+$securityJson = & $python scripts\local_security.py
+if($LASTEXITCODE -ne 0){throw "Local security setup failed"}
+$security = $securityJson | ConvertFrom-Json
+$env:DATACONTROL_PORTAL_SERVICE_TOKEN=[string]$security.DATACONTROL_PORTAL_SERVICE_TOKEN
+$env:DATACONTROL_GATEWAY_SERVICE_TOKEN=[string]$security.DATACONTROL_GATEWAY_SERVICE_TOKEN
+Remove-Variable securityJson,security
 & $python -m alembic upgrade head
 if($LASTEXITCODE -ne 0){throw 'Database migration failed before service startup'}
 
@@ -139,7 +145,7 @@ try {
   if($portalHealth.runtimeContract -ne $expectedRuntimeContract){throw "DataControl API runtime contract mismatch. Expected '$expectedRuntimeContract' but got '$($portalHealth.runtimeContract)'."}
 
   if(-not $SkipAgent){
-    & $python -c "import httpx; c=httpx.Client(timeout=10.0,trust_env=False); m=c.get('http://127.0.0.1:8000/api/v1/metrics'); m.raise_for_status(); mp=m.json(); assert isinstance(mp,dict) and isinstance(mp.get('data'),list) and mp['data'], 'Portal has no metric semantics'; t=c.get('http://127.0.0.1:8000/api/v1/tables',params={'limit':1}); t.raise_for_status(); tp=t.json(); assert isinstance(tp,dict) and 'data' in tp; c.close()"
+    & $python -c "import httpx,os; c=httpx.Client(timeout=10.0,trust_env=False,headers={'X-DataControl-Service':os.environ['DATACONTROL_PORTAL_SERVICE_TOKEN']}); m=c.get('http://127.0.0.1:8000/api/v1/metrics'); m.raise_for_status(); mp=m.json(); assert isinstance(mp,dict) and isinstance(mp.get('data'),list) and mp['data'], 'Portal has no metric semantics'; t=c.get('http://127.0.0.1:8000/api/v1/tables',params={'limit':1}); t.raise_for_status(); tp=t.json(); assert isinstance(tp,dict) and 'data' in tp; c.close()"
     if($LASTEXITCODE -ne 0){throw "Portal Agent-fact preflight failed. Agent3 requires healthy /api/v1/metrics and /api/v1/tables before MCP can start.`n--- DataControl API stderr ---`n$(Get-LogTail $backendErr)"}
     Write-Host "Portal Agent facts:  READY /api/v1/metrics + /api/v1/tables"
 
