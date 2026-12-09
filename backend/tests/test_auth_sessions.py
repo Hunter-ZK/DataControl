@@ -6,12 +6,15 @@ from fastapi.testclient import TestClient
 from backend.app.core import access_policy, auth_sessions
 from backend.app.agent import run_grants
 from backend.app.db.models import User
+from backend.app.db.application_models import KnowledgeEpoch
 from backend.app.main import app
 from backend.tests.test_business_tasks import db  # noqa: F401
 
 
 def test_session_logout_revokes_interactive_grant_not_other_session(db, monkeypatch):  # noqa: F811
     monkeypatch.setattr(access_policy, "ENV", "development")
+    db.add(KnowledgeEpoch(id=1, revision=1))
+    db.commit()
     user = db.get(User, 1)
     first = auth_sessions.issue(db, user)
     second = auth_sessions.issue(db, user)

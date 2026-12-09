@@ -53,10 +53,10 @@ jobs:
           for dir in web agent/dsh agent/guard-plugin; do
             label="${dir//\//-}"
             (
-              cd "$dir"
-              npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-              cp package-lock.json "$GITHUB_WORKSPACE/evidence/$label-package-lock.json"
-              npm sbom --package-lock-only --sbom-format cyclonedx > "$GITHUB_WORKSPACE/evidence/$label-sbom.json"
+              cd "$dir" || exit 1
+              npm install --package-lock-only --ignore-scripts --no-audit --no-fund || exit 1
+              cp package-lock.json "$GITHUB_WORKSPACE/evidence/$label-package-lock.json" || exit 1
+              npm sbom --package-lock-only --sbom-format cyclonedx > "$GITHUB_WORKSPACE/evidence/$label-sbom.json" || exit 1
               npm audit --package-lock-only --audit-level=high --json > "$GITHUB_WORKSPACE/evidence/$label-audit.json"
             ) || failed=1
           done
