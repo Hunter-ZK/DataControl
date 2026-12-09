@@ -7,11 +7,11 @@ from sqlalchemy.orm import sessionmaker
 from backend.app.api import business_tasks as api
 from backend.app.api.auth import get_current_user
 from backend.app.db.models import User
-from backend.tests.test_business_tasks import db  # noqa: F401
+from backend.tests.test_business_tasks import db as task_db  # noqa: F401
 
 
-def test_authenticated_task_api_enforces_ownership_and_version(db, monkeypatch):
-    monkeypatch.setattr(api, "SessionLocal", sessionmaker(db.get_bind(), expire_on_commit=False))
+def test_authenticated_task_api_enforces_ownership_and_version(task_db, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(api, "SessionLocal", sessionmaker(task_db.get_bind(), expire_on_commit=False))
     app = FastAPI()
     app.include_router(api.router)
     owner = 1

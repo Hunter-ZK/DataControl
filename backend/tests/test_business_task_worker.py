@@ -6,7 +6,7 @@ from uuid import uuid4
 from sqlalchemy.orm import sessionmaker
 
 from backend.app.agent import business_task_worker as worker, business_tasks as tasks
-from backend.tests.test_business_tasks import db  # noqa: F401
+from backend.tests.test_business_tasks import db as task_db  # noqa: F401
 
 
 class FakeGateway:
@@ -32,12 +32,12 @@ class FakeGateway:
         return True
 
 
-def test_worker_uses_existing_gateway_and_persists_draft(db, monkeypatch):
-    monkeypatch.setattr(worker, "SessionLocal", sessionmaker(db.get_bind(), expire_on_commit=False))
-    row = tasks.create(db, 1, str(uuid4()), "synthetic request")
+def test_worker_uses_existing_gateway_and_persists_draft(task_db, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(worker, "SessionLocal", sessionmaker(task_db.get_bind(), expire_on_commit=False))
+    row = tasks.create(task_db, 1, str(uuid4()), "synthetic request")
     gateway = FakeGateway()
     assert asyncio.run(worker.run_once(gateway)) == "draft_saved"
     assert "synthetic request" in gateway.prompt
-    row = tasks.owned(db, 1, row.id)
+    row = tasks.owned(task_db, 1, row.id)
     assert row.status == "waiting_review"
-    assert tasks.latest_artifact(db, row) is not None
+    assert tasks.latest_artifact(task_db, row) is not None
