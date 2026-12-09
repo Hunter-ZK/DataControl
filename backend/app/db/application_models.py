@@ -153,6 +153,7 @@ class AgentRunGrant(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("sys_user.id"), nullable=False, index=True)
     purpose: Mapped[str] = mapped_column(String(24), nullable=False)
     auth_session_digest: Mapped[str | None] = mapped_column(String(64), index=True)
+    knowledge_revision: Mapped[int | None] = mapped_column(Integer)
     activated_at: Mapped[datetime | None] = mapped_column(DateTime)
     execution_lease_until: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     resource_id: Mapped[str | None] = mapped_column(String(36))
@@ -172,3 +173,10 @@ class AuthSession(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class KnowledgeEpoch(Base):
+    """Transactional monotonic revision of authoritative metadata."""
+    __tablename__ = "sys_knowledge_epoch"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)

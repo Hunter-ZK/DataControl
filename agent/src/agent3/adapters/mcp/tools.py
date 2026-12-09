@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from agent3.adapters.mcp.authz import AuthzProvider
 from agent3.semantic.models import ComparisonKind, MandatoryFilter, QueryIR
@@ -10,9 +10,13 @@ from agent3.services.core import Agent3Core
 class MCPToolAdapter:
     """Thin protocol projection. No business rules belong here."""
 
-    def __init__(self, core: Agent3Core, authz_provider: AuthzProvider) -> None:
-        self._core = core
+    def __init__(self, core: Agent3Core | Callable[[], Agent3Core], authz_provider: AuthzProvider) -> None:
+        self._source = core
         self._authz = authz_provider
+
+    @property
+    def _core(self) -> Agent3Core:
+        return self._source() if callable(self._source) else self._source
 
     def build_task_context(self, question: str, task_type: str = "discovery",
                            metric_phrases: list[str] | None = None, metric_ids: list[str] | None = None,

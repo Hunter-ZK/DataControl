@@ -10,7 +10,7 @@ from sqlalchemy import select, update, delete, func
 from sqlalchemy.orm import aliased
 from sqlalchemy.exc import IntegrityError
 
-from backend.app.core import access_policy, auth_sessions
+from backend.app.core import access_policy, auth_sessions, knowledge_epoch
 from backend.app.db.application_models import AgentRunGrant, AgentBusinessTask, AgentTurn, AgentConversation
 from backend.app.db.models import User
 from backend.app.db.session import SessionLocal
@@ -41,6 +41,8 @@ def _subject_live(db, grant):
     user = db.get(User, grant.user_id, populate_existing=True)
     if not user or user.status != "ENABLED":
         return False
+    if grant.knowledge_revision is not None and grant.knowledge_revision != knowledge_epoch.current(db):
+        return False
     if grant.auth_session_digest:
         session_user = auth_sessions.live_user(db, grant.auth_session_digest)
         if not session_user or session_user.id != grant.user_id:
@@ -66,10 +68,11 @@ def issue(db, *, user_id, run_id, model_mode, task_tier, purpose, resource_id=No
     if user_id is None:
         raise GrantDenied("Run requires an authenticated user")
     stamp = now()
+    revision = knowledge_epoch.current(db)
     token = secrets.token_urlsafe(48)
     row = AgentRunGrant(token_sha256=digest(token), run_id=run_id, user_id=user_id,
                         purpose=purpose, resource_id=resource_id, fence=fence, model_mode=model_mode,
-                        auth_session_digest=auth_session_digest,
+                        auth_session_digest=auth_session_digest, knowledge_revision=revision,
                         task_tier=task_tier, created_at=stamp,
                         expires_at=stamp + timedelta(seconds=TTL_SECONDS))
     if not _subject_live(db, row):
@@ -96,7 +99,8 @@ def verify(db, token, *, require_active=False):
                            or row.execution_lease_until <= now()):
         raise GrantDenied("Run execution lease is inactive")
     return {"principal": f"user:{row.user_id}", "runId": row.run_id,
-            "purpose": row.purpose, "modelMode": row.model_mode, "taskTier": row.task_tier}
+            "purpose": row.purpose, "modelMode": row.model_mode, "taskTier": row.task_tier,
+            "knowledgeRevision": row.knowledge_revision}
 
 
 def activate(db, token, *, run_id, model_mode, task_tier):

@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from backend.app.agent import business_tasks as tasks, task_plan
 from backend.app.agent.runtime import EmbeddedAgentGateway, AgentCapacityUnavailable
 from backend.app.db.session import SessionLocal
+from backend.app.core import knowledge_epoch
 
 MAX_ATTEMPT_SECONDS = 600
 MAX_EXTRACTION_SECONDS = 1800
@@ -69,6 +70,8 @@ async def run_stages(runtime, claim, confirmed, active):
     with SessionLocal() as db:
         row = tasks._worker_row(db, claim["taskId"], claim["fence"])
         saved = {key: json.loads(value.result_json) for key, value in tasks.checkpoints(db, row).items()}
+        for result in saved.values():
+            knowledge_epoch.assert_current(db, result.get("knowledgeRevision"))
     previous = []
     for stage, _, _ in task_plan.STAGES:
         with SessionLocal() as db:
@@ -123,6 +126,14 @@ async def run_once(runtime=None):
             lease.result()
             raise RuntimeError("Lease renewal ended unexpectedly")
         raise TimeoutError("Attempt budget exceeded")
+    except knowledge_epoch.KnowledgeChanged:
+        with SessionLocal() as db:
+            try:
+                tasks.restart_for_knowledge(db, claim["taskId"], claim["fence"])
+            except HTTPException as exc:
+                if exc.status_code != 409:
+                    raise
+        return "knowledge_changed"
     except AgentCapacityUnavailable:
         with SessionLocal() as db:
             try:

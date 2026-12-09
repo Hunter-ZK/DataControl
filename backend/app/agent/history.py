@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.db.application_models import AgentConversation, AgentDebugEvent, AgentToolEvent, AgentTurn
 from backend.app.db.session import SessionLocal
+from backend.app.core import knowledge_epoch, access_policy
 
 ACTIVE = ("queued", "running", "cancel_requested")
 TERMINAL = ("completed", "failed", "cancelled", "timeout", "interrupted")
@@ -69,7 +70,7 @@ def _safe_answer(result: dict) -> dict:
         "validationState", "sqlSourceCallId", "validationCallId",
         "clarification", "researchPolicy", "semanticPlan",
         "semanticValidation", "evidence", "sqlExecuted", "hiddenReasoningExposed",
-        "durationMs", "toolCallCount",
+        "durationMs", "toolCallCount", "knowledgeRevision",
     )
     clean = {key: result[key] for key in permitted if key in result}
     clean["sqlExecuted"] = False
@@ -120,6 +121,15 @@ def serialize(db: Session, conv: AgentConversation) -> dict:
         "updatedAt": int(conv.updated_at.timestamp() * 1000),
         "lastRunStatus": turns[-1].status if turns else None,
     }
+
+
+def resumable_session(db, conv):
+    if access_policy.ENV == "test" or not conv.session_id:
+        return conv.session_id
+    last = db.scalar(select(AgentTurn).where(AgentTurn.conversation_id == conv.id,
+                            AgentTurn.status == "completed").order_by(AgentTurn.created_at.desc()).limit(1))
+    result = _decode(last.result_json, {}) if last else {}
+    return conv.session_id if result.get("knowledgeRevision") == knowledge_epoch.current(db) else None
 
 
 def reserve(db: Session, user_id: int, conversation_id: str, run_id: str,
@@ -177,7 +187,14 @@ def transition(run_id: str, status: str, *, result=None, error=None):
                     error = "Agent result violated execution or reasoning policy"
                 else:
                     safe = _safe_answer(result)
-                    values["result_json"] = _json(safe)
+                    try:
+                        knowledge_epoch.assert_current(db, safe.get("knowledgeRevision"))
+                    except knowledge_epoch.KnowledgeChanged:
+                        safe = None
+                        values["status"] = "failed"
+                        error = "Knowledge revision changed; regenerate"
+                    if safe is not None:
+                        values["result_json"] = _json(safe)
             values["error"] = str(error)[:240] if error else None
         changed = db.execute(update(AgentTurn).where(
             AgentTurn.id == run_id, AgentTurn.status == old

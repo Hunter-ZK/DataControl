@@ -122,7 +122,7 @@ async def agent_query_stream(body: AgentQuery, user: User | None = Depends(get_o
             conv = history.owned(db, user.id, str(body.conversationId))
             if conv.task_tier != body.taskTier:
                 raise HTTPException(409, "Cannot mix task tiers within a conversation")
-            effective_session = conv.session_id  # Server owns the resumable session.
+            effective_session = history.resumable_session(db, conv)  # Never reuse stale provider context.
             previous, replay = history.reserve(
                 db, user.id, conv.id, run_id, body.question.strip(), body.modelMode,
                 display_question=body.displayQuestion,

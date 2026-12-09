@@ -44,4 +44,5 @@ async def inspect_run(token, *, action="check", body=None):
 def authz_from_identity(identity):
     # Tool authorization is deliberately less privileged than the human role.
     return AuthzContext(principal=identity["principal"], roles=("metadata_reader",),
-                        session_id=identity["runId"], purpose=identity["purpose"])
+                        session_id=identity["runId"], purpose=identity["purpose"],
+                        attributes={"knowledgeRevision": str(identity.get("knowledgeRevision", ""))})

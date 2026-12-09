@@ -3,11 +3,32 @@ from __future__ import annotations
 import os
 import json
 from pathlib import Path
+from threading import Lock
 
 from agent3.adapters.mcp.authz import static_authz_provider
 from agent3.adapters.mcp.tools import MCPToolAdapter
 from agent3.contracts.authz import AuthzContext
 from agent3.services.factory import build_datacontrol_core, build_demo_core
+
+
+class RevisionCore:
+    """Refresh semantic registry when a newly authorized knowledge revision appears."""
+    def __init__(self, factory, provider):
+        self.factory = factory
+        self.provider = provider
+        self.lock = Lock()
+        self.revision = None
+        self.core = None
+
+    def __call__(self):
+        revision = self.provider().attributes.get("knowledgeRevision")
+        if not revision:
+            raise PermissionError("Knowledge revision required")
+        with self.lock:
+            if self.core is None or revision != self.revision:
+                self.core = self.factory()
+                self.revision = revision
+            return self.core
 
 
 def build_poc_server():
@@ -24,12 +45,14 @@ def build_poc_server():
         raise RuntimeError("Install datacontrol-agent[mcp] to run the MCP transport") from exc
 
     test_mode = os.getenv("DATACONTROL_ENV", "development").strip().lower() == "test"
-    core = build_demo_core() if os.getenv("AGENT3_DEMO_MODE") == "1" else build_datacontrol_core()
+    factory = build_demo_core if os.getenv("AGENT3_DEMO_MODE") == "1" else build_datacontrol_core
     if test_mode:
+        core = factory()
         provider = static_authz_provider(AuthzContext(principal="synthetic-test", roles=("poc",), purpose="test"))
     else:
         from agent3.adapters.mcp.request_auth import request_authz
         provider = request_authz
+        core = RevisionCore(factory, provider)
     adapter = MCPToolAdapter(core, provider)
     # Stateless mode ensures the SDK creates tool handling in the current HTTP
     # request context; never reuse identity from another MCP session.

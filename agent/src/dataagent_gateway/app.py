@@ -157,8 +157,9 @@ async def _authorized_run(runner, body, token, options, **kwargs):
             lease.result()
             raise DelegationDenied("Execution lease ended")
         result = work.result()
-        await inspect_run(token)
-        return result
+        identity = await inspect_run(token)
+        # Authoritative host metadata, never the model's assertion.
+        return {**result, "knowledgeRevision": identity["knowledgeRevision"]}
     except DelegationDenied as exc:
         raise HarnessRunError("Run authorization expired or revoked") from exc
     finally:

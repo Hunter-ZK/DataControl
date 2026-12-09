@@ -18,6 +18,7 @@ from fastapi import HTTPException
 
 from backend.app.agent.history import _safe_answer, public_answer
 from backend.app.agent import task_plan
+from backend.app.core import knowledge_epoch, access_policy
 from backend.app.db.application_models import AgentBusinessTask, AgentTaskArtifact, AgentTaskDecision, AgentTaskCheckpoint
 from backend.app.db.models import User
 
@@ -155,6 +156,14 @@ def fail(db, task_id, fence, *, retryable=True, reason="Agent attempt failed"):
     db.commit()
 
 
+def restart_for_knowledge(db, task_id, fence):
+    row = _worker_row(db, task_id, fence)
+    status = "queued" if row.attempt < row.max_attempts else "failed"
+    _cas(db, row, require_live=True, status=status, plan_revision=row.plan_revision + 1,
+         lease_until=None, error="Knowledge changed; restart required")
+    db.commit()
+
+
 def defer_capacity(db, task_id, fence):
     """No failed model attempt occurred; preserve checkpoints and retry budget."""
     row = _worker_row(db, task_id, fence)
@@ -198,6 +207,7 @@ def save_checkpoint(db, task_id, fence, stage, result):
     if row.task_type != "extraction" or stage not in task_plan.STAGE_IDS[:-1]:
         raise ValueError("Unknown intermediate stage")
     safe = _safe_result(result)
+    knowledge_epoch.assert_current(db, safe.get("knowledgeRevision"))
     if task_plan.stage_issues(stage, safe):
         raise ValueError("Stage does not have sufficient evidence")
     prior = checkpoints(db, row)
@@ -230,8 +240,11 @@ def publish_draft(db, task_id, fence, result, *, stage=None):
         db.commit()
         raise HTTPException(409, "Task owner no longer enabled")
     safe = _safe_result(result)
+    knowledge_epoch.assert_current(db, safe.get("knowledgeRevision"))
     if row.task_type == "extraction":
         prior = checkpoints(db, row)
+        for checkpoint in prior.values():
+            knowledge_epoch.assert_current(db, json.loads(checkpoint.result_json).get("knowledgeRevision"))
         issues = task_plan.stage_issues(stage, safe) if stage in task_plan.STAGE_IDS else ["unknown_stage"]
         missing = [s for s in task_plan.STAGE_IDS[:-1] if s not in prior]
         if stage == "delivery" and not issues and not missing:
@@ -278,7 +291,13 @@ def decide(db, user_id, task_id, version, kind, note, artifact_id=None):
         elif kind == "revise" and row.status == "waiting_review":
             target = "queued"
         elif kind == "approve" and row.status == "waiting_review":
+            if hashlib.sha256(artifact.content_json.encode()).hexdigest() != artifact.content_sha256:
+                raise HTTPException(409, "Artifact integrity check failed")
             result = json.loads(artifact.content_json)
+            try:
+                knowledge_epoch.assert_current(db, result.get("knowledgeRevision"))
+            except knowledge_epoch.KnowledgeChanged as exc:
+                raise HTTPException(409, "Knowledge changed; revise task before approval") from exc
             calls = {(e.get("tool"), e.get("callId")) for e in result.get("events", [])
                      if e.get("type") == "tool_call" and e.get("callId")}
             completed = {(e.get("tool"), e.get("callId")) for e in result.get("events", [])
@@ -288,6 +307,12 @@ def decide(db, user_id, task_id, version, kind, note, artifact_id=None):
                 raise HTTPException(409, "Clarification remains unresolved")
             if row.task_type == "extraction":
                 package = result.get("deliverable") or {}
+                if access_policy.ENV != "test":
+                    for checkpoint in checkpoints(db, row).values():
+                        try:
+                            knowledge_epoch.assert_current(db, json.loads(checkpoint.result_json).get("knowledgeRevision"))
+                        except knowledge_epoch.KnowledgeChanged as exc:
+                            raise HTTPException(409, "Checkpoint knowledge changed; revise task") from exc
                 if (package.get("planRevision") != row.plan_revision
                         or (package.get("validation") or {}).get("complete") is not True
                         or set(checkpoints(db, row)) != set(task_plan.STAGE_IDS)
