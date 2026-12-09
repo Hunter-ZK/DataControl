@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.api.assets import get_db
 from backend.app.core.security import decode_token, issue_token, verify_password
+from backend.app.core import access_policy, login_throttle
 from backend.app.db.models import User
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -44,7 +45,11 @@ def get_current_user(user: User | None = Depends(get_optional_user)) -> User:
 
 
 @router.post("/login")
-def login(body: LoginRequest, db: Session = Depends(get_db)):
+def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    if access_policy.ENV != "test":
+        source = request.client.host if request.client else "unknown"
+        if not login_throttle.admit(source):
+            raise HTTPException(429, "Too many login attempts", headers={"Retry-After": "60"})
     user = db.execute(select(User).where(User.username == body.username)).scalar_one_or_none()
     if user is None or user.status != "ENABLED" or not verify_password(body.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid username or password")

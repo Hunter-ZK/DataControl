@@ -12,6 +12,19 @@ http.interceptors.request.use((config) => {
   return config
 })
 
+// Expired local credentials must not leave the UI silently displaying stale data.
+http.interceptors.response.use(response => response, error => {
+  if (error.response?.status === 401 && !String(error.config?.url || '').startsWith('/auth/login')) {
+    localStorage.removeItem('datacontrol_token')
+    localStorage.removeItem('datacontrol_user')
+    if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+      const redirect = window.location.pathname + window.location.search
+      window.location.assign('/login?redirect=' + encodeURIComponent(redirect))
+    }
+  }
+  return Promise.reject(error)
+})
+
 async function get<T>(url: string, config?: AxiosRequestConfig): Promise<T> {
   const response = await http.get<{ code: string; data: T }>(url, config)
   return response.data.data

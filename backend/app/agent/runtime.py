@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -49,7 +50,13 @@ class EmbeddedAgentGateway:
         self.timeout = AGENT_TIMEOUT_SECONDS
 
     def internal_headers(self):
-        return service_headers(GATEWAY_KEY)
+        headers = service_headers(GATEWAY_KEY)
+        if headers:
+            url = urlsplit(self.gateway_url)
+            if (url.scheme != "http" or url.hostname not in {"127.0.0.1", "::1", "localhost"}
+                    or url.username or url.password or url.query or url.fragment or url.path):
+                raise AgentRuntimeError("Gateway service credential requires an exact loopback HTTP origin")
+        return headers
 
     @staticmethod
     def _read_json(path: Path) -> dict[str, Any]:
@@ -169,9 +176,8 @@ class EmbeddedAgentGateway:
         except httpx.TimeoutException as exc:
             raise AgentRuntimeError(f"Agent request exceeded {self.timeout:g}s timeout") from exc
         except httpx.HTTPStatusError as exc:
-            detail = exc.response.text[:1200]
             raise AgentRuntimeError(
-                f"embedded agent gateway returned HTTP {exc.response.status_code}: {detail}"
+                f"embedded agent gateway returned HTTP {exc.response.status_code}"
             ) from exc
         except httpx.HTTPError as exc:
             raise AgentRuntimeError(f"embedded agent gateway call failed: {exc}") from exc

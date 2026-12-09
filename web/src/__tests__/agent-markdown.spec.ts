@@ -13,6 +13,14 @@ describe('renderAgentMarkdown', () => {
     expect(html).not.toContain('<h2>结论</h2>')
   })
 
+  it('blocks remote images, absolute links and protocol-relative links', () => {
+    const html = renderAgentMarkdown('![tracking](https://example.test/pixel) [remote](https://example.test) [relative](//example.test) [asset](/datasets/DS1)')
+    expect(html).not.toContain('<img')
+    expect(html).not.toContain('href="https:')
+    expect(html).not.toContain('href="//')
+    expect(html).toContain('href="/datasets/DS1"')
+  })
+
   it('does not trust raw html or unsafe link protocols', () => {
     const html = renderAgentMarkdown('<script>alert(1)</script>\n\n[bad](javascript:alert(1))')
     expect(html).not.toContain('<script>')

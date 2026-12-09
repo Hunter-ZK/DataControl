@@ -13,6 +13,8 @@ from typing import Any, Callable
 
 import httpx
 
+from dataagent_gateway import access_policy
+from dataagent_gateway.resource_limits import child_environment, bounded_read, MAX_TRACE_BYTES, MAX_STDERR_BYTES, OutputLimitExceeded
 from dataagent_gateway.local_provider import (
     LocalModelError, discover_local_model, expected_overlay, profile_name,
 )
@@ -819,6 +821,7 @@ class HeadlessHarnessRunner:
     ) -> str:
         """Collect complete JSONL for the existing parser while reporting safe live events."""
         lines: list[str] = []
+        total_bytes = 0
         trace_started = time.monotonic()
         tool_labels: dict[str, str] = {}
         safe_native = _SAFE_NATIVE_TOOLS
@@ -826,6 +829,9 @@ class HeadlessHarnessRunner:
             raw = await stream.readline()
             if not raw:
                 break
+            total_bytes += len(raw)
+            if total_bytes > MAX_TRACE_BYTES:
+                raise OutputLimitExceeded("Harness trace exceeded resource budget")
             line = raw.decode("utf-8", errors="replace")
             lines.append(line)
             try:
@@ -887,7 +893,9 @@ class HeadlessHarnessRunner:
         if not health["ready"]:
             raise HarnessRunError(str(health["reason"] or "DataAgent runtime is not ready"))
 
-        env = _with_loopback_no_proxy(os.environ.copy())
+        if self.model_mode != "local-deepseek" and not access_policy.external_models_allowed():
+            raise HarnessRunError("External models disabled by local security policy")
+        env = _with_loopback_no_proxy(child_environment(self.model_mode))
         env["DSH_HOME"] = str(self.dsh_home)
         env["DSH_TELEMETRY_MODE"] = "DISABLED"
         if self.local_model:
@@ -955,7 +963,7 @@ class HeadlessHarnessRunner:
             stdout_text, stderr, _ = await asyncio.wait_for(
                 asyncio.gather(
                     self._capture_trace(process.stdout, request_id, on_activity),
-                    process.stderr.read(),
+                    bounded_read(process.stderr, MAX_STDERR_BYTES),
                     process.wait(),
                 ),
                 timeout=self.timeout_seconds,
@@ -967,6 +975,11 @@ class HeadlessHarnessRunner:
                 await process.wait()
             LOGGER.info("[Agent:%s] CANCELLED elapsed=%.1fs", request_id, time.monotonic() - started)
             raise
+        except (OutputLimitExceeded, ValueError) as exc:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+            raise HarnessRunError("Harness output exceeded resource budget") from exc
         except TimeoutError as exc:
             if process.returncode is None:
                 process.kill()

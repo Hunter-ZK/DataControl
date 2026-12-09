@@ -2,15 +2,18 @@ import MarkdownIt from 'markdown-it'
 
 const markdown = new MarkdownIt({
   html: false,
-  linkify: true,
+  linkify: false,
   breaks: true,
   typographer: false,
 })
 
 markdown.validateLink = (url) => {
-  const normalized = url.trim().toLowerCase()
-  return !/^(javascript|vbscript|file|data):/.test(normalized)
+  // Only same-origin application-relative links; no remote or scheme-relative URLs.
+  return /^\/(?![\\/])/.test(url.trim()) && !/[\\\u0000-\u001f]/.test(url)
 }
+
+// Model output must never initiate a browser network request through images.
+markdown.disable("image")
 
 const defaultLinkOpen = markdown.renderer.rules.link_open
 markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {

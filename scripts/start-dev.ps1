@@ -119,7 +119,7 @@ if(-not $SkipAgent){
   } else {
     Write-Host "[DataControl] Local llama.cpp unavailable at 127.0.0.1:9931; local mode disabled until the model starts."
   }
-  if(-not(Test-Path (Join-Path $localDir "free-model-test-v2.7.2.ready"))){
+  if($env:DATACONTROL_ALLOW_EXTERNAL_TEST -eq "1" -and -not(Test-Path (Join-Path $localDir "free-model-test-v2.7.2.ready"))){
     try {
       & (Join-Path $root "scripts\setup-free-model-test.ps1")
       if($LASTEXITCODE -ne 0){Write-Warning "Optional free model installer exited with code $LASTEXITCODE"}

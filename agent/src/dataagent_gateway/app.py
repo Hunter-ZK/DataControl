@@ -7,7 +7,7 @@ import time
 from ipaddress import ip_address
 from typing import Any, Literal
 from contextlib import asynccontextmanager
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse, JSONResponse
@@ -17,6 +17,7 @@ from dataagent_gateway.runner import HarnessRunError, HeadlessHarnessRunner, _de
 from dataagent_gateway.quick import LocalQuickFailure, LocalQuickRunner
 
 from dataagent_gateway import access_policy
+from dataagent_gateway.resource_limits import MAX_ACTIVITY_EVENTS
 
 @asynccontextmanager
 async def lifespan(app):
@@ -133,10 +134,19 @@ async def query(body: QueryRequest):
             {"task_tier": "multi"} if body.taskTier == "multi" else {}
         ))
     )
+    run_id = str(body.runId or uuid4())
+    _admit(run_id, body.modelMode)
+    task = asyncio.create_task(runner.run(body.question.strip(), session_id=body.sessionId))
+    _register(run_id, body.modelMode, task)
     try:
-        result = await runner.run(body.question.strip(), session_id=body.sessionId)
+        result = await task
     except HarnessRunError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        raise HTTPException(status_code=503, detail="Agent execution failed") from exc
+    finally:
+        _forget(run_id, task)
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
     if result.get("sqlExecuted") is True:
         raise HTTPException(status_code=500, detail="SQL execution is forbidden in P3")
     return result
@@ -146,6 +156,31 @@ async def query(body: QueryRequest):
 ACTIVE_TURNS: dict[str, asyncio.Task[dict[str, Any]]] = {}
 ACTIVE_LOCAL_TURNS: set[str] = set()
 LOG = logging.getLogger("uvicorn.error")
+
+
+def _admit(run_id, mode):
+    if run_id in ACTIVE_TURNS:
+        raise HTTPException(409, detail="Agent run is already active")
+    if sum(not task.done() for task in ACTIVE_TURNS.values()) >= 4:
+        raise HTTPException(429, detail="Agent gateway is at its concurrent run limit")
+    if mode == "local-deepseek" and any(
+        not ACTIVE_TURNS[local_id].done()
+        for local_id in ACTIVE_LOCAL_TURNS if local_id in ACTIVE_TURNS
+    ):
+        raise HTTPException(429, detail="Local CPU model allows one active Agent task")
+
+
+def _forget(run_id, task):
+    if ACTIVE_TURNS.get(run_id) is task:
+        ACTIVE_TURNS.pop(run_id, None)
+        ACTIVE_LOCAL_TURNS.discard(run_id)
+
+
+def _register(run_id, mode, task):
+    ACTIVE_TURNS[run_id] = task
+    if mode == "local-deepseek":
+        ACTIVE_LOCAL_TURNS.add(run_id)
+    task.add_done_callback(lambda done: _forget(run_id, done))
 
 
 def _json_line(value: dict[str, Any]) -> str:
@@ -158,15 +193,7 @@ async def query_stream(body: QueryRequest):
     if body.runId is None:
         raise HTTPException(422, detail="runId is required for cancellation")
     run_id = str(body.runId)
-    if run_id in ACTIVE_TURNS:
-        raise HTTPException(409, detail="Agent run is already active")
-    if sum(not task.done() for task in ACTIVE_TURNS.values()) >= 4:
-        raise HTTPException(429, detail="Agent gateway is at its concurrent run limit")
-    if body.modelMode == "local-deepseek" and any(
-        not ACTIVE_TURNS[local_id].done()
-        for local_id in ACTIVE_LOCAL_TURNS if local_id in ACTIVE_TURNS
-    ):
-        raise HTTPException(429, detail="Local CPU model allows one active Agent task; stop or finish the previous run")
+    _admit(run_id, body.modelMode)
     if body.taskTier == "quick" and body.modelMode != "local-deepseek":
         raise HTTPException(422, "Quick mode only supports local DeepSeek")
     runner = (
@@ -175,26 +202,20 @@ async def query_stream(body: QueryRequest):
             {"task_tier": "multi"} if body.taskTier == "multi" else {}
         ))
     )
-    events: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    events: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=MAX_ACTIVITY_EVENTS)
 
     def on_activity(activity: dict[str, Any]) -> None:
-        events.put_nowait({"type": "activity", "event": activity})
+        # Activity is a bounded live projection; final evidence is separate.
+        # Drop excess activity rather than blocking the subprocess reader.
+        if not events.full():
+            events.put_nowait({"type": "activity", "event": activity})
 
     # Register eagerly: cancellation or a second request can arrive before the
     # StreamingResponse iterator is first consumed.
     task = asyncio.create_task(
         runner.run(body.question.strip(), session_id=body.sessionId, on_activity=on_activity)
     )
-    ACTIVE_TURNS[run_id] = task
-    if body.modelMode == "local-deepseek":
-        ACTIVE_LOCAL_TURNS.add(run_id)
-
-    def forget_done(done_task: asyncio.Task[dict[str, Any]]) -> None:
-        if ACTIVE_TURNS.get(run_id) is done_task:
-            ACTIVE_TURNS.pop(run_id, None)
-            ACTIVE_LOCAL_TURNS.discard(run_id)
-
-    task.add_done_callback(forget_done)
+    _register(run_id, body.modelMode, task)
 
     async def stream():
         started = time.monotonic()
@@ -247,9 +268,7 @@ async def query_stream(body: QueryRequest):
                 LOG.exception("[AgentStream:%s] unexpected failure", run_id[:8])
                 yield _json_line({"type": "error", "message": "Agent 处理异常，请查看服务端日志。"})
         finally:
-            if ACTIVE_TURNS.get(run_id) is task:
-                ACTIVE_TURNS.pop(run_id, None)
-                ACTIVE_LOCAL_TURNS.discard(run_id)
+            _forget(run_id, task)
             if not task.done():
                 task.cancel()
             await asyncio.gather(task, return_exceptions=True)

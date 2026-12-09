@@ -217,7 +217,7 @@ import { useAgentConversations } from '@/composables/useAgentConversations'
 const route = useRoute()
 const router = useRouter()
 const status = ref<AgentStatus | null>(null)
-const modelMode = ref<AgentModelMode>('deepseek')
+const modelMode = ref<AgentModelMode>('local-deepseek')
 async function chooseModel(value: AgentModelMode) {
   if (loading.value || modelMode.value === value) return
   if (messages.value.length) {
@@ -704,7 +704,7 @@ onMounted(async () => {
   const hasRouteAsset = typeof route.query.asset === 'string' && !!route.query.asset
   if (hasRouteAsset || initialQuestion) {
     clearActive(); resetConversationState()
-    modelMode.value = 'deepseek'
+    modelMode.value = 'local-deepseek'
     if (hasRouteAsset) await loadContext()
     if (initialQuestion) question.value = initialQuestion
   } else {
