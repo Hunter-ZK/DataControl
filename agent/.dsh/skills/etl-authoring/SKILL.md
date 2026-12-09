@@ -14,3 +14,6 @@ Good: An explicit partition key derived from a governed target.
 Bad: Invent a business join between similarly named tables.
 ## Forbidden
 Do not execute INSERT, overwrite any partition, or claim deployment.
+
+## Target contract
+When metadata exists, the generator requires full target projection and aligns declared field order. Use target_partition only with an explicit source_partition; missing partition metadata is unverified. Inspect type evidence and sourceProjectionSql; never infer casts or replace the user's grain.

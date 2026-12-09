@@ -13,3 +13,5 @@ Good: Compare key counts, nulls and valid code domains on documented fields.
 Bad: Assume every table has an 'id' primary key or a known valid range.
 ## Forbidden
 No production execution, destructive DML or fictional test outcomes.
+
+For period-scoped reconciliation supply an explicit governed period_field. All checks share the same scheduling parameter. A row count, uniqueness or NULL check is a draft, not an observed result.

@@ -370,27 +370,29 @@ class Agent3Core:
 
     def generate_ddl(self, authz: AuthzContext, table: str,
                      columns: list[dict[str, Any]], comment: str = "",
-                     partition_key: str | None = None) -> dict[str, Any]:
+                     partition_key: str | None = None, grain_keys: list[str] | None = None) -> dict[str, Any]:
         _ = authz
-        return dw.generate_ddl(table, columns, comment=comment, partition_key=partition_key)
+        return dw.generate_ddl(table, columns, comment=comment, partition_key=partition_key, grain_keys=grain_keys)
 
     def generate_etl(self, authz: AuthzContext, source_table: str,
                      target_table: str, mappings: list[dict[str, str]],
-                     source_partition: str | None = None) -> dict[str, Any]:
+                     source_partition: str | None = None, target_partition: str | None = None) -> dict[str, Any]:
         table = self.metadata.get_table(authz, source_table)
         if table is None:
             raise ValueError("Source table not found in governed metadata")
-        return dw.generate_etl(table.full_name, target_table, mappings, table.column_names,
-                               source_partition=source_partition)
+        target = self.metadata.get_table(authz, target_table)
+        return dw.generate_etl(table.full_name, target.full_name if target else target_table,
+                               mappings, table.column_names, source_partition=source_partition,
+                               target_partition=target_partition, source_metadata=table, target_metadata=target)
 
     def generate_dq_checks(self, authz: AuthzContext, table_name: str,
                            required_columns: list[str] | None = None,
-                           unique_keys: list[str] | None = None) -> dict[str, Any]:
+                           unique_keys: list[str] | None = None, period_field: str | None = None) -> dict[str, Any]:
         table = self.metadata.get_table(authz, table_name)
         if table is None:
             raise ValueError("Table not found in governed metadata")
         return dw.generate_dq_checks(table.full_name, table.column_names,
-                                     required_columns=required_columns, unique_keys=unique_keys)
+                                     required_columns=required_columns, unique_keys=unique_keys, period_field=period_field)
 
     def submit_ddl(self, authz: AuthzContext, ddl: str) -> dict[str, Any]:
         _ = authz, ddl
