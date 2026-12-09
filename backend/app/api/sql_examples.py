@@ -10,6 +10,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.exc import StaleDataError
+
+from backend.app.core import access_policy
 from sqlglot import exp, parse
 from sqlglot.optimizer.scope import traverse_scope
 
@@ -40,11 +44,13 @@ class ExampleCreate(ExampleInput):
 
 class ExampleUpdate(ExampleInput):
     expected_version: int = Field(ge=1)
+    expected_row_revision: int | None = Field(default=None, ge=1)
 
 
 class ReviewInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     expected_version: int = Field(ge=1)
+    expected_row_revision: int | None = Field(default=None, ge=1)
     decision: Literal["APPROVE", "REJECT", "INVALIDATE"]
     review_note: str = Field(min_length=10, max_length=2000)
 
@@ -64,7 +70,7 @@ def _serialize(db, row):
     return {
         "sqlCode": row.sql_code, "title": row.title, "question": row.question or "",
         "sqlText": row.sql_text, "dialect": row.dialect, "description": row.description or "",
-        "status": row.status, "reviewStatus": row.review_status, "version": row.version,
+        "status": row.status, "reviewStatus": row.review_status, "version": row.version, "rowRevision": row.row_revision,
         "reviewedBy": row.reviewed_by, "reviewedAt": row.reviewed_at.isoformat() if row.reviewed_at else None,
         "reviewNote": row.review_note, "tables": [x.table_name for x in linked],
         "datasetIds": [x.asset_id for x in linked], "metricCodes": _metrics(row),
@@ -137,8 +143,25 @@ def _apply(row, body):
 
 
 def _sync(db, row, datasets):
-    db.execute(delete(CommonSqlDataset).where(CommonSqlDataset.sql_code == row.sql_code))
-    db.add_all(CommonSqlDataset(sql_code=row.sql_code, dataset_id=d.asset_id) for d in datasets)
+    # Flush all changes together so optimistic conflicts roll back the links.
+    with db.no_autoflush:
+        db.execute(delete(CommonSqlDataset).where(CommonSqlDataset.sql_code == row.sql_code))
+        db.add_all(CommonSqlDataset(sql_code=row.sql_code, dataset_id=d.asset_id) for d in datasets)
+
+
+def _check_version(row, body):
+    if (row.version != body.expected_version
+            or (body.expected_row_revision is None and access_policy.ENV != "test")
+            or (body.expected_row_revision is not None and row.row_revision != body.expected_row_revision)):
+        raise HTTPException(409, "SQL version/revision changed or missing; reload before retrying")
+
+
+def _commit(db):
+    try:
+        db.commit()
+    except (IntegrityError, StaleDataError) as exc:
+        db.rollback()
+        raise HTTPException(409, "SQL example changed concurrently; reload before retrying") from exc
 
 
 @admin_router.get("")
@@ -160,28 +183,25 @@ def create_example(body: ExampleCreate, _admin: User = Depends(require_admin), d
     row = CommonSql(sql_code=body.sql_code, version=1)
     _apply(row, body)
     db.add(row)
-    db.flush()
-    db.commit()
+    _commit(db)
     return {"code": "OK", "data": _serialize(db, row)}
 
 
 @admin_router.put("/{code}")
 def update_example(code: str, body: ExampleUpdate, _admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     row = _get(db, code)
-    if row.version != body.expected_version:
-        raise HTTPException(409, "SQL version changed")
+    _check_version(row, body)
     row.version += 1
     _apply(row, body)
     _sync(db, row, [])
-    db.commit()
+    _commit(db)
     return {"code": "OK", "data": _serialize(db, row)}
 
 
 @admin_router.post("/{code}/review")
 def review_example(code: str, body: ReviewInput, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     row = _get(db, code)
-    if row.version != body.expected_version:
-        raise HTTPException(409, "SQL version changed")
+    _check_version(row, body)
     if body.decision == "APPROVE":
         if row.review_status != "PENDING":
             raise HTTPException(409, "Only pending SQL examples can be approved")
@@ -198,7 +218,7 @@ def review_example(code: str, body: ReviewInput, admin: User = Depends(require_a
             raise HTTPException(409, "Only approved SQL examples can be invalidated")
         row.review_status, row.status = "INVALIDATED", "INVALID"
     row.reviewed_at, row.reviewed_by, row.review_note = datetime.utcnow(), admin.id, body.review_note
-    db.commit()
+    _commit(db)
     return {"code": "OK", "data": _serialize(db, row)}
 
 

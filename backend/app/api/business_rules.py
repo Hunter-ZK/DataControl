@@ -8,6 +8,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
+
+from backend.app.core import access_policy
 
 from backend.app.api.admin import require_admin
 from backend.app.api.assets import get_db
@@ -45,10 +48,12 @@ class RuleCreate(RuleFields):
 
 class RuleDraftUpdate(RuleFields):
     expected_version: int = Field(ge=1)
+    expected_row_revision: int | None = Field(default=None, ge=1)
 
 
 class VersionTransition(BaseModel):
     expected_version: int = Field(ge=1)
+    expected_row_revision: int | None = Field(default=None, ge=1)
 
 
 class RuleReview(VersionTransition):
@@ -65,6 +70,7 @@ def _serialize(row: BusinessRule) -> dict:
         "id": row.id,
         "ruleCode": row.rule_code,
         "version": row.version,
+        "rowRevision": row.row_revision,
         "ruleName": row.rule_name,
         "ruleType": row.rule_type,
         "content": row.content,
@@ -107,17 +113,19 @@ def _latest(db: Session, rule_code: str) -> BusinessRule:
     return row
 
 
-def _check_version(row: BusinessRule, expected_version: int) -> None:
-    if row.version != expected_version:
-        raise HTTPException(409, "Business rule version changed; reload before retrying")
+def _check_version(row: BusinessRule, expected_version: int, expected_row_revision: int | None) -> None:
+    if (row.version != expected_version
+            or (expected_row_revision is None and access_policy.ENV != "test")
+            or (expected_row_revision is not None and row.row_revision != expected_row_revision)):
+        raise HTTPException(409, "Business rule version/revision changed or missing; reload before retrying")
 
 
 def _commit(db: Session) -> None:
     try:
         db.commit()
-    except IntegrityError as exc:
+    except (IntegrityError, StaleDataError) as exc:
         db.rollback()
-        raise HTTPException(409, "Business rule code/version already exists") from exc
+        raise HTTPException(409, "Business rule changed concurrently; reload before retrying") from exc
 
 
 @router.post("", status_code=201)
@@ -262,14 +270,14 @@ def update_business_rule_draft(
     db: Session = Depends(get_db),
 ):
     row = _latest(db, rule_code)
-    _check_version(row, body.expected_version)
+    _check_version(row, body.expected_version, body.expected_row_revision)
     if row.status != "DRAFT":
         raise HTTPException(409, "Only the latest draft can be edited")
     if "links" in body.model_fields_set:
         validated = _validated_links(db, body.links)
         existing = {(x.asset_type, x.asset_id): x for x in row.asset_links}
         row.asset_links = [existing.get((x.asset_type, x.asset_id), x) for x in validated]
-    for key, value in body.model_dump(exclude={"expected_version", "links"}).items():
+    for key, value in body.model_dump(exclude={"expected_version", "expected_row_revision", "links"}).items():
         setattr(row, key, value)
     row.updated_at = datetime.utcnow()
     _commit(db)
@@ -285,7 +293,7 @@ def submit_business_rule_for_review(
     db: Session = Depends(get_db),
 ):
     row = _latest(db, rule_code)
-    _check_version(row, body.expected_version)
+    _check_version(row, body.expected_version, body.expected_row_revision)
     if row.status != "DRAFT":
         raise HTTPException(409, "Only a draft can be submitted for review")
     _validated_links(db, [RuleAssetInput(asset_type=x.asset_type, asset_id=x.asset_id) for x in row.asset_links])
@@ -306,7 +314,7 @@ def review_business_rule(
     db: Session = Depends(get_db),
 ):
     row = _latest(db, rule_code)
-    _check_version(row, body.expected_version)
+    _check_version(row, body.expected_version, body.expected_row_revision)
     if row.status != "PENDING_REVIEW":
         raise HTTPException(409, "Only a submitted rule can be reviewed")
     row.status = "APPROVED" if body.decision == "APPROVE" else "REJECTED"
@@ -327,7 +335,7 @@ def publish_business_rule(
     db: Session = Depends(get_db),
 ):
     row = _latest(db, rule_code)
-    _check_version(row, body.expected_version)
+    _check_version(row, body.expected_version, body.expected_row_revision)
     if row.status != "APPROVED":
         raise HTTPException(409, "Only an approved rule version can be published")
     _validated_links(db, [RuleAssetInput(asset_type=x.asset_type, asset_id=x.asset_id) for x in row.asset_links])

@@ -87,6 +87,8 @@ class ChangeLog(Base):
 
 class CommonSql(Base):
     __tablename__ = "ast_common_sql"
+    row_revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    __mapper_args__ = {"version_id_col": row_revision}
     sql_code: Mapped[str] = mapped_column(String(64), primary_key=True)
     title: Mapped[str] = mapped_column(String(200))
     question: Mapped[str | None] = mapped_column(String(1000))
@@ -245,6 +247,8 @@ class BusinessRule(Base):
     """One immutable business-rule version in the draft/review/publish lifecycle."""
 
     __tablename__ = "biz_business_rule"
+    row_revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    __mapper_args__ = {"version_id_col": row_revision}
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     rule_code: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False)

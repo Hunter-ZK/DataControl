@@ -596,7 +596,7 @@ export interface AdminMetadataOverview {
 
 export interface RuleLink { assetType: string; assetId: string }
 export interface BusinessRule {
-  id: number; ruleCode: string; ruleName: string; ruleType: string; version: number
+  id: number; ruleCode: string; ruleName: string; ruleType: string; version: number; rowRevision?: number
   content: string; keywords: string; scope: string; sourceRef: string | null; ownerDept: string | null
   status: string; links: RuleLink[]; reviewNote: string | null
   reviewedBy: number | null; publishedBy: number | null; publishedAt: string | null
@@ -611,25 +611,25 @@ export const businessRuleApi = {
   detail: (code: string) => get<{latestVersion: number; versions: BusinessRule[]}>(rulePath(code)),
   create: (body: RuleInput & {rule_code: string}) => post<BusinessRule>('/admin/business-rules', body),
   draft: (code: string) => post<BusinessRule>(rulePath(code) + '/draft'),
-  save: async (code: string, body: RuleInput & {expected_version: number}) =>
+  save: async (code: string, body: RuleInput & {expected_version: number; expected_row_revision?: number}) =>
     (await http.put<{code: string; data: BusinessRule}>(rulePath(code) + '/draft', body)).data.data,
-  submit: (code: string, version: number) => post<BusinessRule>(rulePath(code) + '/submit-review', {expected_version: version}),
-  review: (code: string, version: number, decision: 'APPROVE' | 'REJECT', note: string) =>
-    post<BusinessRule>(rulePath(code) + '/review', {expected_version: version, decision, review_note: note}),
-  publish: (code: string, version: number) => post<BusinessRule>(rulePath(code) + '/publish', {expected_version: version}),
+  submit: (code: string, version: number, revision?: number) => post<BusinessRule>(rulePath(code) + '/submit-review', {expected_version: version, expected_row_revision: revision}),
+  review: (code: string, version: number, decision: 'APPROVE' | 'REJECT', note: string, revision?: number) =>
+    post<BusinessRule>(rulePath(code) + '/review', {expected_version: version, expected_row_revision: revision, decision, review_note: note}),
+  publish: (code: string, version: number, revision?: number) => post<BusinessRule>(rulePath(code) + '/publish', {expected_version: version, expected_row_revision: revision}),
 }
 
 export interface SqlExample {
   sqlCode:string; title:string; question:string; sqlText:string; dialect:string; description:string
-  status:string; reviewStatus:string; version:number; reviewedAt:string|null; reviewNote:string|null
+  status:string; reviewStatus:string; version:number; rowRevision?:number; reviewedAt:string|null; reviewNote:string|null
   tables:string[]; datasetIds:string[]; metricCodes:string[]
 }
 export interface SqlExampleInput {title:string; question:string; sql_text:string; dialect:string; description:string; metric_codes:string[]}
 export const sqlExampleApi = {
   list:(q:string,offset:number)=>get<{items:SqlExample[];total:number}>('/admin/sql-examples',{params:{q,offset,limit:50}}),
   create:(body:SqlExampleInput & {sql_code:string})=>post<SqlExample>('/admin/sql-examples',body),
-  save:async(code:string,body:SqlExampleInput & {expected_version:number})=>(await http.put<{code:string;data:SqlExample}>('/admin/sql-examples/'+encodeURIComponent(code),body)).data.data,
-  review:(code:string,version:number,decision:'APPROVE'|'REJECT'|'INVALIDATE',note:string)=>post<SqlExample>('/admin/sql-examples/'+encodeURIComponent(code)+'/review',{expected_version:version,decision,review_note:note}),
+  save:async(code:string,body:SqlExampleInput & {expected_version:number; expected_row_revision?:number})=>(await http.put<{code:string;data:SqlExample}>('/admin/sql-examples/'+encodeURIComponent(code),body)).data.data,
+  review:(code:string,version:number,decision:'APPROVE'|'REJECT'|'INVALIDATE',note:string,revision?:number)=>post<SqlExample>('/admin/sql-examples/'+encodeURIComponent(code)+'/review',{expected_version:version,expected_row_revision:revision,decision,review_note:note}),
 }
 
 export const adminApi = {

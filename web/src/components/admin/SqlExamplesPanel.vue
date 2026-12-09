@@ -53,8 +53,8 @@ function newItem(){if(saved.value&&!discard())return;current.value=null;code.val
 async function load(){const result=await sqlExampleApi.list(query.value,offset.value);items.value=result.items;total.value=result.total}
 function search(){offset.value=0;void run(load)}
 function page(d:number){offset.value=Math.max(0,offset.value+d*50);void run(load)}
-function save(){void run(async()=>{const data=payload();const v=current.value?await sqlExampleApi.save(current.value.sqlCode,{...data,expected_version:current.value.version}):await sqlExampleApi.create({...data,sql_code:code.value.trim()});show(v);await load()})}
-function review(decision:'APPROVE'|'REJECT'|'INVALIDATE'){const v=current.value;if(!v||dirty.value)return;void run(async()=>{show(await sqlExampleApi.review(v.sqlCode,v.version,decision,note.value.trim()));await load()})}
+function save(){void run(async()=>{const data=payload();const v=current.value?await sqlExampleApi.save(current.value.sqlCode,{...data,expected_version:current.value.version,expected_row_revision:current.value.rowRevision}):await sqlExampleApi.create({...data,sql_code:code.value.trim()});show(v);await load()})}
+function review(decision:'APPROVE'|'REJECT'|'INVALIDATE'){const v=current.value;if(!v||dirty.value)return;void run(async()=>{show(await sqlExampleApi.review(v.sqlCode,v.version,decision,note.value.trim(),v.rowRevision));await load()})}
 onMounted(()=>{newItem();void run(load)})
 </script>
 <style scoped>
