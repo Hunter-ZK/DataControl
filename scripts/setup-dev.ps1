@@ -30,26 +30,8 @@ if($LASTEXITCODE -ne 0){throw "pip upgrade failed"}
 if($LASTEXITCODE -ne 0){throw "Portal Python dependencies failed"}
 & $python -m alembic upgrade head
 if($LASTEXITCODE -ne 0){throw "Alembic migration failed"}
-& $python samples\generate_demo_data.py
-if($LASTEXITCODE -ne 0){throw "generate_demo_data failed"}
-& $python samples\enrich_p1_data.py
-if($LASTEXITCODE -ne 0){throw "enrich_p1_data failed"}
-& $python samples\enrich_p3_reference.py
-if($LASTEXITCODE -ne 0){throw "enrich_p3_reference failed"}
-& $python samples\enrich_p2_realistic_corpus.py
-if($LASTEXITCODE -ne 0){throw "enrich_p2_realistic_corpus failed"}
-& $python samples\enrich_next_p1_lineage.py
-if($LASTEXITCODE -ne 0){throw "enrich_next_p1_lineage failed"}
-& $python samples\enrich_next_p2_semantics.py
-if($LASTEXITCODE -ne 0){throw "enrich_next_p2_semantics failed"}
-& $python samples\rebuild_search_index.py
-if($LASTEXITCODE -ne 0){throw "rebuild_search_index failed"}
-& $python samples\generate_p2_question_bank.py
-if($LASTEXITCODE -ne 0){throw "generate_p2_question_bank failed"}
-& $python samples\generate_p3_question_bank.py
-if($LASTEXITCODE -ne 0){throw "generate_p3_question_bank failed"}
-& $python samples\validate_p2_corpus_quality.py
-if($LASTEXITCODE -ne 0){throw "validate_p2_corpus_quality failed"}
+& $python scripts\initialize_demo.py
+if($LASTEXITCODE -ne 0){throw "Safe synthetic initialization failed"}
 
 Push-Location web
 try{
@@ -58,11 +40,8 @@ try{
 }finally{Pop-Location}
 
 New-Item -ItemType Directory -Force -Path ".local" | Out-Null
-Set-Content -Path ".local\portal-setup-ready.txt" -Value "Portal + sample data + frontend ready" -Encoding UTF8
+Set-Content -Path ".local\portal-setup-ready.txt" -Value "Portal + frontend ready; existing application data preserved" -Encoding UTF8
 if(-not $SkipAgent){ & .\scripts\setup-agent.ps1 }
 Write-Host ("Setup complete. Python: " + (& $python --version))
-Write-Host "P2 realistic corpus: READY"
-Write-Host "P2 question bank: .local\p2-question-bank.json"
-Write-Host "P2 corpus quality gate: PASSED"
-Write-Host "P3 compatibility question bank: .local\p3-question-bank.json"
+Write-Host "Existing data preserved; synthetic corpus initialized only if empty."
 Write-Host "Run .\start.bat"

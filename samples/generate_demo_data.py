@@ -8,8 +8,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from sqlalchemy import delete
-
 from backend.app.db.models import Base, Catalog, CodeTable, CodeValue, Column, Dataset, Metric, TableLineage
 from backend.app.db.session import SessionLocal, engine
 from backend.app.search.engine import SearchEngine
@@ -189,10 +187,14 @@ def build_noise_spec(num: int):
 
 
 def main() -> None:
+    from scripts.initialize_demo import require_local_seed_environment, database_is_empty
+    require_local_seed_environment()
     Base.metadata.create_all(engine)
+    if not database_is_empty():
+        raise RuntimeError("Refusing to overwrite a populated application database")
     with SessionLocal() as db:
-        for model in [TableLineage, Column, Metric, CodeValue, CodeTable, Dataset, Catalog]:
-            db.execute(delete(model))
+        # No destructive reset. Concurrent or partial initialization must fail on
+        # existing unique keys instead of deleting someone else's metadata.
 
         for code, name in CATALOGS:
             db.add(Catalog(catalog_code=code, parent_code=None, catalog_name=name, description=f"{name}主题资产目录"))

@@ -20,3 +20,11 @@ dist/
 .local/*-setup-ready.txt
 .local/agent-setup.lock
 .local/npm-*.log
+
+# All runtime data, generated profiles, session traces, backups and reports.
+.local/
+*.env.local
+.env.*
+!.env.example
+web/test-results/
+web/playwright-report/
