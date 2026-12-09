@@ -21,7 +21,7 @@ def test_default_api_denies_anonymous_and_service_cannot_impersonate(monkeypatch
     assert login.status_code == 200
     user = {"Authorization": "Bearer " + login.json()["data"]["accessToken"]}
     assert client.get("/api/v1/tables", headers=user).status_code == 200
-    assert client.get("/api/v1/admin/metadata/overview", headers=user).status_code == 403
+    assert client.get("/api/v1/admin/metadata/overview", headers=user).status_code == 401
     monkeypatch.delenv("DATACONTROL_ALLOW_EXTERNAL_TEST", raising=False)
     assert client.post("/api/v1/agent/query", headers=user, json={"question":"test","modelMode":"deepseek"}).status_code == 403
 

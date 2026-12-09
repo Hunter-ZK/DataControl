@@ -6,11 +6,14 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from backend.app.api.assets import get_db
+from backend.app.api.admin import require_admin
 from backend.app.search.service import SearchService
 
 router = APIRouter(prefix="/api/v1/search", tags=["search"])
+admin_search_router = APIRouter(prefix="/api/v1/admin", tags=["admin-search"], dependencies=[Depends(require_admin)])
 
 
+@admin_search_router.get("/asset-search")
 @router.get("")
 def search(
     q: str = Query(min_length=1, max_length=500),

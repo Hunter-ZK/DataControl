@@ -12,8 +12,10 @@ from backend.app.core import auth_sessions, browser_security
 from backend.app.core.security import TOKEN_TTL_SECONDS
 from backend.app.core import access_policy, login_throttle, shared_login_limit, account_management
 from backend.app.db.models import User
+from backend.app.core.permissions import allowed
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
+admin_auth_router = APIRouter(prefix="/api/v1/admin/auth", tags=["admin-auth"])
 # Equalize the expensive password check for missing and existing accounts.
 _DUMMY_HASH = hash_password("not-an-account-password")
 
@@ -31,12 +33,16 @@ def _bearer_token(authorization: str | None) -> str | None:
     return token if scheme.lower() == "bearer" and token else None
 
 
-def resolve_user(authorization, cookie, db):
+def resolve_user(authorization, cookie, db, *, audience="portal"):
     # Explicit Authorization takes precedence; a malformed bearer never falls back.
     token = _bearer_token(authorization) if authorization else cookie
     digest = auth_sessions.token_digest(token)
+    if digest and auth_sessions.token_audience(token) != audience:
+        return None
     user = auth_sessions.live_user(db, digest)
     if user is not None:
+        if audience == "admin" and not allowed(user.role, "admin:access"):
+            return None
         # Internal request context, never accepted from client JSON.
         user._auth_session_digest = digest
         return user
@@ -52,7 +58,9 @@ def resolve_user(authorization, cookie, db):
 
 def get_optional_user(request: Request, authorization: str | None = Header(default=None),
                       db: Session = Depends(get_db)) -> User | None:
-    return resolve_user(authorization, request.cookies.get(browser_security.COOKIE), db)
+    path = request.url.path
+    return resolve_user(authorization, request.cookies.get(browser_security.cookie_name(path)), db,
+                        audience="admin" if browser_security.is_admin_path(path) else "portal")
 
 
 def get_current_user(user: User | None = Depends(get_optional_user)) -> User:
@@ -63,6 +71,17 @@ def get_current_user(user: User | None = Depends(get_optional_user)) -> User:
 
 @router.post("/login")
 def login(body: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    return _login(body, request, response, db, audience="portal")
+
+
+@admin_auth_router.post("/login")
+def admin_login(body: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    if body.transport != "cookie":
+        raise HTTPException(422, "Admin login requires a browser session")
+    return _login(body, request, response, db, audience="admin")
+
+
+def _login(body, request, response, db, *, audience):
     if body.transport == "cookie" and not browser_security.browser_write_allowed(request):
         raise HTTPException(403, "Browser origin or client header rejected")
     if access_policy.ENV != "test":
@@ -73,19 +92,21 @@ def login(body: LoginRequest, request: Request, response: Response, db: Session 
     valid = verify_password(body.password, (user.password_hash if user and user.password_hash else _DUMMY_HASH))
     if user is None or user.status != "ENABLED" or not user.password_hash or not valid:
         raise HTTPException(status_code=401, detail="Invalid username or password")
+    if audience == "admin" and not allowed(user.role, "admin:access"):
+        raise HTTPException(403, "Management access denied")
     # Lock the observed account credential in the same transaction as session creation.
     # A concurrent password reset or disable cannot mint a new session from the old password.
     observed = user.password_hash
     upgraded = hash_password(body.password) if password_needs_upgrade(observed) else observed
     if db.execute(update(User).where(User.id == user.id, User.password_hash == observed,
-                  User.status == "ENABLED").values(password_hash=upgraded)
+                  User.status == "ENABLED", User.role == user.role).values(password_hash=upgraded)
                   .execution_options(synchronize_session=False)).rowcount != 1:
         db.rollback()
         raise HTTPException(401, "Invalid username or password")
-    token = auth_sessions.issue(db, user)
+    token = auth_sessions.issue(db, user, audience=audience)
     if body.transport == "cookie":
-        response.set_cookie(browser_security.COOKIE, token, httponly=True, samesite="strict",
-                            secure=request.url.scheme == "https", max_age=TOKEN_TTL_SECONDS, path="/api")
+        response.set_cookie(browser_security.ADMIN_COOKIE if audience == "admin" else browser_security.COOKIE, token, httponly=True, samesite="strict",
+                            secure=request.url.scheme == "https", max_age=TOKEN_TTL_SECONDS, path=browser_security.ADMIN_PATH if audience == "admin" else "/api")
     return {
         "code": "OK",
         "data": {
@@ -95,15 +116,18 @@ def login(body: LoginRequest, request: Request, response: Response, db: Session 
     }
 
 
+@admin_auth_router.get("/me")
 @router.get("/me")
 def me(user: User = Depends(get_current_user)):
     return {"code": "OK", "data": {"id": user.id, "username": user.username, "displayName": user.display_name, "role": user.role}}
 
 
+@admin_auth_router.post("/logout")
 @router.post("/logout")
-def logout(response: Response, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def logout(request: Request, response: Response, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     auth_sessions.revoke(db, getattr(user, "_auth_session_digest", None), user.id)
-    response.delete_cookie(browser_security.COOKIE, path="/api", httponly=True, samesite="strict")
+    admin = browser_security.is_admin_path(request.url.path)
+    response.delete_cookie(browser_security.cookie_name(request.url.path), path=browser_security.ADMIN_PATH if admin else "/api", httponly=True, samesite="strict")
     return {"code": "OK", "data": {"revoked": True}}
 
 

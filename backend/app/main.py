@@ -14,14 +14,14 @@ from backend.app.api.agent_assets import router as agent_assets_router
 from backend.app.api.business_rules import router as business_rules_router
 from backend.app.api.sql_examples import admin_router as sql_examples_admin_router, router as sql_examples_router
 from backend.app.api.assets import router as assets_router
-from backend.app.api.auth import router as auth_router, resolve_user
+from backend.app.api.auth import router as auth_router, admin_auth_router, resolve_user
 from backend.app.core import access_policy, browser_security
 from backend.app.db.session import SessionLocal
 from backend.app.api.details import router as details_router
 from backend.app.api.naming_workbench import router as naming_router
 from backend.app.api.reference import router as reference_router
 from backend.app.api.relations import router as relations_router
-from backend.app.api.search import router as search_router
+from backend.app.api.search import router as search_router, admin_search_router
 from backend.app.api.semantic import router as semantic_router
 from backend.app.core.config import MODEL_NAME, MODEL_PROVIDER, ROOT
 from backend.app.db.application_models import AuditLog, SearchHistory, AgentConversation, AgentTurn, AgentToolEvent, AgentDebugEvent, NamingRun  # noqa: F401
@@ -41,15 +41,16 @@ app = FastAPI(title="DataControl API", version="0.5.0-p2", lifespan=lifespan,
               redoc_url=None, openapi_url="/openapi.json" if access_policy.ENV == "test" else None)
 
 
-def _authenticated(authorization, cookie):
+def _authenticated(authorization, cookie, audience):
     with SessionLocal() as db:
-        return resolve_user(authorization, cookie, db) is not None
+        return resolve_user(authorization, cookie, db, audience=audience) is not None
 
 
 @app.middleware("http")
 async def access_boundary(request: Request, call_next):
     path = request.url.path
-    cookie = request.cookies.get(browser_security.COOKIE)
+    admin = browser_security.is_admin_path(path)
+    cookie = request.cookies.get(browser_security.cookie_name(path))
     authorization = request.headers.get("Authorization")
     if (path.startswith("/api/") and cookie and not authorization
             and request.method not in browser_security.SAFE_METHODS
@@ -57,11 +58,11 @@ async def access_boundary(request: Request, call_next):
         return JSONResponse({"detail":"Browser origin or client header rejected"}, status_code=403,
                             headers={"Cache-Control":"no-store"})
     if access_policy.ENV != "test" and (path == "/api" or path.startswith("/api/")):
-        if not (request.method == "POST" and path == "/api/v1/auth/login"):
+        if not (request.method == "POST" and path in {"/api/v1/auth/login", "/api/v1/admin/auth/login"}):
             credential = request.headers.get("X-DataControl-Service")
             service = (access_policy.is_metadata_service(request.method, path, credential)
                        or access_policy.is_grant_verifier(request.method, path, credential))
-            if not service and not await run_in_threadpool(_authenticated, authorization, cookie):
+            if not service and not await run_in_threadpool(_authenticated, authorization, cookie, "admin" if admin else "portal"):
                 return JSONResponse({"detail": "Authentication required"}, status_code=401,
                                     headers={"Cache-Control": "no-store", "WWW-Authenticate": "Bearer"})
     response = await call_next(request)
@@ -73,11 +74,13 @@ async def access_boundary(request: Request, call_next):
     return response
 
 app.include_router(auth_router)
+app.include_router(admin_auth_router)
 app.include_router(assets_router)
 app.include_router(details_router)
 app.include_router(naming_router)
 app.include_router(reference_router)
 app.include_router(search_router)
+app.include_router(admin_search_router)
 app.include_router(relations_router)
 app.include_router(semantic_router)
 app.include_router(agent_router)

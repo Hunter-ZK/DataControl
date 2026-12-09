@@ -2,10 +2,21 @@
 from urllib.parse import urlsplit
 
 COOKIE = "dc_session"
+ADMIN_COOKIE = "dc_admin_session"
+ADMIN_PATH = "/api/v1/admin"
+
+
+def is_admin_path(path):
+    return path == ADMIN_PATH or path.startswith(ADMIN_PATH + "/") or path == "/api/v1/activity/audit"
+
+
+def cookie_name(path):
+    return ADMIN_COOKIE if is_admin_path(path) else COOKIE
+
 CLIENT_HEADER = "X-DataControl-Client"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
-LOCAL_PORTS = {8000, 5173}
+LOCAL_PORTS = {8000, 5173, 5174}
 
 
 def trusted_origin(request):

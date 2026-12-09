@@ -16,8 +16,22 @@ def now():
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+PORTAL_PREFIX = "dc_session_"
+ADMIN_PREFIX = "dc_admin_session_"
+
+
+def token_audience(token):
+    if not isinstance(token, str):
+        return None
+    if token.startswith(ADMIN_PREFIX):
+        return "admin"
+    if token.startswith(PORTAL_PREFIX):
+        return "portal"
+    return None
+
+
 def token_digest(token):
-    if not isinstance(token, str) or not token.startswith("dc_session_") or not 50 <= len(token) <= 128:
+    if not isinstance(token, str) or token_audience(token) is None or not 50 <= len(token) <= 128:
         return None
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -32,13 +46,15 @@ def live_user(db, digest):
     return user if user is not None and user.status == "ENABLED" else None
 
 
-def issue(db, user):
+def issue(db, user, *, audience="portal"):
+    if audience not in {"portal", "admin"}:
+        raise ValueError("Unknown session audience")
     stamp = now()
-    token = "dc_session_" + secrets.token_urlsafe(48)
+    token = (ADMIN_PREFIX if audience == "admin" else PORTAL_PREFIX) + secrets.token_urlsafe(48)
     db.execute(delete(AuthSession).where(AuthSession.expires_at < stamp - timedelta(days=7)))
     db.add(AuthSession(token_sha256=token_digest(token), user_id=user.id,
                        created_at=stamp, expires_at=stamp + timedelta(seconds=TOKEN_TTL_SECONDS)))
-    db.add(AuditLog(user_id=user.id, action="AUTH_LOGIN", target_type="SESSION"))
+    db.add(AuditLog(user_id=user.id, action="AUTH_ADMIN_LOGIN" if audience == "admin" else "AUTH_LOGIN", target_type="SESSION"))
     db.commit()
     return token
 
