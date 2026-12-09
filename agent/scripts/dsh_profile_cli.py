@@ -36,7 +36,8 @@ def main() -> int:
         package_json = Path(options.executable).parent.parent / "@deepseek-ai" / "dsh" / "package.json"
         try:
             pkg = json.loads(package_json.read_text(encoding="utf-8"))
-            if pkg.get("version") != "0.2.1-rc.3":
+            expected = json.loads((Path(__file__).resolve().parents[1] / "dsh" / "package.json").read_text(encoding="utf-8"))["dependencies"]["@deepseek-ai/dsh"]
+            if pkg.get("version") != expected:
                 raise ValueError(f"unexpected installed dsh version: {pkg.get('version')}")
             relative_bin = pkg["bin"]["dsh"]
             entrypoint = (package_json.parent / relative_bin).resolve()
