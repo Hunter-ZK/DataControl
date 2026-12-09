@@ -1,7 +1,11 @@
 <template>
   <el-dialog v-model="visible" title="业务任务" width="min(900px, 94vw)" append-to-body @closed="emit('close')">
     <div class="business-task-panel">
-      <p class="task-note">独立于聊天会话保存任务。仅使用本地模型和元数据工具；由独立 Worker 领取任务，成果须人工确认，不执行生产 SQL。</p>
+      <p class="task-note">独立于聊天会话保存任务。仅使用本地模型和元数据工具；由独立 Worker 领取任务（未启动时保持待领取），成果须人工确认，不执行生产 SQL。</p>
+      <el-radio-group v-model="taskType" :disabled="busy" aria-label="业务任务类型">
+        <el-radio-button value="extraction">数据提取专项</el-radio-button>
+        <el-radio-button value="general">通用业务任务</el-radio-button>
+      </el-radio-group>
       <div class="create-line">
         <el-input v-model="question" type="textarea" :rows="2" maxlength="4000" placeholder="描述需要完成的数据提取或数仓开发任务"/>
         <el-button type="primary" :loading="busy" :disabled="question.trim().length<2" @click="create">加入队列</el-button>
@@ -15,14 +19,31 @@
         <p v-if="!rows.length&&!busy">暂无业务任务。</p>
       </div>
       <section v-if="selected" class="task-detail">
-        <div class="task-heading"><b>{{labels[selected.status]}} · 尝试 {{selected.attempt}} / {{selected.maxAttempts}}</b><span>版本 {{selected.version}}</span></div>
+        <div class="task-heading"><b>{{labels[selected.status]}} · 尝试 {{selected.attempt}} / {{selected.maxAttempts}}</b><span>版本 {{selected.version}} · {{selected.taskType==='extraction'?'数据提取专项':'通用任务'}}</span></div>
         <p>{{selected.question}}</p>
         <p v-if="selected.error" class="task-error">{{selected.error}}</p>
+        <div v-if="selected.plan" class="task-plan">
+          <b>阶段计划 · 修订 {{selected.planRevision}}</b>
+          <div v-for="stage in selected.plan.stages" :key="stage.id" class="task-stage">
+            <span>{{stage.title}}</span><b>{{stage.status==='saved'?'成果已保存':'尚未完成'}}</b>
+          </div>
+          <small>执行异常重试时保留已保存阶段；人工确认或修订后建立新的计划版本。</small>
+        </div>
         <template v-if="artifact">
           <label>成果版本</label>
           <el-select v-model="artifactId" style="width:100%">
             <el-option v-for="a in selected.artifacts" :key="a.id" :value="a.id" :label="'第 '+a.attempt+' 次尝试 · '+a.sha256.slice(0,12)"/>
           </el-select>
+          <div v-if="artifact.result.deliverable" class="task-plan">
+            <b>综合交付包 · 计划修订 {{artifact.result.deliverable.planRevision}}</b>
+            <details v-for="section in artifact.result.deliverable.sections" :key="section.stage" class="task-section">
+              <summary>{{stageLabels[section.stage] || section.stage}} · {{section.sha256.slice(0,12)}}</summary>
+              <AgentMarkdown :text="section.result.answer || '无回答'"/>
+              <details v-if="section.result.evidence"><summary>来源证据</summary><pre>{{JSON.stringify(section.result.evidence,null,2)}}</pre></details>
+            </details>
+            <p :class="{'task-error':!artifact.result.deliverable.validation.complete}">{{artifact.result.deliverable.validation.complete?'阶段及静态校验证据齐备，待人工核对业务正确性':'交付证据不完整，不能审核完成'}}</p>
+            <p v-for="issue in artifact.result.deliverable.validation.issues" :key="issue" class="task-error">{{issue}}</p>
+          </div>
           <div class="task-artifact">
             <AgentMarkdown :text="artifact.result.answer || '无回答'"/>
             <p v-if="artifact.result.sql"><b>SQL 草案 · {{artifact.result.validationState || '未验证'}}</b></p>
@@ -39,7 +60,7 @@
           <div class="task-actions">
             <el-button v-if="selected.status==='waiting_input'" type="primary" :disabled="!canDecide" @click="decide('clarify')">确认口径并重新排队</el-button>
             <el-button v-if="selected.status==='waiting_review'" :disabled="!canDecide" @click="decide('revise')">退回修订</el-button>
-            <el-button v-if="selected.status==='waiting_review'" type="primary" :disabled="!canDecide" @click="decide('approve')">人工审核通过</el-button>
+            <el-button v-if="selected.status==='waiting_review'" type="primary" :disabled="!canDecide||!canApprove" @click="decide('approve')">人工审核通过</el-button>
             <el-button :disabled="busy||!note.trim()" @click="decide('cancel')">取消任务</el-button>
           </div>
           <small>审核通过不等于真实业务结果已经验证，也不会授权执行 SQL。</small>
@@ -50,17 +71,20 @@
 </template>
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { businessTaskApi, type BusinessTask, type BusinessTaskDecision } from '@/api/client'
+import { businessTaskApi, type BusinessTask, type BusinessTaskDecision, type BusinessTaskType } from '@/api/client'
 import AgentMarkdown from './AgentMarkdown.vue'
 const emit=defineEmits<{close:[]}>()
 const visible=ref(true), busy=ref(false), error=ref(''), question=ref(''), note=ref('')
+const taskType=ref<BusinessTaskType>('extraction')
+const stageLabels:Record<string,string>={scope:'需求与资产定位',design:'统计方案与字段映射',delivery:'SQL与勾稽验证'}
 const rows=ref<BusinessTask[]>([]), selected=ref<BusinessTask|null>(null), artifactId=ref('')
 const labels={queued:'待领取',running:'执行中',waiting_input:'待确认口径',waiting_review:'待人工审核',completed:'人工审核完成',failed:'失败',cancelled:'已取消'}
 const decisionLabels={clarify:'口径确认',revise:'退回修订',approve:'人工审核',cancel:'取消'}
 const artifact=computed(()=>selected.value?.artifacts?.find(a=>a.id===artifactId.value))
 const terminal=computed(()=>['completed','failed','cancelled'].includes(selected.value?.status||''))
 const canDecide=computed(()=>!busy.value&&!!note.value.trim()&&!!artifact.value&&artifact.value.attempt===selected.value?.attempt)
-let pendingKey='', pendingQuestion=''
+const canApprove=computed(()=>selected.value?.taskType!=='extraction'||artifact.value?.result.deliverable?.validation.complete===true)
+let pendingKey='', pendingQuestion='', pendingType:BusinessTaskType='general'
 function select(task:BusinessTask){
   selected.value=task
   const versions=task.artifacts||[]
@@ -80,8 +104,8 @@ async function open(id:string){await action(async()=>select(await businessTaskAp
 async function create(){
   await action(async()=>{
     const text=question.value.trim()
-    if(text!==pendingQuestion){pendingQuestion=text;pendingKey=crypto.randomUUID()}
-    select(await businessTaskApi.create(pendingKey,text));question.value='';pendingKey='';pendingQuestion=''
+    if(text!==pendingQuestion||taskType.value!==pendingType){pendingQuestion=text;pendingType=taskType.value;pendingKey=crypto.randomUUID()}
+    select(await businessTaskApi.create(pendingKey,text,taskType.value));question.value='';pendingKey='';pendingQuestion=''
     rows.value=await businessTaskApi.list()
   })
 }
@@ -102,4 +126,5 @@ onMounted(refresh)
 </script>
 <style scoped>
 .business-task-panel{display:grid;gap:12px;color:#294563}.task-note{margin:0;color:#607b9d;font-size:13px}.create-line{display:flex;gap:10px;align-items:center}.task-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.task-list{display:grid;gap:5px;max-height:190px;overflow:auto}.task-row{display:flex;justify-content:space-between;gap:12px;text-align:left;padding:10px;border:1px solid #d4e3f6;background:#f8fbff;border-radius:8px;color:#315379;cursor:pointer}.task-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.task-row b{white-space:nowrap;font-size:12px}.task-row.active{border-color:#4a85d8;background:#eef5ff}.task-detail{display:grid;gap:10px;border:1px solid #d4e3f6;border-radius:10px;padding:14px}.task-detail p{margin:0;white-space:pre-wrap}.task-artifact{background:#f7faff;padding:12px;border-radius:8px;max-height:280px;overflow:auto}.task-artifact pre{white-space:pre-wrap;overflow-wrap:anywhere}.task-decisions{display:grid;gap:5px}.task-actions{display:flex;gap:6px;flex-wrap:wrap}.task-error{color:#a33}.task-detail small{color:#7185a2}
+ .task-plan{display:grid;gap:7px;padding:10px;border:1px solid #d4e3f6;border-radius:8px;background:#f8fbff}.task-stage{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #e5eefb}.task-stage b{font-size:12px}.task-section{padding:8px;background:#fff;border:1px solid #e0eaf7;border-radius:6px}.task-section pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </style>

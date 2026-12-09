@@ -33,3 +33,24 @@ git pull --ff-only
 ## 待完成
 
 结构化多阶段计划/阶段级 checkpoint、独立持续调度与启动管理、成果完整性规则与验证 DTO、模型消融和实际模型多步任务、工具级动态身份、跨进程故障和并发实测、综合交付保留集、真正的端到端评估及 P3 Gate。当前仅应用级隔离，不宣称完整多租户或 OS 沙箱能力。
+
+
+## 第二轮：数据提取专项与阶段恢复（0013）
+
+更新后运行现有启动脚本（会迁移应用数据库），在另一个终端启动连续 Worker：
+
+~~~powershell
+.\.venv\Scripts\python.exe -m backend.app.agent.business_task_worker --serve
+~~~
+
+关闭该终端或 Ctrl+C 停止 Worker；待领取任务仍保留。模型未就绪时不领取任务。不再要求逐次手动启动 Worker，但独立 Worker 服务需显式启动；不修改既有启动器和进程管理。
+
+工作台选择「数据提取专项」，输入人工合成需求。阶段依次为需求与资产定位、统计方案与字段映射、SQL与勾稽验证。阶段内使用原 dsh multi profile，Portal 只做阶段边界调度。前两阶段须有已组装的资产上下文证据且不生成独立 SQL；最后阶段须有绑定静态验证的 query SQL。检查点事务性写入，执行故障重试时只执行缺失阶段。用户澄清或退回修订会新建计划修订，旧阶段保留不自动复用。未验证草案可以查看但不可审核完成。
+
+专项回归：
+
+~~~powershell
+.\.venv\Scripts\python.exe -m pytest -q backend/tests/test_business_tasks.py backend/tests/test_business_task_worker.py backend/tests/test_business_task_api.py backend/tests/test_task_plan.py backend/tests/test_extraction_worker.py backend/tests/test_migration_upgrade.py
+~~~
+
+合成 Gateway 仅证明编排、状态、持久化和审核约束，不证明实际 LLM 输出质量。阶段方案、字段映射和勾稽文本为模型草案；业务正确性需人工核验。当前为固定版本的顺序计划，不宣称任意 DAG 或自研 Agent Loop。

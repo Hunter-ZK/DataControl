@@ -644,18 +644,26 @@ export const activityApi = {
 
 
 export type BusinessTaskStatus = 'queued' | 'running' | 'waiting_input' | 'waiting_review' | 'completed' | 'failed' | 'cancelled'
+export type BusinessTaskType = 'general' | 'extraction'
+export interface BusinessTaskPackage {
+  planId: string; planRevision: number; lastStage?: string
+  sections: Array<{stage: string; sha256: string; result: {answer?: string; evidence?: unknown}}>
+  validation: {complete: boolean; issues: string[]; businessCorrectness: string; productionExecution: false}
+}
 export type BusinessTaskDecision = 'clarify' | 'revise' | 'approve' | 'cancel'
 export interface BusinessTask {
   id: string; question: string; status: BusinessTaskStatus; version: number
   attempt: number; maxAttempts: number; createdAt: string; updatedAt: string
+  taskType: BusinessTaskType; planRevision: number
+  plan?: {id: string; stages: Array<{id: string; title: string; dependsOn: string[]; status: 'saved' | 'pending'; attempt?: number|null; sha256?: string|null}>}
   error?: string | null; productionExecution: false
-  artifacts?: Array<{id: string; attempt: number; sha256: string; result: {answer?: string; sql?: string; validationState?: string; evidence?: unknown; clarification?: unknown}}>
+  artifacts?: Array<{id: string; attempt: number; sha256: string; result: {answer?: string; sql?: string; validationState?: string; evidence?: unknown; clarification?: unknown; deliverable?: BusinessTaskPackage}}>
   decisions?: Array<{kind: BusinessTaskDecision; note: string; artifactId?: string | null; taskVersion: number}>
 }
 export const businessTaskApi = {
   list: () => get<BusinessTask[]>('/agent/tasks'),
   detail: (id: string) => get<BusinessTask>('/agent/tasks/' + encodeURIComponent(id)),
-  create: (requestKey: string, question: string) => post<BusinessTask>('/agent/tasks', {requestKey, question}),
+  create: (requestKey: string, question: string, taskType: BusinessTaskType = 'general') => post<BusinessTask>('/agent/tasks', {requestKey, question, taskType}),
   decide: (id: string, version: number, kind: BusinessTaskDecision, note: string, artifactId?: string) =>
     post<BusinessTask>('/agent/tasks/' + encodeURIComponent(id) + '/decisions', {version, kind, note, artifactId}),
 }

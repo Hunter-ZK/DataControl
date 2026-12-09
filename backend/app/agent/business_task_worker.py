@@ -56,7 +56,10 @@ async def keep_lease(claim):
 async def run_stages(runtime, claim, confirmed, active):
     if claim["taskType"] == "general":
         active["runId"] = str(uuid4())
-        result = await consume(runtime, active["runId"], build_prompt(claim["question"], confirmed))
+        prompt = build_prompt(claim["question"], confirmed)
+        if len(prompt) > task_plan.MAX_PROMPT:
+            raise ValueError("Task context exceeds prompt budget; split task")
+        result = await consume(runtime, active["runId"], prompt)
         with SessionLocal() as db:
             tasks.publish_draft(db, claim["taskId"], claim["fence"], result)
         return "draft_saved"
