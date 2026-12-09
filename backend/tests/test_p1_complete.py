@@ -52,6 +52,11 @@ def test_activity_write_and_admin_audit():
     assert client.post("/api/v1/activity/search-history", json={"keyword": "贷款余额"}, headers=headers).status_code == 200
 
     admin_token = login("admin", "DataControlAdmin123!")
-    audit = client.get("/api/v1/activity/audit", headers={"Authorization": f"Bearer {admin_token}"})
+    assert client.get("/api/v1/admin/audit", headers={"Authorization": f"Bearer {admin_token}"}).status_code == 401
+    admin = TestClient(app, base_url="http://127.0.0.1:5174")
+    response = admin.post("/api/v1/admin/auth/login", json={"username": "admin", "password": "DataControlAdmin123!", "transport": "cookie"},
+                          headers={"Origin": "http://127.0.0.1:5174", "X-DataControl-Client": "browser"})
+    assert response.status_code == 200
+    audit = admin.get("/api/v1/admin/audit")
     assert audit.status_code == 200
     assert len(audit.json()["data"]) >= 1

@@ -13,11 +13,17 @@
     </header>
 
     <nav class="workbench-tabs" aria-label="管理员工作台模块">
+      <span class="nav-caption">Agent 管理</span>
       <button :class="{ active: tab === 'runs' }" @click="tab = 'runs'"><Activity :size="16" /> Agent 运行调试 <span>{{ runs.length }}</span></button>
       <button :class="{ active: tab === 'rules' }" @click="tab = 'rules'"><ShieldCheck :size="16" /> Prompt 与规则中心</button>
+      <span class="nav-caption">数据与知识</span>
       <button :class="{ active: tab === 'businessRules' }" @click="tab = 'businessRules'"><BookOpen :size="16" /> 业务规则</button>
       <button :class="{ active: tab === 'sqlExamples' }" @click="tab = 'sqlExamples'"><BookOpen :size="16" /> SQL 案例</button>
       <button :class="{ active: tab === 'metadata' }" @click="tab = 'metadata'"><Database :size="16" /> 元数据管理</button>
+      <template v-if="currentAdmin?.role === 'ADMIN'">
+        <span class="nav-caption">安全与运维</span>
+        <button :class="{ active: tab === 'audit' }" @click="tab = 'audit'"><FileText :size="16" /> 操作审计</button>
+      </template>
     </nav>
 
     <div v-if="pageError" class="error-banner"><AlertTriangle :size="17" />{{ pageError }}</div>
@@ -145,6 +151,7 @@
 
     <section v-else-if="tab === 'businessRules'" class="tab-panel"><BusinessRulesPanel /></section>
     <section v-else-if="tab === 'sqlExamples'" class="tab-panel"><SqlExamplesPanel /></section>
+    <section v-else-if="tab === 'audit'" class="tab-panel"><AuditPanel /></section>
     <section v-else class="tab-panel">
       <div class="section-heading"><div><h2>元数据管理</h2><p>使用真实元数据统计和完整性指标，统一进入现有的数据集、字段与语义资产模块。</p></div><button class="secondary-button" :disabled="metadataLoading" @click="loadMetadata"><RefreshCw :size="15" />刷新统计</button></div>
       <div v-if="metadataLoading" class="empty-state">正在读取元数据统计…</div>
@@ -168,6 +175,8 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import AuditPanel from '../components/AuditPanel.vue'
+import { currentAdmin } from '../session'
 import BusinessRulesPanel from '../components/BusinessRulesPanel.vue'
 import SqlExamplesPanel from '../components/SqlExamplesPanel.vue'
 import {
@@ -178,7 +187,7 @@ import {
 import { adminApi, type AdminAgentConfig, type AdminAgentRun, type AdminAgentRunDetail, type AdminAgentConfigFile, type AdminMetadataOverview, type AgentModelMode } from '@/api/client'
 
 const portalUrl = (import.meta.env.VITE_PORTAL_URL || (import.meta.env.DEV ? 'http://127.0.0.1:5173' : '')).replace(/\/$/, '')
-type Tab = 'runs' | 'rules' | 'metadata' | 'businessRules' | 'sqlExamples'
+type Tab = 'runs' | 'rules' | 'metadata' | 'businessRules' | 'sqlExamples' | 'audit'
 const tab = ref<Tab>('runs')
 const pageError = ref('')
 const runs = ref<AdminAgentRun[]>([])
@@ -423,4 +432,13 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font:11px/
 .quality-item small{font-size:10px;color:#8798af}
 @media(max-width:1100px){.run-layout,.config-layout{grid-template-columns:1fr}.run-list{max-height:430px;overflow:auto}.metadata-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.quality-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:700px){.admin-page{padding:17px 12px 30px;gap:14px}.page-heading{flex-direction:column}.page-heading h1{font-size:22px}.workbench-tabs{width:100%}.workbench-tabs button{flex:1;justify-content:center;padding:9px 7px;font-size:11px}.section-heading{align-items:flex-start}.filter-bar input{min-width:100%;flex-basis:100%}.run-metrics,.config-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.metadata-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.quality-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.run-detail{padding:12px}.detail-heading{flex-direction:column}.trace-event>summary{flex-wrap:wrap}.trace-event time{margin-left:0}.file-detail{padding:11px}}
+@media(min-width:1000px){
+.admin-page{grid-template-columns:210px minmax(0,1fr);align-items:start}
+.page-heading{grid-column:1/-1}
+.workbench-tabs{grid-column:1;grid-row:2/5;position:sticky;top:20px;width:100%;display:flex;flex-direction:column;align-items:stretch;flex-wrap:nowrap;padding:10px;gap:5px}
+.workbench-tabs button{justify-content:flex-start;text-align:left;white-space:normal}
+.tab-panel,.error-banner{grid-column:2}
+}
+.nav-caption{padding:8px 12px 2px;color:#8393a8;font-size:11px;font-weight:700}
+@media(max-width:999px){.nav-caption{display:none}}
 </style>

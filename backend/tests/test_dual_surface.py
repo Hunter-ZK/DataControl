@@ -28,11 +28,14 @@ def test_admin_and_portal_credentials_are_not_interchangeable(monkeypatch):
         body = {"username": name, "password": password, "transport": "cookie"}
         assert portal.post("/api/v1/auth/login", json=body, headers=phead).status_code == 200
         assert portal.get("/api/v1/admin/metadata/overview").status_code == 401
+        assert portal.post("/api/v1/admin/auth/login", json=body, headers=phead).status_code == 403
         assert admin.post("/api/v1/admin/auth/login", json=body, headers=ahead).status_code == 200
         token = admin.cookies.get("dc_admin_session")
         assert auth_sessions.token_audience(token) == "admin"
         assert admin.get("/api/v1/admin/auth/me").status_code == 200
         assert admin.get("/api/v1/admin/metadata/overview").status_code == 200
+        assert admin.get("/api/v1/admin/audit").status_code == 200
+        assert admin.post("/api/v1/admin/auth/logout", headers={**ahead, "Origin": "http://127.0.0.1:5173"}).status_code == 403
         assert admin.get("/api/v1/tables", headers={"Authorization": "Bearer " + token}).status_code == 401
         assert admin.post("/api/v1/admin/auth/logout", headers=ahead).status_code == 200
         assert admin.get("/api/v1/admin/auth/me").status_code == 401

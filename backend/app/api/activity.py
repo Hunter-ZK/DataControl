@@ -96,7 +96,6 @@ def search_history(limit: int = 20, user: User = Depends(get_current_user), db: 
 
 
 @admin_audit_router.get("/audit")
-@router.get("/audit", include_in_schema=False)
 def audit(limit: int = 50, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.role != "ADMIN":
         raise HTTPException(403, "Admin role required")

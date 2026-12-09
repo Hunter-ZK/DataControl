@@ -2,7 +2,7 @@
 
 ## Product decisions
 - Same repository and FastAPI application; independent Vue projects, routes, build outputs, and access entrypoints.
-- Keep existing Portal styling and business pages. Move existing five administrator functions (Agent traces, Prompt/rules, business rules, SQL examples, metadata overview) to admin-web. Existing /admin is an information link, not a management screen.
+- Keep existing Portal styling and business pages. Move existing five administrator functions (Agent traces, Prompt/rules, business rules, SQL examples, metadata overview) to admin-web. Existing /admin is an information link, not a management screen. Admin has a distinct sidebar layout and an additional read-only audit view backed by /api/v1/admin/audit (ADMIN only).
 - Same account store; admin requires an explicit login, admin:access and separate opaque cookie/token audience. Tokens include an audience prefix inside the hashed credential; editing a prefix invalidates its digest. Existing portal tokens remain compatible, not accepted by management APIs. Cookie path and local proxy boundaries are defense in depth; host-only cookies are not isolated by port. Formal deployment needs separate HTTPS hostnames and approved network boundaries.
 - No new real DB connections. No changes to SQL test execution boundary. Production gate stays closed.
 - Local development remains single synthetic instance; no completed tenant/department ACL, no dynamic role admin, no final production network or step-up authentication. Do not import real metadata or expose this candidate to other users.
@@ -14,7 +14,7 @@ npm --prefix web install
 npm --prefix admin-web install
 npm --prefix admin-web run dev
 ```
-Existing launch starts Portal at http://127.0.0.1:5173; Admin starts at http://127.0.0.1:5174. Log in independently with an existing authorized ADMIN/DEVELOPER account. Use synthetic test data. Portal /admin only displays migration information. The two apps use independent routes and build artifacts.
+Existing launch starts Portal at http://127.0.0.1:5173; Admin starts at http://127.0.0.1:5174. Log in independently with an existing authorized ADMIN/DEVELOPER account. Use synthetic test data. Portal /admin only displays migration information. The two apps use independent routes and build artifacts. For builds, set VITE_ADMIN_URL and VITE_PORTAL_URL respectively to approved HTTPS origins; no default production URL is assumed. The deprecated /api/v1/activity/audit endpoint has been removed.
 
 ```powershell
 npm --prefix web run build

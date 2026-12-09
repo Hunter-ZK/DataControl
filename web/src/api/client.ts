@@ -4,7 +4,7 @@ import axios, { type AxiosRequestConfig } from 'axios'
 // bearer values are discarded on upgrade; fixture tokens remain test-compatible.
 const COOKIE_MARKER = 'cookie-session'
 const ADMIN_SURFACE = import.meta.env.VITE_DATACONTROL_SURFACE === 'admin'
-if (typeof localStorage !== 'undefined' && localStorage.getItem('datacontrol_token')?.startsWith('dc_session_')) {
+if (!ADMIN_SURFACE && typeof localStorage !== 'undefined' && localStorage.getItem('datacontrol_token')?.startsWith('dc_session_')) {
   localStorage.removeItem('datacontrol_token')
   localStorage.removeItem('datacontrol_user')
 }
@@ -651,7 +651,9 @@ export const sqlExampleApi = {
   review:(code:string,version:number,decision:'APPROVE'|'REJECT'|'INVALIDATE',note:string,revision?:number)=>post<SqlExample>('/admin/sql-examples/'+encodeURIComponent(code)+'/review',{expected_version:version,expected_row_revision:revision,decision,review_note:note}),
 }
 
+export interface AdminAuditEvent { id:number; userId:number|null; action:string; targetType:string|null; targetId:string|null; createdAt:string }
 export const adminApi = {
+  audit: (limit=100) => get<AdminAuditEvent[]>('/admin/audit', {params:{limit}}),
   metadataOverview: () => get<AdminMetadataOverview>('/admin/metadata/overview'),
   runs: (params?: Record<string, unknown>) => get<AdminAgentRun[]>('/admin/agent/runs', { params }),
   run: (id: string) => get<AdminAgentRunDetail>('/admin/agent/runs/' + encodeURIComponent(id)),
