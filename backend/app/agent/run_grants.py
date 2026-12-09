@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select, update, delete
 from sqlalchemy.exc import IntegrityError
 
-from backend.app.core import access_policy
+from backend.app.core import access_policy, auth_sessions
 from backend.app.db.application_models import AgentRunGrant, AgentBusinessTask, AgentTurn, AgentConversation
 from backend.app.db.models import User
 from backend.app.db.session import SessionLocal
@@ -33,6 +33,12 @@ def _subject_live(db, grant):
     user = db.get(User, grant.user_id, populate_existing=True)
     if not user or user.status != "ENABLED":
         return False
+    if grant.auth_session_digest:
+        session_user = auth_sessions.live_user(db, grant.auth_session_digest)
+        if not session_user or session_user.id != grant.user_id:
+            return False
+    elif grant.purpose != "business" and access_policy.ENV != "test":
+        return False
     if grant.purpose == "conversation":
         turn = db.get(AgentTurn, grant.run_id, populate_existing=True)
         conversation = db.get(AgentConversation, turn.conversation_id, populate_existing=True) if turn else None
@@ -47,13 +53,15 @@ def _subject_live(db, grant):
     return grant.purpose == "one_shot" and grant.resource_id is None and grant.fence is None
 
 
-def issue(db, *, user_id, run_id, model_mode, task_tier, purpose, resource_id=None, fence=None):
+def issue(db, *, user_id, run_id, model_mode, task_tier, purpose, resource_id=None, fence=None,
+          auth_session_digest=None):
     if user_id is None:
         raise GrantDenied("Run requires an authenticated user")
     stamp = now()
     token = secrets.token_urlsafe(48)
     row = AgentRunGrant(token_sha256=digest(token), run_id=run_id, user_id=user_id,
                         purpose=purpose, resource_id=resource_id, fence=fence, model_mode=model_mode,
+                        auth_session_digest=auth_session_digest,
                         task_tier=task_tier, created_at=stamp,
                         expires_at=stamp + timedelta(seconds=TTL_SECONDS))
     if not _subject_live(db, row):

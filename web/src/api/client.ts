@@ -643,6 +643,7 @@ export const adminApi = {
 export const authApi = {
   login: (username: string, password: string) => post<any>('/auth/login', { username, password }),
   me: () => get<any>('/auth/me'),
+  logout: () => post('/auth/logout'),
 }
 
 export const activityApi = {

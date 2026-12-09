@@ -87,7 +87,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { activeAssetOperations } from '@/composables/assetOperations'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, BarChart3, BookOpenCheck, Boxes, CircleGauge, CircleHelp, Database, FileText, Hash, Layers3, Menu, PanelLeftClose, Search, Settings2, Sparkles, UserRound } from 'lucide-vue-next'
-import { assetApi, type SearchSuggestion } from '@/api/client'
+import { assetApi, authApi, type SearchSuggestion } from '@/api/client'
 import AssetIcon from '@/components/AssetIcon.vue'
 import AssetAgentDrawer from '@/components/AssetAgentDrawer.vue'
 
@@ -135,7 +135,7 @@ function chooseCommand(item:SearchSuggestion){
   router.push({name,params:{[key[item.assetType]]:item.assetType==='TABLE'||item.assetType==='COLUMN'?item.assetId:code}})
 }
 function openCommandSearch(){commandOpen.value=false;router.push({name:'search',query:{q:commandQuery.value.trim()}})}
-function logout(){localStorage.removeItem('datacontrol_token');localStorage.removeItem('datacontrol_user');router.push({name:'login'})}
+async function logout(){try{await authApi.logout()}catch{window.alert('服务端退出未确认，请检查连接后重试。');return}localStorage.removeItem('datacontrol_token');localStorage.removeItem('datacontrol_user');router.push({name:'login'})}
 
 const route = useRoute()
 const primary = [

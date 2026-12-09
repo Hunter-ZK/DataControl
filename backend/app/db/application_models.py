@@ -152,6 +152,7 @@ class AgentRunGrant(Base):
     run_id: Mapped[str] = mapped_column(String(36), unique=True, nullable=False, index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("sys_user.id"), nullable=False, index=True)
     purpose: Mapped[str] = mapped_column(String(24), nullable=False)
+    auth_session_digest: Mapped[str | None] = mapped_column(String(64), index=True)
     resource_id: Mapped[str | None] = mapped_column(String(36))
     fence: Mapped[int | None] = mapped_column(Integer)
     model_mode: Mapped[str] = mapped_column(String(24), nullable=False)
@@ -159,3 +160,13 @@ class AgentRunGrant(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class AuthSession(Base):
+    """Server-side session; the client receives an opaque random bearer."""
+    __tablename__ = "sys_auth_session"
+    token_sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("sys_user.id"), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime)

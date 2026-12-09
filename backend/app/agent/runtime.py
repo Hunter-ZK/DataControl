@@ -158,6 +158,7 @@ class EmbeddedAgentGateway:
         self, prompt: str, *, session_id: str | None = None,
         model_mode: str = "deepseek", public_gateway_consent: bool = False,
         task_tier: str = "standard", quick_max_tokens: int = 256, user_id: int | None = None,
+        auth_session_digest: str | None = None,
     ) -> dict[str, Any]:
         status = await self.status(model_mode, task_tier)
         if not status.ready:
@@ -173,6 +174,7 @@ class EmbeddedAgentGateway:
         try:
             # 8910 is local-only; do not route it through HTTP(S)_PROXY/ALL_PROXY.
             with run_grants.grant_headers(user_id=user_id, run_id=run_id, purpose="one_shot",
+                                          auth_session_digest=auth_session_digest,
                                           model_mode=model_mode, task_tier=task_tier) as grant:
                 async with httpx.AsyncClient(timeout=self.timeout, trust_env=False,
                                              headers={**self.internal_headers(), **grant}) as client:
@@ -203,6 +205,7 @@ class EmbeddedAgentGateway:
         self, prompt: str, *, run_id: str, session_id: str | None = None,
         model_mode: str = "deepseek", public_gateway_consent: bool = False,
         task_tier: str = "standard", quick_max_tokens: int = 256, user_id: int | None = None,
+        auth_session_digest: str | None = None,
         conversation_id: str | None = None, business_task_id: str | None = None, fence: int | None = None,
     ) -> AsyncIterator[bytes]:
         status = await self.status(model_mode, task_tier)
@@ -219,6 +222,7 @@ class EmbeddedAgentGateway:
             purpose = "business" if business_task_id else "conversation"
             with run_grants.grant_headers(user_id=user_id, run_id=run_id, purpose=purpose,
                                           resource_id=business_task_id or conversation_id, fence=fence,
+                                          auth_session_digest=auth_session_digest,
                                           model_mode=model_mode, task_tier=task_tier) as grant:
                 async with httpx.AsyncClient(timeout=httpx.Timeout(connect=5.0, read=60.0, write=30.0, pool=5.0),
                                              trust_env=False, headers={**self.internal_headers(), **grant}) as client:

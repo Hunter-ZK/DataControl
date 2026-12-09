@@ -56,6 +56,8 @@ def verify_password(password: str, encoded: str | None) -> bool:
         expected = base64.urlsafe_b64decode(digest_text.encode())
     except ValueError:
         return False
+    if len(salt) != 16 or len(expected) != 64:
+        return False
     actual = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
     return hmac.compare_digest(actual, expected)
 
