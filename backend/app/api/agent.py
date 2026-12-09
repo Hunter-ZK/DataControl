@@ -199,8 +199,13 @@ async def agent_query_stream(body: AgentQuery, user: User | None = Depends(get_o
                     clean = history._safe_answer(result)
                     accepted = not persisted or history.transition(run_id, "completed", result=clean)
                     if not accepted:
-                        history.transition(run_id, "cancelled")
-                        event = {"type": "cancelled"}
+                        if history.run_state(run_id) == "cancel_requested":
+                            history.transition(run_id, "cancelled")
+                        if history.run_state(run_id) == "cancelled":
+                            event = {"type": "cancelled"}
+                        else:
+                            event = {"type": "error", "reason": "failed", "code": "RESULT_REJECTED",
+                                     "message": "Agent result is no longer authorized or current."}
                     else:
                         event = {"type": "result", "result": history.public_answer(clean)}
                     terminal = True

@@ -123,6 +123,12 @@ def test_upgrade_from_pre_alembic_p0_schema(tmp_path: Path) -> None:
         assert {"request_key", "status", "version", "lease_until", "attempt"} <= _columns(connection, "sys_agent_business_task")
         assert {"token_sha256", "user_id", "expires_at", "revoked_at"} <= _columns(connection, "sys_auth_session")
         assert {"knowledge_revision", "activated_at", "execution_lease_until", "auth_session_digest", "token_sha256", "run_id", "user_id", "expires_at", "revoked_at"} <= _columns(connection, "sys_agent_run_grant")
+        assert {"id", "revision"} <= _columns(connection, "sys_knowledge_epoch")
+        epoch = connection.execute("SELECT revision FROM sys_knowledge_epoch WHERE id=1").fetchone()[0]
+        connection.execute("UPDATE biz_metric SET metric_name=metric_name WHERE asset_id='MT000001'")
+        assert connection.execute("SELECT revision FROM sys_knowledge_epoch WHERE id=1").fetchone()[0] == epoch + 1
+        connection.rollback()
+        assert connection.execute("SELECT revision FROM sys_knowledge_epoch WHERE id=1").fetchone()[0] == epoch
         assert {"task_type", "plan_revision"} <= _columns(connection, "sys_agent_business_task")
         assert {"task_id", "plan_revision", "stage", "content_sha256"} <= _columns(connection, "sys_agent_task_checkpoint")
         assert {"task_id", "attempt", "content_sha256"} <= _columns(connection, "sys_agent_task_artifact")

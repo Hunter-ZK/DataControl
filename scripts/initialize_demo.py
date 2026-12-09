@@ -36,7 +36,7 @@ def database_is_empty():
     # Table names are obtained from SQLAlchemy inspection, not user input.
     with engine.connect() as connection:
         for name in inspect(connection).get_table_names():
-            if name == "alembic_version":
+            if name in {"alembic_version", "sys_knowledge_epoch"}:
                 continue
             quoted = connection.dialect.identifier_preparer.quote(name)
             if connection.execute(text(f"SELECT 1 FROM {quoted} LIMIT 1")).first():

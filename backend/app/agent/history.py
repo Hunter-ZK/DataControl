@@ -166,6 +166,12 @@ def reserve(db: Session, user_id: int, conversation_id: str, run_id: str,
     return turn, False
 
 
+def run_state(run_id):
+    with SessionLocal() as db:
+        row = db.get(AgentTurn, run_id)
+        return row.status if row else None
+
+
 def transition(run_id: str, status: str, *, result=None, error=None):
     """CAS the observed state; a late result must not override cancellation."""
     if status not in (*ACTIVE, *TERMINAL):
