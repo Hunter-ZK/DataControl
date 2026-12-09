@@ -43,3 +43,21 @@ def test_protected_login_logout_roundtrip(monkeypatch):
     assert client.get("/api/v1/auth/me", headers=headers).status_code == 200
     assert client.post("/api/v1/auth/logout", headers=headers).status_code == 200
     assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+
+
+def test_cookie_browser_login_csrf_and_logout(monkeypatch):
+    monkeypatch.setattr(access_policy, "ENV", "development")
+    client = TestClient(app, base_url="http://127.0.0.1:8000")
+    body = {"username":"demo", "password":"DataControl123!", "transport":"cookie"}
+    browser = {"Origin":"http://127.0.0.1:8000", "X-DataControl-Client":"browser"}
+    assert client.post("/api/v1/auth/login", json=body).status_code == 403
+    response = client.post("/api/v1/auth/login", json=body, headers=browser)
+    assert response.status_code == 200
+    assert "accessToken" not in response.json()["data"]
+    cookie = response.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=strict" in cookie
+    assert client.get("/api/v1/auth/me").status_code == 200
+    assert client.post("/api/v1/auth/logout").status_code == 403
+    assert client.post("/api/v1/auth/logout", headers={**browser,"Origin":"http://evil.test"}).status_code == 403
+    assert client.post("/api/v1/auth/logout", headers=browser).status_code == 200
+    assert client.get("/api/v1/auth/me").status_code == 401

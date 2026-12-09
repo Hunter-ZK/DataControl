@@ -1,0 +1,26 @@
+"""Loopback browser session policy. Production HTTPS/SSO remains a release gate."""
+from urllib.parse import urlsplit
+
+COOKIE = "dc_session"
+CLIENT_HEADER = "X-DataControl-Client"
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+LOCAL_PORTS = {8000, 5173}
+
+
+def trusted_origin(request):
+    origin = request.headers.get("origin")
+    if not origin:
+        return False
+    try:
+        url = urlsplit(origin)
+        return (url.scheme in {"http", "https"} and url.hostname in {"127.0.0.1", "localhost", "::1"}
+                and url.port in LOCAL_PORTS and not url.username and not url.password
+                and not url.path and not url.query and not url.fragment
+                and origin == f"{request.url.scheme}://{request.headers.get('host', '')}")
+    except ValueError:
+        return False
+
+
+def browser_write_allowed(request):
+    return (request.headers.get(CLIENT_HEADER) == "browser" and trusted_origin(request))

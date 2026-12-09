@@ -1,13 +1,15 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from typing import Literal
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.api.assets import get_db
 from backend.app.core.security import decode_token, hash_password, verify_password
-from backend.app.core import auth_sessions
+from backend.app.core import auth_sessions, browser_security
+from backend.app.core.security import TOKEN_TTL_SECONDS
 from backend.app.core import access_policy, login_throttle
 from backend.app.db.models import User
 
@@ -19,6 +21,7 @@ _DUMMY_HASH = hash_password("not-an-account-password")
 class LoginRequest(BaseModel):
     username: str = Field(min_length=1, max_length=128)
     password: str = Field(min_length=1, max_length=512)
+    transport: Literal["bearer", "cookie"] = "bearer"
 
 
 def _bearer_token(authorization: str | None) -> str | None:
@@ -28,10 +31,9 @@ def _bearer_token(authorization: str | None) -> str | None:
     return token if scheme.lower() == "bearer" and token else None
 
 
-def get_optional_user(
-    authorization: str | None = Header(default=None), db: Session = Depends(get_db)
-) -> User | None:
-    token = _bearer_token(authorization)
+def resolve_user(authorization, cookie, db):
+    # Explicit Authorization takes precedence; a malformed bearer never falls back.
+    token = _bearer_token(authorization) if authorization else cookie
     digest = auth_sessions.token_digest(token)
     user = auth_sessions.live_user(db, digest)
     if user is not None:
@@ -48,6 +50,11 @@ def get_optional_user(
     return None
 
 
+def get_optional_user(request: Request, authorization: str | None = Header(default=None),
+                      db: Session = Depends(get_db)) -> User | None:
+    return resolve_user(authorization, request.cookies.get(browser_security.COOKIE), db)
+
+
 def get_current_user(user: User | None = Depends(get_optional_user)) -> User:
     if user is None:
         raise HTTPException(status_code=401, detail="Authentication required")
@@ -55,7 +62,9 @@ def get_current_user(user: User | None = Depends(get_optional_user)) -> User:
 
 
 @router.post("/login")
-def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)):
+def login(body: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    if body.transport == "cookie" and not browser_security.browser_write_allowed(request):
+        raise HTTPException(403, "Browser origin or client header rejected")
     if access_policy.ENV != "test":
         source = request.client.host if request.client else "unknown"
         if not login_throttle.admit(source):
@@ -65,11 +74,13 @@ def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)):
     if user is None or user.status != "ENABLED" or not user.password_hash or not valid:
         raise HTTPException(status_code=401, detail="Invalid username or password")
     token = auth_sessions.issue(db, user)
+    if body.transport == "cookie":
+        response.set_cookie(browser_security.COOKIE, token, httponly=True, samesite="strict",
+                            secure=request.url.scheme == "https", max_age=TOKEN_TTL_SECONDS, path="/api")
     return {
         "code": "OK",
         "data": {
-            "accessToken": token,
-            "tokenType": "bearer",
+            **({"accessToken": token, "tokenType": "bearer"} if body.transport == "bearer" else {"tokenType": "cookie"}),
             "user": {"id": user.id, "username": user.username, "displayName": user.display_name, "role": user.role},
         },
     }
@@ -81,12 +92,14 @@ def me(user: User = Depends(get_current_user)):
 
 
 @router.post("/logout")
-def logout(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def logout(response: Response, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     auth_sessions.revoke(db, getattr(user, "_auth_session_digest", None), user.id)
+    response.delete_cookie(browser_security.COOKIE, path="/api", httponly=True, samesite="strict")
     return {"code": "OK", "data": {"revoked": True}}
 
 
 @router.post("/logout-all")
-def logout_all(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def logout_all(response: Response, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     auth_sessions.revoke(db, getattr(user, "_auth_session_digest", None), user.id, all_sessions=True)
+    response.delete_cookie(browser_security.COOKIE, path="/api", httponly=True, samesite="strict")
     return {"code": "OK", "data": {"revoked": True}}

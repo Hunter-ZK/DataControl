@@ -1,5 +1,17 @@
 import axios, { type AxiosRequestConfig } from 'axios'
 
+// The marker indicates a browser session, not a credential. Old real browser
+// bearer values are discarded on upgrade; fixture tokens remain test-compatible.
+const COOKIE_MARKER = 'cookie-session'
+if (typeof localStorage !== 'undefined' && localStorage.getItem('datacontrol_token')?.startsWith('dc_session_')) {
+  localStorage.removeItem('datacontrol_token')
+  localStorage.removeItem('datacontrol_user')
+}
+function legacyBearer(): string | null {
+  const token = localStorage.getItem('datacontrol_token')
+  return token && token !== COOKIE_MARKER ? token : null
+}
+
 const http = axios.create({
   baseURL: '/api/v1',
   timeout: 120000,
@@ -7,7 +19,8 @@ const http = axios.create({
 })
 
 http.interceptors.request.use((config) => {
-  const token = localStorage.getItem('datacontrol_token')
+  const token = legacyBearer()
+  config.headers['X-DataControl-Client'] = 'browser'
   if (token) config.headers.Authorization = `Bearer ${token}`
   return config
 })
@@ -264,8 +277,8 @@ export async function streamAgentTurn(
   publicGatewayConsent = false,
   quickMaxTokens: 128 | 256 | 512 = 256,
 ): Promise<AgentResult> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  const token = localStorage.getItem('datacontrol_token')
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-DataControl-Client': 'browser' }
+  const token = legacyBearer()
   if (token) headers.Authorization = `Bearer ${token}`
   const response = await fetch('/api/v1/agent/query/stream', {
     method: 'POST',
@@ -457,9 +470,9 @@ export const relationApi = {
 export const namingApi = {
   importFile: async (file: File): Promise<{headers:string[];items:Array<Record<string,string>>;count:number}> => {
     const form=new FormData();form.append('file',file)
-    const token=localStorage.getItem('datacontrol_token')
+    const token=legacyBearer()
     const response=await fetch('/api/v1/workbench/naming/import',{
-      method:'POST',headers:token?{Authorization:'Bearer '+token}:{},body:form,
+      method:'POST',headers:{'X-DataControl-Client':'browser',...(token?{Authorization:'Bearer '+token}:{})},body:form,
     })
     if(!response.ok)throw Error('import failed: HTTP '+response.status)
     return (await response.json()).data
@@ -470,7 +483,7 @@ export const namingApi = {
   saveRun: (title:string,payload:Record<string,unknown>) => post<{id:string;title:string;count:number}>('/workbench/naming/runs',{title,payload}),
   deleteRun: (id:string) => remove('/workbench/naming/runs/'+encodeURIComponent(id)),
   savedExcel: async (id:string):Promise<Blob> => {
-    const token=localStorage.getItem('datacontrol_token')
+    const token=legacyBearer()
     const response=await fetch('/api/v1/workbench/naming/runs/'+encodeURIComponent(id)+'/download',{
       headers:token?{Authorization:'Bearer '+token}:{},
     })
@@ -478,9 +491,9 @@ export const namingApi = {
     return response.blob()
   },
   exportExcel: async (payload: Record<string,unknown>): Promise<Blob> => {
-    const token=localStorage.getItem('datacontrol_token')
+    const token=legacyBearer()
     const response=await fetch('/api/v1/workbench/naming/export',{
-      method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
+      method:'POST',headers:{'Content-Type':'application/json','X-DataControl-Client':'browser',...(token?{Authorization:'Bearer '+token}:{})},
       body:JSON.stringify(payload),
     })
     if(!response.ok)throw Error('export failed: HTTP '+response.status)
@@ -641,7 +654,7 @@ export const adminApi = {
 }
 
 export const authApi = {
-  login: (username: string, password: string) => post<any>('/auth/login', { username, password }),
+  login: (username: string, password: string) => post<any>('/auth/login', { username, password, transport: 'cookie' }),
   me: () => get<any>('/auth/me'),
   logout: () => post('/auth/logout'),
 }

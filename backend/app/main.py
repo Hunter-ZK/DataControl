@@ -14,8 +14,8 @@ from backend.app.api.agent_assets import router as agent_assets_router
 from backend.app.api.business_rules import router as business_rules_router
 from backend.app.api.sql_examples import admin_router as sql_examples_admin_router, router as sql_examples_router
 from backend.app.api.assets import router as assets_router
-from backend.app.api.auth import router as auth_router, get_optional_user
-from backend.app.core import access_policy
+from backend.app.api.auth import router as auth_router, resolve_user
+from backend.app.core import access_policy, browser_security
 from backend.app.db.session import SessionLocal
 from backend.app.api.details import router as details_router
 from backend.app.api.naming_workbench import router as naming_router
@@ -41,20 +41,27 @@ app = FastAPI(title="DataControl API", version="0.5.0-p2", lifespan=lifespan,
               redoc_url=None, openapi_url="/openapi.json" if access_policy.ENV == "test" else None)
 
 
-def _authenticated(authorization):
+def _authenticated(authorization, cookie):
     with SessionLocal() as db:
-        return get_optional_user(authorization=authorization, db=db) is not None
+        return resolve_user(authorization, cookie, db) is not None
 
 
 @app.middleware("http")
 async def access_boundary(request: Request, call_next):
     path = request.url.path
+    cookie = request.cookies.get(browser_security.COOKIE)
+    authorization = request.headers.get("Authorization")
+    if (path.startswith("/api/") and cookie and not authorization
+            and request.method not in browser_security.SAFE_METHODS
+            and not browser_security.browser_write_allowed(request)):
+        return JSONResponse({"detail":"Browser origin or client header rejected"}, status_code=403,
+                            headers={"Cache-Control":"no-store"})
     if access_policy.ENV != "test" and (path == "/api" or path.startswith("/api/")):
         if not (request.method == "POST" and path == "/api/v1/auth/login"):
             credential = request.headers.get("X-DataControl-Service")
             service = (access_policy.is_metadata_service(request.method, path, credential)
                        or access_policy.is_grant_verifier(request.method, path, credential))
-            if not service and not await run_in_threadpool(_authenticated, request.headers.get("Authorization")):
+            if not service and not await run_in_threadpool(_authenticated, authorization, cookie):
                 return JSONResponse({"detail": "Authentication required"}, status_code=401,
                                     headers={"Cache-Control": "no-store", "WWW-Authenticate": "Bearer"})
     response = await call_next(request)

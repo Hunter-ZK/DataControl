@@ -61,6 +61,9 @@ jobs:
             ) || failed=1
           done
           exit "$failed"
+      - name: Report advisory identifiers and fixed versions
+        if: always()
+        run: python scripts/summarize_security_evidence.py evidence
       - name: Checksum evidence
         if: always()
         shell: bash
