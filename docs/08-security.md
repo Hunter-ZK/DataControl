@@ -22,7 +22,7 @@ DataControl permanently excludes real business databases, production SQL executi
 - S2: operating-system/container-level filesystem, process, network and secret isolation, default-deny egress, OS-backed capability containment, tool allowlist regression. Environment filtering alone is not a sandbox. Local secrets under the same OS account remain readable by that account; Windows ACL deployment is not certified.
 - S3: transaction/load tests on the approved application database, immutable historical knowledge snapshots, derived index freshness and independent review. SQLite remains the development baseline; optimistic row revisions do not establish global multi-user consistency.
 - S4: unify task/agent execution lifecycle, durable capacity coordination and failure recovery. SQLite durable admission supplements in-process limits; multi-host coordination and fault testing are not certified. Capacity rejection defers business tasks without spending an attempt.
-- S5: dependency locking, SBOM, vulnerability/secret/static scans, approved offline release, audit retention, backup/restore and deployment topology.
+- S5: dependency locking, SBOM, vulnerability/secret/static scans, approved offline release, audit retention, deployment topology and real restore acceptance. Isolated SQLite recovery drill now revokes copied credentials and invalidates live worker fences.
 - S6: protected end-to-end, multi-user negative/chaos and restore tests in the target environment; independent review before release. Do not remove the startup block just to run a demo.
 
 DuckDB remains an evaluation backend, not a secure execution boundary. No live production-data connector may be added.

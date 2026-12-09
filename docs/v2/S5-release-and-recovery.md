@@ -1,0 +1,12 @@
+# S5 release and recovery — implementation increment
+
+## Recovery
+
+- Back up the application database using SQLite online backup; do not copy a live WAL-backed database using ordinary file copy.
+- Run `python scripts/backup_knowledge.py --source .local/datacontrol.db --output .local/backups/<unique>.db --verify-rebuild` on a controlled local synthetic corpus. Choose a new destination.
+- Recovery drill restores only into a temporary directory, revokes copied auth sessions and run grants, clears provider session handles, invalidates task leases, and rebuilds the derived search index. Verify counts, SHA-256 and integrity.
+- Real restoration requires stopped services, migration/version verification, access-controlled storage, credential rotation, revocation, index rebuild and independent acceptance. Backup contains sensitive account hashes and application history. Encryption and retention remain deployment responsibilities.
+
+## Release evidence
+
+Production remains blocked. Before release: approve platform-specific dependency lockfiles and artifact digests, verify registry provenance, build offline wheelhouse and Node dependencies on the target OS/architecture, test installation without network, retain signed artifacts and attestations, review vulnerabilities and exceptions, complete S6 tests. Never upload local databases, credentials, traces or internal metadata to CI.
