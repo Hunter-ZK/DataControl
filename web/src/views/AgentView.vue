@@ -7,11 +7,12 @@
           <h1>DataAgent <span>智能工作台</span></h1>
           <p>让数仓知识参与每一次问答：检索数据资产、解释指标口径、生成 SQL 与开发草案。</p>
         </div>
-        <div class="agent-head-status"><span class="agent-version">INTELLIGENCE WORKSPACE</span>
+        <div class="agent-head-status"><el-button size="small" @click="businessTasksOpen=true">业务任务</el-button><span class="agent-version">INTELLIGENCE WORKSPACE</span>
           <span class="service-status" :class="{ ready: status?.ready }"><i></i>{{ status?.ready ? '服务正常' : '服务未就绪' }}</span>
         </div>
       </header>
 
+      <BusinessTaskPanel v-if="businessTasksOpen" @close="businessTasksOpen=false"/>
       <section class="agent-workspace dc-card" :class="{ 'mobile-history-open': mobileHistoryOpen, 'inspector-visible': inspectorOpen, 'deliverables-visible': workspaceOpen }">
         <AgentConversationSidebar
           :groups="conversationGroups"
@@ -209,6 +210,7 @@ import AgentEvidence from '@/components/agent/AgentEvidence.vue'
 import AgentSqlCard from '@/components/agent/AgentSqlCard.vue'
 import AgentValidationPanel from '@/components/agent/AgentValidationPanel.vue'
 import AgentDeliverableWorkspace from '@/components/agent/AgentDeliverableWorkspace.vue'
+import BusinessTaskPanel from '@/components/agent/BusinessTaskPanel.vue'
 import type { AgentConversation, AgentMessage, ContextAsset } from '@/components/agent/types'
 import { useAgentConversations } from '@/composables/useAgentConversations'
 
@@ -269,6 +271,7 @@ const agentUnavailableReason = computed(() => {
 const mobileHistoryOpen = ref(false)
 const inspectorOpen = ref(false)
 const workspaceOpen = ref(false)
+const businessTasksOpen = ref(false)
 const deliverableCount = computed(() => messages.value.filter(x=>x.role==='assistant' && (x.text||x.sql)).length)
 function toggleInspector(){
   if(!inspectorOpen.value)workspaceOpen.value=false

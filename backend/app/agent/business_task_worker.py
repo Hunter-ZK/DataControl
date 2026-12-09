@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from contextlib import suppress
+from contextlib import aclosing, suppress
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -33,13 +33,14 @@ def build_prompt(question, confirmed_decisions):
 
 
 async def consume(runtime, run_id, prompt):
-    async for raw in runtime.stream(prompt, run_id=run_id,
-                                    model_mode="local-deepseek", task_tier="multi"):
-        event = json.loads(raw)
-        if event.get("type") == "result":
-            return event["result"]
-        if event.get("type") in {"error", "cancelled"}:
-            raise RuntimeError("Gateway attempt did not complete")
+    async with aclosing(runtime.stream(prompt, run_id=run_id,
+                                       model_mode="local-deepseek", task_tier="multi")) as stream:
+        async for raw in stream:
+            event = json.loads(raw)
+            if event.get("type") == "result":
+                return event["result"]
+            if event.get("type") in {"error", "cancelled"}:
+                raise RuntimeError("Gateway attempt did not complete")
     raise RuntimeError("Gateway stream ended without result")
 
 

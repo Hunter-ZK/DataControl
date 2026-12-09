@@ -84,3 +84,27 @@ def test_unvalidated_sql_cannot_be_approved(db):
     artifact = tasks.latest_artifact(db, row)
     with pytest.raises(HTTPException):
         tasks.decide(db, 1, row.id, row.version, "approve", "review", artifact.id)
+
+
+def test_recovery_cannot_steal_renewed_lease(db):
+    row = tasks.create(db, 1, str(uuid4()), "question")
+    claim = tasks.claim(db)
+    row = tasks.owned(db, 1, row.id)
+    # Model the race in which a recovery worker read an expired row but the
+    # current database lease is still live at the time of its update.
+    with pytest.raises(HTTPException) as exc:
+        tasks._cas(db, row, require_expired=True, status="running",
+                   attempt=row.attempt + 1)
+    assert exc.value.status_code == 409
+    tasks.renew(db, claim["taskId"], claim["fence"])
+    assert tasks.claim(db) is None
+
+
+def test_failed_attempts_are_bounded(db):
+    row = tasks.create(db, 1, str(uuid4()), "question")
+    for index in range(3):
+        claim = tasks.claim(db)
+        assert claim["attempt"] == index + 1
+        tasks.fail(db, row.id, claim["fence"])
+    assert tasks.owned(db, 1, row.id).status == "failed"
+    assert tasks.claim(db) is None

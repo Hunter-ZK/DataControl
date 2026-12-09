@@ -62,13 +62,15 @@ def create(db: Session, user_id: int, request_key: str, question: str):
     return row
 
 
-def _cas(db, row, *, require_live=False, **values):
+def _cas(db, row, *, require_live=False, require_expired=False, **values):
     conditions = [
         AgentBusinessTask.id == row.id, AgentBusinessTask.version == row.version,
         AgentBusinessTask.status == row.status,
     ]
     if require_live:
         conditions.append(AgentBusinessTask.lease_until > now())
+    if require_expired:
+        conditions.append(AgentBusinessTask.lease_until <= now())
     count = db.execute(update(AgentBusinessTask).where(*conditions).values(version=row.version + 1, updated_at=now(), **values)
        .execution_options(synchronize_session=False)).rowcount
     if count != 1:
@@ -84,15 +86,17 @@ def claim(db: Session, *, lease_seconds: int = LEASE_SECONDS):
     eligible = or_(AgentBusinessTask.status == "queued",
                    and_(AgentBusinessTask.status == "running", AgentBusinessTask.lease_until <= stamp))
     rows = db.scalars(select(AgentBusinessTask).where(eligible)
-                     .order_by(AgentBusinessTask.created_at, AgentBusinessTask.id).limit(20)).all()
+                     .order_by(AgentBusinessTask.created_at, AgentBusinessTask.id).limit(20)
+                     .execution_options(populate_existing=True)).all()
     for row in rows:
         user = db.get(User, row.user_id)
         try:
             if user is None or user.status != "ENABLED" or row.attempt >= row.max_attempts:
-                _cas(db, row, status="failed", lease_until=None, error="Owner disabled or attempt budget exhausted")
+                _cas(db, row, require_expired=row.status == "running", status="failed", lease_until=None,
+                     error="Owner disabled or attempt budget exhausted")
                 db.commit()
                 continue
-            _cas(db, row, status="running", attempt=row.attempt + 1,
+            _cas(db, row, require_expired=row.status == "running", status="running", attempt=row.attempt + 1,
                  lease_until=stamp + timedelta(seconds=lease_seconds), error=None)
             claimed = {"taskId": row.id, "fence": row.version + 1, "attempt": row.attempt + 1,
                        "question": row.question}

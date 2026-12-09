@@ -641,3 +641,21 @@ export const activityApi = {
   recordSearch: (keyword: string) => post('/activity/search-history', { keyword }),
   recordView: (assetId: string) => post('/activity/views', { assetType: 'TABLE', assetId }),
 }
+
+
+export type BusinessTaskStatus = 'queued' | 'running' | 'waiting_input' | 'waiting_review' | 'completed' | 'failed' | 'cancelled'
+export type BusinessTaskDecision = 'clarify' | 'revise' | 'approve' | 'cancel'
+export interface BusinessTask {
+  id: string; question: string; status: BusinessTaskStatus; version: number
+  attempt: number; maxAttempts: number; createdAt: string; updatedAt: string
+  error?: string | null; productionExecution: false
+  artifacts?: Array<{id: string; attempt: number; sha256: string; result: {answer?: string; sql?: string; validationState?: string; evidence?: unknown; clarification?: unknown}}>
+  decisions?: Array<{kind: BusinessTaskDecision; note: string; artifactId?: string | null; taskVersion: number}>
+}
+export const businessTaskApi = {
+  list: () => get<BusinessTask[]>('/agent/tasks'),
+  detail: (id: string) => get<BusinessTask>('/agent/tasks/' + encodeURIComponent(id)),
+  create: (requestKey: string, question: string) => post<BusinessTask>('/agent/tasks', {requestKey, question}),
+  decide: (id: string, version: number, kind: BusinessTaskDecision, note: string, artifactId?: string) =>
+    post<BusinessTask>('/agent/tasks/' + encodeURIComponent(id) + '/decisions', {version, kind, note, artifactId}),
+}

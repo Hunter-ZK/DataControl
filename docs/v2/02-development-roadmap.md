@@ -135,8 +135,8 @@
 
 ### P3 — 自主长任务和综合成果
 
-依赖：P1/P2 Gate。
-- [ ] P3.1 Task/Plan/Decision/Artifact/Validation 契约；持久队列、Worker、幂等、租约、checkpoint。
+依赖：P1/P2 Gate。2026-12-09 负责人授权先推进 P3 工程实施；P1/P2 真实模型及其他未关闭验收项保留，不视为已通过 Gate。
+- [ ] P3.1 Task/Plan/Decision/Artifact/Validation 契约；持久队列、Worker、幂等、租约、checkpoint。首批实现业务任务、版本围栏、限次重试、独立成果和人工决策；Worker 单次领取模式及任务 API 已接入。细粒度 Plan/Validation 契约和阶段 checkpoint 待完善。
 - [ ] P3.2 dsh 规划、按需 Skill/子 Agent、预算及上下文压缩；不建设第二 Agent Loop。
 - [ ] P3.3 人工口径确认、审批、重试、取消及重启恢复。
 - [ ] P3.4 完整数据提取任务：需求拆解、资产匹配、统计方案、SQL、勾稽、验证与交付。
