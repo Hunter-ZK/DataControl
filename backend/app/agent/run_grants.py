@@ -6,7 +6,8 @@ import secrets
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update, delete
+from sqlalchemy import select, update, delete, func
+from sqlalchemy.orm import aliased
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.core import access_policy, auth_sessions
@@ -15,6 +16,13 @@ from backend.app.db.models import User
 from backend.app.db.session import SessionLocal
 
 TTL_SECONDS = 1800
+EXECUTION_LEASE_SECONDS = 45
+MAX_ACTIVE_RUNS = 4
+MAX_LOCAL_RUNS = 1
+
+
+class CapacityUnavailable(RuntimeError):
+    pass
 
 
 class GrantDenied(PermissionError):
@@ -77,15 +85,67 @@ def issue(db, *, user_id, run_id, model_mode, task_tier, purpose, resource_id=No
     return token
 
 
-def verify(db, token):
+def verify(db, token, *, require_active=False):
     if not isinstance(token, str) or not 32 <= len(token) <= 128:
         raise GrantDenied("Invalid run capability")
     row = db.scalar(select(AgentRunGrant).where(AgentRunGrant.token_sha256 == digest(token))
                     .execution_options(populate_existing=True))
     if not row or row.revoked_at is not None or row.expires_at <= now() or not _subject_live(db, row):
         raise GrantDenied("Run capability expired, revoked or unauthorized")
+    if require_active and (row.activated_at is None or row.execution_lease_until is None
+                           or row.execution_lease_until <= now()):
+        raise GrantDenied("Run execution lease is inactive")
     return {"principal": f"user:{row.user_id}", "runId": row.run_id,
             "purpose": row.purpose, "modelMode": row.model_mode, "taskTier": row.task_tier}
+
+
+def activate(db, token, *, run_id, model_mode, task_tier):
+    """Single-use admission; conditional update shares SQLite capacity across callers.
+
+    Formal multi-writer database support requires separate transaction tests.
+    """
+    identity = verify(db, token)
+    if (identity["runId"], identity["modelMode"], identity["taskTier"]) != (run_id, model_mode, task_tier):
+        raise GrantDenied("Run capability does not match request")
+    stamp = now()
+    other = aliased(AgentRunGrant)
+    active = (other.activated_at.is_not(None), other.revoked_at.is_(None),
+              other.expires_at > stamp, other.execution_lease_until > stamp)
+    conditions = [
+        AgentRunGrant.token_sha256 == digest(token),
+        AgentRunGrant.activated_at.is_(None), AgentRunGrant.revoked_at.is_(None),
+        AgentRunGrant.expires_at > stamp,
+        select(func.count()).select_from(other).where(*active).scalar_subquery() < MAX_ACTIVE_RUNS,
+    ]
+    if model_mode == "local-deepseek":
+        conditions.append(select(func.count()).select_from(other).where(
+            *active, other.model_mode == "local-deepseek").scalar_subquery() < MAX_LOCAL_RUNS)
+    count = db.execute(update(AgentRunGrant).where(*conditions).values(
+        activated_at=stamp, execution_lease_until=stamp + timedelta(seconds=EXECUTION_LEASE_SECONDS)
+    ).execution_options(synchronize_session=False)).rowcount
+    if count != 1:
+        db.rollback()
+        row = db.get(AgentRunGrant, digest(token), populate_existing=True)
+        if row is None or row.activated_at is not None or row.revoked_at is not None or row.expires_at <= now():
+            raise GrantDenied("Run capability was already used or revoked")
+        raise CapacityUnavailable("Agent execution capacity unavailable")
+    db.commit()
+    return verify(db, token, require_active=True)
+
+
+def heartbeat(db, token):
+    identity = verify(db, token, require_active=True)
+    stamp = now()
+    count = db.execute(update(AgentRunGrant).where(
+        AgentRunGrant.token_sha256 == digest(token), AgentRunGrant.revoked_at.is_(None),
+        AgentRunGrant.expires_at > stamp, AgentRunGrant.execution_lease_until > stamp
+    ).values(execution_lease_until=stamp + timedelta(seconds=EXECUTION_LEASE_SECONDS))
+       .execution_options(synchronize_session=False)).rowcount
+    if count != 1:
+        db.rollback()
+        raise GrantDenied("Run execution lease lost")
+    db.commit()
+    return identity
 
 
 def revoke(db, token):

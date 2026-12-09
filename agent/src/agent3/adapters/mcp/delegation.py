@@ -12,7 +12,13 @@ class DelegationDenied(PermissionError):
     pass
 
 
-async def inspect_run(token):
+class ExecutionCapacityUnavailable(DelegationDenied):
+    pass
+
+
+async def inspect_run(token, *, action="check", body=None):
+    if action not in {"check", "activate", "heartbeat"}:
+        raise DelegationDenied("Invalid grant action")
     if not isinstance(token, str) or not 32 <= len(token) <= 128:
         raise DelegationDenied("Missing run capability")
     base = os.getenv("DATACONTROL_PORTAL_URL", "http://127.0.0.1:8000/api/v1").rstrip("/")
@@ -22,7 +28,9 @@ async def inspect_run(token):
     try:
         async with httpx.AsyncClient(timeout=5.0, trust_env=False, follow_redirects=False,
                                      headers={**headers, "X-DataControl-Run": token}) as client:
-            response = await client.post(base + "/internal/run-grants/check")
+            response = await client.post(base + "/internal/run-grants/" + action, json=body)
+            if response.status_code == 429:
+                raise ExecutionCapacityUnavailable("Agent execution capacity unavailable")
             response.raise_for_status()
             identity = response.json()["data"]
         if (not isinstance(identity, dict) or not str(identity.get("principal", "")).startswith("user:")

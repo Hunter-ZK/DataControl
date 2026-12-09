@@ -55,7 +55,9 @@ def external_models_allowed():
 
 
 def is_grant_verifier(method, path, token):
-    if method != "POST" or path != "/api/v1/internal/run-grants/check":
+    if method != "POST" or path not in {"/api/v1/internal/run-grants/check",
+                                        "/api/v1/internal/run-grants/activate",
+                                        "/api/v1/internal/run-grants/heartbeat"}:
         return False
     expected = service_token(PORTAL_KEY)
     return bool(expected and token and hmac.compare_digest(expected.encode(), token.encode()))

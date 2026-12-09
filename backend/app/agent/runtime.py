@@ -25,6 +25,10 @@ class AgentRuntimeError(RuntimeError):
     pass
 
 
+class AgentCapacityUnavailable(AgentRuntimeError):
+    pass
+
+
 @dataclass(frozen=True)
 class RuntimeStatus:
     ready: bool
@@ -186,6 +190,8 @@ class EmbeddedAgentGateway:
         except httpx.TimeoutException as exc:
             raise AgentRuntimeError(f"Agent request exceeded {self.timeout:g}s timeout") from exc
         except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 429:
+                raise AgentCapacityUnavailable("Agent execution capacity unavailable") from exc
             raise AgentRuntimeError(
                 f"embedded agent gateway returned HTTP {exc.response.status_code}"
             ) from exc
@@ -233,6 +239,10 @@ class EmbeddedAgentGateway:
                                 yield (line + "\n").encode("utf-8")
         except run_grants.GrantDenied as exc:
             raise AgentRuntimeError("Run authorization denied") from exc
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 429:
+                raise AgentCapacityUnavailable("Agent execution capacity unavailable") from exc
+            raise AgentRuntimeError("Agent event stream rejected") from exc
         except httpx.HTTPError as exc:
             raise AgentRuntimeError("Agent event stream disconnected") from exc
 

@@ -18,7 +18,7 @@ from dataagent_gateway.quick import LocalQuickFailure, LocalQuickRunner
 
 from dataagent_gateway import access_policy
 from dataagent_gateway.resource_limits import MAX_ACTIVITY_EVENTS
-from agent3.adapters.mcp.delegation import inspect_run, DelegationDenied
+from agent3.adapters.mcp.delegation import inspect_run, DelegationDenied, ExecutionCapacityUnavailable
 
 @asynccontextmanager
 async def lifespan(app):
@@ -128,7 +128,10 @@ async def _run_options(body, token):
     if access_policy.environment() == "test":
         return {}
     try:
-        identity = await inspect_run(token)
+        identity = await inspect_run(token, action="activate", body={"runId": str(body.runId),
+                                     "modelMode": body.modelMode, "taskTier": body.taskTier})
+    except ExecutionCapacityUnavailable as exc:
+        raise HTTPException(429, "Agent execution capacity unavailable", headers={"Retry-After":"5"}) from exc
     except DelegationDenied as exc:
         raise HTTPException(403, "Run capability denied") from exc
     if (str(body.runId) != identity["runId"] or body.modelMode != identity.get("modelMode")
@@ -136,6 +139,33 @@ async def _run_options(body, token):
         raise HTTPException(403, "Run capability does not match request")
     # The credential is passed to transport only, never appended to the question.
     return {"run_grant": token} if body.taskTier != "quick" else {}
+
+
+async def _authorized_run(runner, body, token, options, **kwargs):
+    """Renew the execution lease independently of model activity; deny stale results."""
+    if access_policy.environment() == "test":
+        return await runner.run(body.question.strip(), session_id=body.sessionId, **kwargs, **options)
+    async def renew():
+        while True:
+            await asyncio.sleep(10)
+            await inspect_run(token, action="heartbeat")
+    work = asyncio.create_task(runner.run(body.question.strip(), session_id=body.sessionId, **kwargs, **options))
+    lease = asyncio.create_task(renew())
+    try:
+        done, _ = await asyncio.wait({work, lease}, return_when=asyncio.FIRST_COMPLETED)
+        if lease in done:
+            lease.result()
+            raise DelegationDenied("Execution lease ended")
+        result = work.result()
+        await inspect_run(token)
+        return result
+    except DelegationDenied as exc:
+        raise HarnessRunError("Run authorization expired or revoked") from exc
+    finally:
+        for job in (work, lease):
+            if not job.done():
+                job.cancel()
+        await asyncio.gather(work, lease, return_exceptions=True)
 
 
 @app.post("/v1/query")
@@ -152,7 +182,7 @@ async def query(body: QueryRequest, token: Annotated[str | None, Header(alias="X
     options = await _run_options(body, token)
     run_id = str(body.runId or uuid4())
     _admit(run_id, body.modelMode)
-    task = asyncio.create_task(runner.run(body.question.strip(), session_id=body.sessionId, **options))
+    task = asyncio.create_task(_authorized_run(runner, body, token, options))
     _register(run_id, body.modelMode, task)
     try:
         result = await task
@@ -230,7 +260,7 @@ async def query_stream(body: QueryRequest, token: Annotated[str | None, Header(a
     # Register eagerly: cancellation or a second request can arrive before the
     # StreamingResponse iterator is first consumed.
     task = asyncio.create_task(
-        runner.run(body.question.strip(), session_id=body.sessionId, on_activity=on_activity, **options)
+        _authorized_run(runner, body, token, options, on_activity=on_activity)
     )
     _register(run_id, body.modelMode, task)
 
@@ -264,7 +294,7 @@ async def query_stream(body: QueryRequest, token: Annotated[str | None, Header(a
                     "code": exc.code, "message": exc.user_message,
                 })
             except HarnessRunError as exc:
-                LOG.exception("[AgentStream:%s] task failed", run_id[:8])
+                LOG.warning("[AgentStream:%s] task failed (%s)", run_id[:8], type(exc).__name__)
                 lower = str(exc).lower()
                 if "exceeded" in lower or "timeout" in lower:
                     reason, code = "timeout", "HARNESS_TIMEOUT"

@@ -153,6 +153,8 @@ class AgentRunGrant(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("sys_user.id"), nullable=False, index=True)
     purpose: Mapped[str] = mapped_column(String(24), nullable=False)
     auth_session_digest: Mapped[str | None] = mapped_column(String(64), index=True)
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime)
+    execution_lease_until: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     resource_id: Mapped[str | None] = mapped_column(String(36))
     fence: Mapped[int | None] = mapped_column(Integer)
     model_mode: Mapped[str] = mapped_column(String(24), nullable=False)
