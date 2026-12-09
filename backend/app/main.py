@@ -8,6 +8,7 @@ from backend.app.api.activity import router as activity_router
 from backend.app.api.admin import router as admin_router
 from backend.app.api.agent import router as agent_router
 from backend.app.api.agent_history import router as agent_history_router
+from backend.app.api.internal_runs import router as internal_runs_router
 from backend.app.api.business_tasks import router as business_tasks_router
 from backend.app.api.agent_assets import router as agent_assets_router
 from backend.app.api.business_rules import router as business_rules_router
@@ -50,7 +51,9 @@ async def access_boundary(request: Request, call_next):
     path = request.url.path
     if access_policy.ENV != "test" and (path == "/api" or path.startswith("/api/")):
         if not (request.method == "POST" and path == "/api/v1/auth/login"):
-            service = access_policy.is_metadata_service(request.method, path, request.headers.get("X-DataControl-Service"))
+            credential = request.headers.get("X-DataControl-Service")
+            service = (access_policy.is_metadata_service(request.method, path, credential)
+                       or access_policy.is_grant_verifier(request.method, path, credential))
             if not service and not await run_in_threadpool(_authenticated, request.headers.get("Authorization")):
                 return JSONResponse({"detail": "Authentication required"}, status_code=401,
                                     headers={"Cache-Control": "no-store", "WWW-Authenticate": "Bearer"})
@@ -72,6 +75,7 @@ app.include_router(relations_router)
 app.include_router(semantic_router)
 app.include_router(agent_router)
 app.include_router(agent_history_router)
+app.include_router(internal_runs_router)
 app.include_router(business_tasks_router)
 app.include_router(agent_assets_router)
 app.include_router(business_rules_router)

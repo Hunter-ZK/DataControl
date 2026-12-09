@@ -5,11 +5,11 @@ import json
 import logging
 import time
 from ipaddress import ip_address
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from contextlib import asynccontextmanager
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Header
 from fastapi.responses import StreamingResponse, JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
@@ -18,6 +18,7 @@ from dataagent_gateway.quick import LocalQuickFailure, LocalQuickRunner
 
 from dataagent_gateway import access_policy
 from dataagent_gateway.resource_limits import MAX_ACTIVITY_EVENTS
+from agent3.adapters.mcp.delegation import inspect_run, DelegationDenied
 
 @asynccontextmanager
 async def lifespan(app):
@@ -123,8 +124,22 @@ async def debug_config(
     return runner.debug_config()
 
 
+async def _run_options(body, token):
+    if access_policy.environment() == "test":
+        return {}
+    try:
+        identity = await inspect_run(token)
+    except DelegationDenied as exc:
+        raise HTTPException(403, "Run capability denied") from exc
+    if (str(body.runId) != identity["runId"] or body.modelMode != identity.get("modelMode")
+            or body.taskTier != identity.get("taskTier")):
+        raise HTTPException(403, "Run capability does not match request")
+    # The credential is passed to transport only, never appended to the question.
+    return {"run_grant": token} if body.taskTier != "quick" else {}
+
+
 @app.post("/v1/query")
-async def query(body: QueryRequest):
+async def query(body: QueryRequest, token: Annotated[str | None, Header(alias="X-DataControl-Run")] = None):
     allow_public_test(body.modelMode, body.publicGatewayConsent)
     if body.taskTier == "quick" and body.modelMode != "local-deepseek":
         raise HTTPException(422, "Quick mode only supports local DeepSeek")
@@ -134,9 +149,10 @@ async def query(body: QueryRequest):
             {"task_tier": "multi"} if body.taskTier == "multi" else {}
         ))
     )
+    options = await _run_options(body, token)
     run_id = str(body.runId or uuid4())
     _admit(run_id, body.modelMode)
-    task = asyncio.create_task(runner.run(body.question.strip(), session_id=body.sessionId))
+    task = asyncio.create_task(runner.run(body.question.strip(), session_id=body.sessionId, **options))
     _register(run_id, body.modelMode, task)
     try:
         result = await task
@@ -188,10 +204,11 @@ def _json_line(value: dict[str, Any]) -> str:
 
 
 @app.post("/v1/query/stream")
-async def query_stream(body: QueryRequest):
+async def query_stream(body: QueryRequest, token: Annotated[str | None, Header(alias="X-DataControl-Run")] = None):
     allow_public_test(body.modelMode, body.publicGatewayConsent)
     if body.runId is None:
         raise HTTPException(422, detail="runId is required for cancellation")
+    options = await _run_options(body, token)
     run_id = str(body.runId)
     _admit(run_id, body.modelMode)
     if body.taskTier == "quick" and body.modelMode != "local-deepseek":
@@ -213,7 +230,7 @@ async def query_stream(body: QueryRequest):
     # Register eagerly: cancellation or a second request can arrive before the
     # StreamingResponse iterator is first consumed.
     task = asyncio.create_task(
-        runner.run(body.question.strip(), session_id=body.sessionId, on_activity=on_activity)
+        runner.run(body.question.strip(), session_id=body.sessionId, on_activity=on_activity, **options)
     )
     _register(run_id, body.modelMode, task)
 

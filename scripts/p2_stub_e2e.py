@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import socket
 import subprocess
 import sys
@@ -222,6 +223,10 @@ def main() -> None:
     env = os.environ.copy()
     env.update(
         {
+            "DATACONTROL_ENV": "development",
+            "DATACONTROL_ALLOW_EXTERNAL_TEST": "1",
+            "DATACONTROL_PORTAL_SERVICE_TOKEN": secrets.token_urlsafe(48),
+            "DATACONTROL_GATEWAY_SERVICE_TOKEN": secrets.token_urlsafe(48),
             "NO_PROXY": "127.0.0.1,localhost,::1",
             "no_proxy": "127.0.0.1,localhost,::1",
             "DEEPSEEK_API_KEY": "datacontrol-ci-stub-key",
@@ -272,6 +277,9 @@ def main() -> None:
         wait_http(services[3], "http://127.0.0.1:8910/health", timeout=45.0)
 
         with httpx.Client(timeout=120.0, trust_env=False) as client:
+            assert client.get("http://127.0.0.1:8000/api/v1/tables").status_code == 401
+            assert client.get("http://127.0.0.1:8900/mcp").status_code == 401
+            assert client.post("http://127.0.0.1:8910/v1/query", json={"question":"synthetic"}).status_code == 401
             login = unwrap(client.post(
                 "http://127.0.0.1:8000/api/v1/auth/login",
                 json={"username": "demo", "password": "DataControl123!"},

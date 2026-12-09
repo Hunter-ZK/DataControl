@@ -52,3 +52,10 @@ def is_metadata_service(method, path, token):
 
 def external_models_allowed():
     return ENV == "test" or (ENV == "development" and os.getenv("DATACONTROL_ALLOW_EXTERNAL_TEST") == "1")
+
+
+def is_grant_verifier(method, path, token):
+    if method != "POST" or path != "/api/v1/internal/run-grants/check":
+        return False
+    expected = service_token(PORTAL_KEY)
+    return bool(expected and token and hmac.compare_digest(expected.encode(), token.encode()))

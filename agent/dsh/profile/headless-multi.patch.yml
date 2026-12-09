@@ -87,6 +87,8 @@
         serverName: agent3
         transport: streamable-http
         url: http://127.0.0.1:8900/mcp
+        headers:
+          X-DataControl-Run: !!js process.env.DATACONTROL_MCP_RUN_GRANT || ''
         toolCallTimeoutMs: 120000
         failOnStartupError: true
         reconnect:

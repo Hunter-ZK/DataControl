@@ -5,10 +5,12 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 from urllib.parse import urlsplit
 
 import httpx
 
+from backend.app.agent import run_grants
 from backend.app.core.access_policy import GATEWAY_KEY, service_headers, external_models_allowed
 from backend.app.core.config import (
     AGENT_GATEWAY_URL,
@@ -155,13 +157,14 @@ class EmbeddedAgentGateway:
     async def run(
         self, prompt: str, *, session_id: str | None = None,
         model_mode: str = "deepseek", public_gateway_consent: bool = False,
-        task_tier: str = "standard", quick_max_tokens: int = 256,
+        task_tier: str = "standard", quick_max_tokens: int = 256, user_id: int | None = None,
     ) -> dict[str, Any]:
         status = await self.status(model_mode, task_tier)
         if not status.ready:
             raise AgentRuntimeError(status.reason or "embedded Agent runtime is not ready")
+        run_id = str(uuid4())
         body: dict[str, Any] = {
-            "question": prompt, "modelMode": model_mode, "taskTier": task_tier,
+            "question": prompt, "runId": run_id, "modelMode": model_mode, "taskTier": task_tier,
             "publicGatewayConsent": public_gateway_consent,
             "quickMaxTokens": quick_max_tokens,
         }
@@ -169,10 +172,15 @@ class EmbeddedAgentGateway:
             body["sessionId"] = session_id
         try:
             # 8910 is local-only; do not route it through HTTP(S)_PROXY/ALL_PROXY.
-            async with httpx.AsyncClient(timeout=self.timeout, trust_env=False, headers=self.internal_headers()) as client:
-                response = await client.post(f"{self.gateway_url}/v1/query", json=body)
-                response.raise_for_status()
-                payload = response.json()
+            with run_grants.grant_headers(user_id=user_id, run_id=run_id, purpose="one_shot",
+                                          model_mode=model_mode, task_tier=task_tier) as grant:
+                async with httpx.AsyncClient(timeout=self.timeout, trust_env=False,
+                                             headers={**self.internal_headers(), **grant}) as client:
+                    response = await client.post(f"{self.gateway_url}/v1/query", json=body)
+                    response.raise_for_status()
+                    payload = response.json()
+        except run_grants.GrantDenied as exc:
+            raise AgentRuntimeError("Run authorization denied") from exc
         except httpx.TimeoutException as exc:
             raise AgentRuntimeError(f"Agent request exceeded {self.timeout:g}s timeout") from exc
         except httpx.HTTPStatusError as exc:
@@ -194,7 +202,8 @@ class EmbeddedAgentGateway:
     async def stream(
         self, prompt: str, *, run_id: str, session_id: str | None = None,
         model_mode: str = "deepseek", public_gateway_consent: bool = False,
-        task_tier: str = "standard", quick_max_tokens: int = 256,
+        task_tier: str = "standard", quick_max_tokens: int = 256, user_id: int | None = None,
+        conversation_id: str | None = None, business_task_id: str | None = None, fence: int | None = None,
     ) -> AsyncIterator[bytes]:
         status = await self.status(model_mode, task_tier)
         if not status.ready:
@@ -207,12 +216,19 @@ class EmbeddedAgentGateway:
         if session_id:
             body["sessionId"] = session_id
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(connect=5.0, read=60.0, write=30.0, pool=5.0), trust_env=False, headers=self.internal_headers()) as client:
-                async with client.stream("POST", f"{self.gateway_url}/v1/query/stream", json=body) as response:
-                    response.raise_for_status()
-                    async for line in response.aiter_lines():
-                        if line:
-                            yield (line + "\n").encode("utf-8")
+            purpose = "business" if business_task_id else "conversation"
+            with run_grants.grant_headers(user_id=user_id, run_id=run_id, purpose=purpose,
+                                          resource_id=business_task_id or conversation_id, fence=fence,
+                                          model_mode=model_mode, task_tier=task_tier) as grant:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(connect=5.0, read=60.0, write=30.0, pool=5.0),
+                                             trust_env=False, headers={**self.internal_headers(), **grant}) as client:
+                    async with client.stream("POST", f"{self.gateway_url}/v1/query/stream", json=body) as response:
+                        response.raise_for_status()
+                        async for line in response.aiter_lines():
+                            if line:
+                                yield (line + "\n").encode("utf-8")
+        except run_grants.GrantDenied as exc:
+            raise AgentRuntimeError("Run authorization denied") from exc
         except httpx.HTTPError as exc:
             raise AgentRuntimeError("Agent event stream disconnected") from exc
 

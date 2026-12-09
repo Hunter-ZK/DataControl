@@ -885,6 +885,7 @@ class HeadlessHarnessRunner:
     async def run(
         self, question: str, *, session_id: str | None = None,
         on_activity: Callable[[dict[str, Any]], None] | None = None,
+        run_grant: str | None = None,
     ) -> dict[str, Any]:
         if not question.strip():
             raise HarnessRunError("DataAgent question cannot be empty")
@@ -898,6 +899,10 @@ class HeadlessHarnessRunner:
         env = _with_loopback_no_proxy(child_environment(self.model_mode))
         env["DSH_HOME"] = str(self.dsh_home)
         env["DSH_TELEMETRY_MODE"] = "DISABLED"
+        if run_grant:
+            env["DATACONTROL_MCP_RUN_GRANT"] = run_grant
+        elif access_policy.environment() != "test":
+            raise HarnessRunError("Run capability is required")
         if self.local_model:
             env["DATACONTROL_LOCAL_MODEL_API_KEY"] = "local-no-key-required"
         request_id = uuid.uuid4().hex[:8]

@@ -108,7 +108,7 @@ def claim(db: Session, *, lease_seconds: int = LEASE_SECONDS):
                  lease_until=stamp + timedelta(seconds=lease_seconds), error=None)
             claimed = {"taskId": row.id, "fence": row.version + 1, "attempt": row.attempt + 1,
                        "question": row.question, "taskType": row.task_type,
-                       "planRevision": row.plan_revision}
+                       "planRevision": row.plan_revision, "userId": row.user_id}
             db.commit()
             return claimed
         except HTTPException as exc:

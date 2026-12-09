@@ -84,7 +84,7 @@ async def agent_query(body: AgentQuery, user: User = Depends(get_current_user)):
         data = await runtime.run(
             body.question.strip(), session_id=body.sessionId,
             model_mode=body.modelMode, public_gateway_consent=body.publicGatewayConsent,
-            task_tier=body.taskTier, quick_max_tokens=body.quickMaxTokens,
+            task_tier=body.taskTier, quick_max_tokens=body.quickMaxTokens, user_id=user.id,
         )
     except AgentRuntimeError as exc:
         raise HTTPException(502, detail=str(exc)) from exc
@@ -152,6 +152,7 @@ async def agent_query_stream(body: AgentQuery, user: User | None = Depends(get_o
                 body.question.strip(), run_id=run_id, session_id=effective_session,
                 model_mode=body.modelMode, public_gateway_consent=body.publicGatewayConsent,
                 task_tier=body.taskTier, quick_max_tokens=body.quickMaxTokens,
+                user_id=user.id, conversation_id=str(body.conversationId),
             ):
                 try:
                     event = json.loads(line)
