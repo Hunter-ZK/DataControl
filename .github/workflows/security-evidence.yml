@@ -1,0 +1,77 @@
+name: security-evidence
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+concurrency:
+  group: security-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  supply-chain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Resolve source-build Python dependency inventory
+        shell: bash
+        run: |
+          mkdir -p evidence
+          python -m venv "$RUNNER_TEMP/dc-resolve"
+          "$RUNNER_TEMP/dc-resolve/bin/python" -m pip install -e "." -e "./agent[all]"
+          "$RUNNER_TEMP/dc-resolve/bin/python" -m pip check
+          "$RUNNER_TEMP/dc-resolve/bin/python" -m pip list --format=freeze --exclude datacontrol --exclude datacontrol-agent --exclude pip --exclude setuptools --exclude wheel > evidence/python-resolved.txt
+          python --version > evidence/runtime.txt
+          node --version >> evidence/runtime.txt
+          npm --version >> evidence/runtime.txt
+          git rev-parse HEAD > evidence/source-commit.txt
+      - name: Install build-only scanners
+        run: python -m pip install pip-audit bandit
+      - name: Python dependency advisory scan
+        run: pip-audit --no-deps -r evidence/python-resolved.txt --format json --output evidence/python-audit.json
+      - name: Python SBOM
+        if: always()
+        run: |
+          test -s evidence/python-resolved.txt
+          pip-audit --no-deps -r evidence/python-resolved.txt --format cyclonedx-json --output evidence/python-sbom.json || test -s evidence/python-sbom.json
+      - name: Static analysis (high severity and high confidence)
+        if: always()
+        run: bandit -r backend/app agent/src -lll -iii -f json -o evidence/python-static.json
+      - name: Node lock candidates, SBOM and advisory scan
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          for dir in web agent/dsh agent/guard-plugin; do
+            label="${dir//\//-}"
+            (
+              cd "$dir"
+              npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+              cp package-lock.json "$GITHUB_WORKSPACE/evidence/$label-package-lock.json"
+              npm sbom --package-lock-only --sbom-format cyclonedx > "$GITHUB_WORKSPACE/evidence/$label-sbom.json"
+              npm audit --package-lock-only --audit-level=high --json > "$GITHUB_WORKSPACE/evidence/$label-audit.json"
+            ) || failed=1
+          done
+          exit "$failed"
+      - name: Checksum evidence
+        if: always()
+        shell: bash
+        run: |
+          if [ -d evidence ]; then
+            (cd evidence && find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: source-build-security-evidence
+          path: evidence/
+          retention-days: 14
+          if-no-files-found: error

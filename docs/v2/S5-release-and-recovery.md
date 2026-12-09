@@ -10,3 +10,8 @@
 ## Release evidence
 
 Production remains blocked. Before release: approve platform-specific dependency lockfiles and artifact digests, verify registry provenance, build offline wheelhouse and Node dependencies on the target OS/architecture, test installation without network, retain signed artifacts and attestations, review vulnerabilities and exceptions, complete S6 tests. Never upload local databases, credentials, traces or internal metadata to CI.
+
+
+### Build-time evidence workflow
+
+`security-evidence.yml` resolves the Python 3.14 Linux source-build environment, produces candidate npm lockfiles (without install scripts), Python/Node SBOMs and advisory/static analysis reports. The workflow fails on advisory or scanner failures according to configured gates; evidence is retained separately. These are *candidate* inventories, not approved lockfiles. Only public package identifiers are sent to advisory registries in GitHub CI, not application or user data. No scanner or registry access is introduced into protected runtime. Other target OS/architecture builds, scanner provenance/version pinning, hash-locked offline install, secret scanning, signed release and remediation remain required.
