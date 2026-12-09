@@ -10,7 +10,7 @@ from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from dataagent_gateway.runner import HarnessRunError, HeadlessHarnessRunner, _debug_capture_enabled
 from dataagent_gateway.quick import LocalQuickFailure, LocalQuickRunner
@@ -19,13 +19,21 @@ app = FastAPI(title="DataControl Embedded DataAgent Gateway", version="0.3.0-p3"
 
 
 class QueryRequest(BaseModel):
-    question: str = Field(min_length=2, max_length=4000)
+    question: str = Field(min_length=2, max_length=16000)
     sessionId: str | None = Field(default=None, max_length=200)
     runId: UUID | None = None
     modelMode: Literal["deepseek", "free-test", "local-deepseek"] = "deepseek"
     taskTier: Literal["standard", "multi", "quick"] = "standard"
     publicGatewayConsent: bool = False
     quickMaxTokens: Literal[128, 256, 512] = 256
+
+    @model_validator(mode="after")
+    def check_prompt_budget(self):
+        # Larger composed stage context is allowed only for local multi mode.
+        # The Portal's public question input remains capped at 4000 characters.
+        if len(self.question) > 4000 and (self.modelMode, self.taskTier) != ("local-deepseek", "multi"):
+            raise ValueError("Question exceeds 4000 characters")
+        return self
 
 
 def allow_public_test(mode: str, consent: bool = False) -> None:

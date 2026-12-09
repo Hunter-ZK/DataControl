@@ -143,10 +143,10 @@ def decisions(db, task_id):
                       .order_by(AgentTaskDecision.task_version)).all()
 
 
-def fail(db, task_id, fence, *, retryable=True):
+def fail(db, task_id, fence, *, retryable=True, reason="Agent attempt failed"):
     row = _worker_row(db, task_id, fence)
     status = "queued" if retryable and row.attempt < row.max_attempts else "failed"
-    _cas(db, row, require_live=True, status=status, lease_until=None, error="Agent attempt failed")
+    _cas(db, row, require_live=True, status=status, lease_until=None, error=reason[:240])
     db.commit()
 
 
