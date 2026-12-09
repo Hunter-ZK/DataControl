@@ -63,7 +63,8 @@ const canDecide=computed(()=>!busy.value&&!!note.value.trim()&&!!artifact.value&
 let pendingKey='', pendingQuestion=''
 function select(task:BusinessTask){
   selected.value=task
-  artifactId.value=task.artifacts?.find(a=>a.attempt===task.attempt)?.id||task.artifacts?.at(-1)?.id||''
+  const versions=task.artifacts||[]
+  artifactId.value=versions.find(a=>a.attempt===task.attempt)?.id||versions[versions.length-1]?.id||''
   note.value=''
 }
 async function action(fn:()=>Promise<void>){

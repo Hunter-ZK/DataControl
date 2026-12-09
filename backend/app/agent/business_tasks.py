@@ -156,7 +156,7 @@ def publish_draft(db, task_id, fence, result):
     if user is None or user.status != "ENABLED":
         _cas(db, row, require_live=True, status="failed", lease_until=None, error="Owner disabled")
         db.commit()
-        return
+        raise HTTPException(409, "Task owner no longer enabled")
     safe = public_answer(_safe_answer(result))
     content = json.dumps(safe, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
     if len(content.encode("utf-8")) > 512_000:
