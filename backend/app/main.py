@@ -7,6 +7,7 @@ from backend.app.api.activity import router as activity_router
 from backend.app.api.admin import router as admin_router
 from backend.app.api.agent import router as agent_router
 from backend.app.api.agent_history import router as agent_history_router
+from backend.app.api.business_tasks import router as business_tasks_router
 from backend.app.api.agent_assets import router as agent_assets_router
 from backend.app.api.business_rules import router as business_rules_router
 from backend.app.api.sql_examples import admin_router as sql_examples_admin_router, router as sql_examples_router
@@ -41,6 +42,7 @@ app.include_router(relations_router)
 app.include_router(semantic_router)
 app.include_router(agent_router)
 app.include_router(agent_history_router)
+app.include_router(business_tasks_router)
 app.include_router(agent_assets_router)
 app.include_router(business_rules_router)
 app.include_router(sql_examples_admin_router)

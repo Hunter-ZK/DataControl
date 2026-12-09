@@ -1,0 +1,43 @@
+import asyncio
+import json
+from types import SimpleNamespace
+from uuid import uuid4
+
+from sqlalchemy.orm import sessionmaker
+
+from backend.app.agent import business_task_worker as worker, business_tasks as tasks
+from backend.tests.test_business_tasks import db  # noqa: F401
+
+
+class FakeGateway:
+    def __init__(self):
+        self.prompt = None
+        self.cancelled = False
+
+    async def status(self, mode, tier):
+        assert (mode, tier) == ("local-deepseek", "multi")
+        return SimpleNamespace(ready=True, modelMode=mode)
+
+    async def stream(self, prompt, **kwargs):
+        self.prompt = prompt
+        assert kwargs["model_mode"] == "local-deepseek"
+        yield json.dumps({"type": "result", "result": {
+            "answer": "draft", "sqlExecuted": False, "hiddenReasoningExposed": False,
+            "events": [{"type": "tool_call", "tool": "search_assets", "callId": "c"},
+                       {"type": "tool_result", "tool": "search_assets", "callId": "c", "status": "completed"}],
+        }}).encode()
+
+    async def cancel(self, run_id):
+        self.cancelled = True
+        return True
+
+
+def test_worker_uses_existing_gateway_and_persists_draft(db, monkeypatch):
+    monkeypatch.setattr(worker, "SessionLocal", sessionmaker(db.get_bind(), expire_on_commit=False))
+    row = tasks.create(db, 1, str(uuid4()), "synthetic request")
+    gateway = FakeGateway()
+    assert asyncio.run(worker.run_once(gateway)) == "draft_saved"
+    assert "synthetic request" in gateway.prompt
+    row = tasks.owned(db, 1, row.id)
+    assert row.status == "waiting_review"
+    assert tasks.latest_artifact(db, row) is not None

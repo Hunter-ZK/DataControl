@@ -62,11 +62,14 @@ def create(db: Session, user_id: int, request_key: str, question: str):
     return row
 
 
-def _cas(db, row, **values):
-    count = db.execute(update(AgentBusinessTask).where(
+def _cas(db, row, *, require_live=False, **values):
+    conditions = [
         AgentBusinessTask.id == row.id, AgentBusinessTask.version == row.version,
         AgentBusinessTask.status == row.status,
-    ).values(version=row.version + 1, updated_at=now(), **values)
+    ]
+    if require_live:
+        conditions.append(AgentBusinessTask.lease_until > now())
+    count = db.execute(update(AgentBusinessTask).where(*conditions).values(version=row.version + 1, updated_at=now(), **values)
        .execution_options(synchronize_session=False)).rowcount
     if count != 1:
         db.rollback()
@@ -91,10 +94,10 @@ def claim(db: Session, *, lease_seconds: int = LEASE_SECONDS):
                 continue
             _cas(db, row, status="running", attempt=row.attempt + 1,
                  lease_until=stamp + timedelta(seconds=lease_seconds), error=None)
+            claimed = {"taskId": row.id, "fence": row.version + 1, "attempt": row.attempt + 1,
+                       "question": row.question}
             db.commit()
-            db.refresh(row)
-            return {"taskId": row.id, "fence": row.version, "attempt": row.attempt,
-                    "question": row.question}
+            return claimed
         except HTTPException as exc:
             if exc.status_code != 409:
                 raise
@@ -113,6 +116,9 @@ def renew(db, task_id, fence, *, lease_seconds=LEASE_SECONDS):
     if not 1 <= lease_seconds <= 900:
         raise ValueError("Invalid lease duration")
     row = _worker_row(db, task_id, fence)
+    user = db.get(User, row.user_id, populate_existing=True)
+    if user is None or user.status != "ENABLED":
+        raise HTTPException(409, "Task owner no longer enabled")
     changed = db.execute(update(AgentBusinessTask).where(
         AgentBusinessTask.id == task_id, AgentBusinessTask.version == fence,
         AgentBusinessTask.status == "running", AgentBusinessTask.lease_until > now()
@@ -132,7 +138,7 @@ def decisions(db, task_id):
 def fail(db, task_id, fence, *, retryable=True):
     row = _worker_row(db, task_id, fence)
     status = "queued" if retryable and row.attempt < row.max_attempts else "failed"
-    _cas(db, row, status=status, lease_until=None, error="Agent attempt failed")
+    _cas(db, row, require_live=True, status=status, lease_until=None, error="Agent attempt failed")
     db.commit()
 
 
@@ -144,7 +150,7 @@ def publish_draft(db, task_id, fence, result):
         raise ValueError("Invalid or unsafe Agent result")
     user = db.get(User, row.user_id)
     if user is None or user.status != "ENABLED":
-        _cas(db, row, status="failed", lease_until=None, error="Owner disabled")
+        _cas(db, row, require_live=True, status="failed", lease_until=None, error="Owner disabled")
         db.commit()
         return
     safe = public_answer(_safe_answer(result))
@@ -152,7 +158,7 @@ def publish_draft(db, task_id, fence, result):
     if len(content.encode("utf-8")) > 512_000:
         raise ValueError("Artifact exceeds size budget")
     status = "waiting_input" if safe.get("clarification") else "waiting_review"
-    _cas(db, row, status=status, lease_until=None, error=None)
+    _cas(db, row, require_live=True, status=status, lease_until=None, error=None)
     db.add(AgentTaskArtifact(id=str(uuid4()), task_id=task_id, attempt=row.attempt,
                              content_json=content, content_sha256=hashlib.sha256(content.encode()).hexdigest(),
                              created_at=now()))
@@ -184,19 +190,26 @@ def decide(db, user_id, task_id, version, kind, note, artifact_id=None):
             target = "queued"
         elif kind == "approve" and row.status == "waiting_review":
             result = json.loads(artifact.content_json)
+            calls = {(e.get("tool"), e.get("callId")) for e in result.get("events", [])
+                     if e.get("type") == "tool_call" and e.get("callId")}
+            completed = {(e.get("tool"), e.get("callId")) for e in result.get("events", [])
+                         if e.get("type") == "tool_result" and e.get("status") in {"completed", "success"}
+                         and (e.get("tool"), e.get("callId")) in calls}
             if result.get("clarification"):
                 raise HTTPException(409, "Clarification remains unresolved")
             if result.get("sql"):
                 validation = result.get("validation") or {}
                 trust = (result.get("evidence") or {}).get("sqlTrust") or {}
-                if (result.get("validationState") != "passed" or validation.get("valid") is not True
+                source = result.get("sqlSourceCallId")
+                if (not source or source != result.get("validationCallId")
+                        or not any(cid == source and tool in {"validate_sql", "compile_query", "revise_query"}
+                                   for tool, cid in completed)
+                        or result.get("validationState") != "passed" or validation.get("valid") is not True
                         or validation.get("execution_allowed") is not False
                         or trust.get("status") != "static_checked"
                         or trust.get("sqlSha256") != hashlib.sha256(result["sql"].encode()).hexdigest()):
                     raise HTTPException(409, "SQL lacks current bound static evidence")
-            elif not any(isinstance(e, dict) and e.get("type") == "tool_result"
-                         and e.get("status") in {"completed", "success"}
-                         for e in result.get("events", [])):
+            elif not completed:
                 raise HTTPException(409, "No successful tool evidence for business deliverable")
             target = "completed"
         else:

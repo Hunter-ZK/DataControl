@@ -25,7 +25,8 @@ def db(tmp_path):
 
 def result(**extra):
     return {"answer": "synthetic draft", "sqlExecuted": False, "hiddenReasoningExposed": False,
-            "events": [{"type": "tool_result", "tool": "search_assets", "callId": "x", "status": "completed"}],
+            "events": [{"type": "tool_call", "tool": "search_assets", "callId": "x"},
+                       {"type": "tool_result", "tool": "search_assets", "callId": "x", "status": "completed"}],
             **extra}
 
 
