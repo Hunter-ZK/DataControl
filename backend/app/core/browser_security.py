@@ -26,7 +26,8 @@ def trusted_origin(request):
     try:
         url = urlsplit(origin)
         return (url.scheme in {"http", "https"} and url.hostname in {"127.0.0.1", "localhost", "::1"}
-                and url.port in LOCAL_PORTS and not url.username and not url.password
+                and url.port in ({5174} if is_admin_path(request.url.path) else LOCAL_PORTS - {5174})
+                and not url.username and not url.password
                 and not url.path and not url.query and not url.fragment
                 and origin == f"{request.url.scheme}://{request.headers.get('host', '')}")
     except ValueError:

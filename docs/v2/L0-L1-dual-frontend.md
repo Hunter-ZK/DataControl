@@ -1,0 +1,31 @@
+# L0/L1: independent Portal and Admin frontends
+
+## Product decisions
+- Same repository and FastAPI application; independent Vue projects, routes, build outputs, and access entrypoints.
+- Keep existing Portal styling and business pages. Move existing five administrator functions (Agent traces, Prompt/rules, business rules, SQL examples, metadata overview) to admin-web. Existing /admin is an information link, not a management screen.
+- Same account store; admin requires an explicit login, admin:access and separate opaque cookie/token audience. Tokens include an audience prefix inside the hashed credential; editing a prefix invalidates its digest. Existing portal tokens remain compatible, not accepted by management APIs. Cookie path and local proxy boundaries are defense in depth; host-only cookies are not isolated by port. Formal deployment needs separate HTTPS hostnames and approved network boundaries.
+- No new real DB connections. No changes to SQL test execution boundary. Production gate stays closed.
+- Local development remains single synthetic instance; no completed tenant/department ACL, no dynamic role admin, no final production network or step-up authentication. Do not import real metadata or expose this candidate to other users.
+
+## Local verification (two terminals after backend is ready)
+Use the existing backend/Agent launch process. Install frontend dependencies once:
+```powershell
+npm --prefix web install
+npm --prefix admin-web install
+npm --prefix admin-web run dev
+```
+Existing launch starts Portal at http://127.0.0.1:5173; Admin starts at http://127.0.0.1:5174. Log in independently with an existing authorized ADMIN/DEVELOPER account. Use synthetic test data. Portal /admin only displays migration information. The two apps use independent routes and build artifacts.
+
+```powershell
+npm --prefix web run build
+npm --prefix admin-web run build
+python -m pytest backend/tests/test_dual_surface.py -v
+npm --prefix admin-web run test:e2e
+npm --prefix web run test:e2e
+```
+Install Playwright Chromium with `npm --prefix admin-web exec -- playwright install chromium` if missing. Browser tests use mocked responses; backend integration tests use seeded synthetic SQLite DB. Full CI is the authority for build and regression status. Nginx example is not a released deployment config.
+
+## Remaining gates
+1. L0 all existing tests pass; not enough to fix the known syntax issue.
+2. L1 tenant/department ownership, scoped role bindings, persistent policies, identity propagation through search/Agent/MCP, migration and negative isolation tests; organization and account management UI after scoped API contract. Do not expose unscoped global account administration.
+3. Formal origin/trusted proxy/session policies, step-up authentication, secure deployment, actual load and isolation acceptance.

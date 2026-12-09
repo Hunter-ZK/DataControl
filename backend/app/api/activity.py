@@ -13,6 +13,7 @@ from backend.app.db.application_models import AuditLog, SearchHistory
 from backend.app.db.models import Dataset, Favorite, User, ViewLog
 
 router = APIRouter(prefix="/api/v1/activity", tags=["activity"])
+admin_audit_router = APIRouter(prefix="/api/v1/admin", tags=["admin-audit"])
 
 
 class AssetRef(BaseModel):
@@ -94,7 +95,8 @@ def search_history(limit: int = 20, user: User = Depends(get_current_user), db: 
     return {"code": "OK", "data": [{"keyword": x.keyword, "searchedAt": x.searched_at} for x in rows]}
 
 
-@router.get("/audit")
+@admin_audit_router.get("/audit")
+@router.get("/audit", include_in_schema=False)
 def audit(limit: int = 50, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.role != "ADMIN":
         raise HTTPException(403, "Admin role required")

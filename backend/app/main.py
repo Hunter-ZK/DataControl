@@ -4,7 +4,7 @@ from starlette.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.app.api.activity import router as activity_router
+from backend.app.api.activity import router as activity_router, admin_audit_router
 from backend.app.api.admin import router as admin_router
 from backend.app.api.agent import router as agent_router
 from backend.app.api.agent_history import router as agent_history_router
@@ -92,6 +92,7 @@ app.include_router(business_rules_router)
 app.include_router(sql_examples_admin_router)
 app.include_router(sql_examples_router)
 app.include_router(activity_router)
+app.include_router(admin_audit_router)
 app.include_router(admin_router)
 
 

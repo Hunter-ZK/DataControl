@@ -36,7 +36,7 @@ http.interceptors.response.use(response => response, error => {
       localStorage.removeItem('datacontrol_token')
       localStorage.removeItem('datacontrol_user')
     }
-    if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+    if (typeof window !== 'undefined' && window.location.pathname !== '/login' && !(ADMIN_SURFACE && String(error.config?.url || '').endsWith('/admin/auth/me'))) {
       const redirect = window.location.pathname + window.location.search
       window.location.assign('/login?redirect=' + encodeURIComponent(redirect))
     }

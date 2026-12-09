@@ -1,0 +1,40 @@
+name: dual-frontend
+on: [push, pull_request]
+permissions:
+  contents: read
+concurrency:
+  group: dual-frontend-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm --prefix web install --no-audit --no-fund
+      - run: npm --prefix admin-web install --no-audit --no-fund
+      - run: npm --prefix web run build
+      - run: npm --prefix admin-web run build
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm --prefix web install --no-audit --no-fund
+      - run: npm --prefix admin-web install --no-audit --no-fund
+      - working-directory: admin-web
+        run: npx playwright install --with-deps chromium
+      - run: npm --prefix admin-web run test:e2e
+      - run: npm --prefix web run test:e2e

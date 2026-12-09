@@ -50,7 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
-          for dir in web agent/dsh agent/guard-plugin; do
+          for dir in web admin-web agent/dsh agent/guard-plugin; do
             label="${dir//\//-}"
             (
               cd "$dir" || exit 1
