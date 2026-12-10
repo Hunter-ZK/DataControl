@@ -3,7 +3,7 @@
 Global bootstrap administrators cannot use legacy APIs in pilot mode. Unit
 administrators manage only their own tenant and cannot delegate UNIT_ADMIN.
 """
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -70,11 +70,11 @@ def result(data):
 
 
 class Input(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    model_config = ConfigDict(extra="forbid")
 
 
 class Name(Input):
-    name: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=128, pattern=r"\S")
 
 
 class CreateUser(Input):
@@ -273,7 +273,7 @@ def bind_role(tenant_id: str, body: Bind, actor: User = Depends(get_current_user
                          RoleBinding.department_id == body.departmentId))
     if existing:
         return result({"id": existing.id})
-    key = str(uuid4())
+    key = str(uuid5(NAMESPACE_URL, f"datacontrol:{tenant_id}:{row.id}:{role.code}:{body.departmentId}"))
     db.add(RoleBinding(id=key, user_id=row.id, tenant_id=tenant_id, role_code=role.code, department_id=body.departmentId))
     account_management.revoke_credentials(db, row.id)
     audit(db, actor, "ROLE_BIND", key)
