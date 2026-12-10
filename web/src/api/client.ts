@@ -744,3 +744,22 @@ export const scopedAssetApi = {
   detail:(id:string)=>get<ScopedDatasetDetail>('/scoped/datasets/'+encodeURIComponent(id)),
   lineage:(id:string)=>get<ScopedLineage[]>('/scoped/datasets/'+encodeURIComponent(id)+'/lineage'),
 }
+
+
+export interface ScopedKnowledgeRule {
+  id:string; departmentId:string; datasetId:string; code:string; version:number; revision:number
+  name:string; content:string; status:string; authorId:number; reviewerId:number|null; publisherId:number|null
+  reviewNote:string|null; updatedAt:string
+}
+export interface ScopedKnowledgeDepartment {id:string;name:string;actions:string[]}
+export interface ScopedPublishedRule {code:string;version:number;name:string;content:string}
+const knowledgeBase='/admin/organization/knowledge'
+export const scopedKnowledgeApi = {
+  context:()=>get<{userId:number;departments:ScopedKnowledgeDepartment[]}>(knowledgeBase+'/context'),
+  assets:(departmentId:string,q:string,offset:number)=>get<{id:string;name:string;tableName:string}[]>(knowledgeBase+'/assets',{params:{departmentId,q,offset}}),
+  rules:(departmentId:string,offset:number)=>get<ScopedKnowledgeRule[]>(knowledgeBase+'/rules',{params:{departmentId,offset}}),
+  create:(body:{departmentId:string;datasetId:string;code:string;name:string;content:string})=>post<ScopedKnowledgeRule>(knowledgeBase+'/rules',body),
+  edit:async(id:string,body:{revision:number;name:string;content:string})=>(await http.put<{data:ScopedKnowledgeRule}>(knowledgeBase+'/rules/'+encodeURIComponent(id),body)).data.data,
+  transition:(id:string,revision:number,action:string,note:string)=>post<ScopedKnowledgeRule>(knowledgeBase+'/rules/'+encodeURIComponent(id)+'/transition',{revision,action,note}),
+  published:(id:string)=>get<ScopedPublishedRule[]>('/scoped/datasets/'+encodeURIComponent(id)+'/rules'),
+}
