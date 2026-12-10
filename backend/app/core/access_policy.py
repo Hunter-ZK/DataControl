@@ -21,6 +21,10 @@ METADATA_ROOTS = frozenset({
 })
 
 
+def scoped_pilot():
+    return os.getenv("DATACONTROL_SCOPED_PILOT") == "1"
+
+
 def check_startup():
     if ENV not in {"development", "test"}:
         raise RuntimeError("S0 release gate: staging/production startup blocked pending system security acceptance")

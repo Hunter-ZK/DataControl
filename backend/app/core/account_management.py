@@ -6,6 +6,7 @@ from backend.app.core import auth_sessions
 from backend.app.core.security import hash_password
 from backend.app.db.application_models import AuthSession, AgentRunGrant, AuditLog
 from backend.app.db.models import User
+from backend.app.db.organization_models import Membership
 
 
 class AccountConflict(RuntimeError):
@@ -29,7 +30,7 @@ def revoke_credentials(db, user_id):
                        model.revoked_at.is_(None)).values(revoked_at=stamp))
 
 
-def replace_password(db, user, password, *, actor_id, previous_hash):
+def replace_password(db, user, password, *, actor_id, previous_hash, force_change=False):
     validate_password(password, user.username)
     changed = db.execute(update(User).where(User.id == user.id, User.password_hash == previous_hash,
                              User.status == user.status).values(password_hash=hash_password(password))
@@ -37,6 +38,7 @@ def replace_password(db, user, password, *, actor_id, previous_hash):
     if changed != 1:
         db.rollback()
         raise AccountConflict("Account changed; reload before retrying")
+    db.execute(update(Membership).where(Membership.user_id == user.id).values(must_change_password=force_change))
     revoke_credentials(db, user.id)
     db.add(AuditLog(user_id=actor_id, action="ACCOUNT_PASSWORD_CHANGED",
                     target_type="USER", target_id=str(user.id)))

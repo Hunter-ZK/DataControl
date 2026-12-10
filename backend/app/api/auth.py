@@ -13,6 +13,8 @@ from backend.app.core.security import TOKEN_TTL_SECONDS
 from backend.app.core import access_policy, login_throttle, shared_login_limit, account_management
 from backend.app.db.models import User
 from backend.app.core.permissions import allowed
+from backend.app.core import scoped_permissions
+from backend.app.db.organization_models import Membership
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 admin_auth_router = APIRouter(prefix="/api/v1/admin/auth", tags=["admin-auth"])
@@ -33,6 +35,21 @@ def _bearer_token(authorization: str | None) -> str | None:
     return token if scheme.lower() == "bearer" and token else None
 
 
+def _admin_allowed(db, user):
+    if user.role == "SCOPED":
+        member = scoped_permissions.active_membership(db, user.id)
+        return bool(member and scoped_permissions.allowed_in(db, user.id, member.tenant_id, "org:manage"))
+    return allowed(user.role, "admin:access")
+
+
+def _identity(db, user):
+    member = db.get(Membership, user.id) if user.role == "SCOPED" else None
+    return {"id": user.id, "username": user.username, "displayName": user.display_name,
+            "role": user.role, "tenantId": member.tenant_id if member else None,
+            "mustChangePassword": bool(member and member.must_change_password),
+            "scopedPilot": access_policy.scoped_pilot()}
+
+
 def resolve_user(authorization, cookie, db, *, audience="portal"):
     # Explicit Authorization takes precedence; a malformed bearer never falls back.
     token = _bearer_token(authorization) if authorization else cookie
@@ -41,7 +58,9 @@ def resolve_user(authorization, cookie, db, *, audience="portal"):
         return None
     user = auth_sessions.live_user(db, digest)
     if user is not None:
-        if audience == "admin" and not allowed(user.role, "admin:access"):
+        if user.role == "SCOPED" and not scoped_permissions.active_membership(db, user.id):
+            return None
+        if audience == "admin" and not _admin_allowed(db, user):
             return None
         # Internal request context, never accepted from client JSON.
         user._auth_session_digest = digest
@@ -92,7 +111,9 @@ def _login(body, request, response, db, *, audience):
     valid = verify_password(body.password, (user.password_hash if user and user.password_hash else _DUMMY_HASH))
     if user is None or user.status != "ENABLED" or not user.password_hash or not valid:
         raise HTTPException(status_code=401, detail="Invalid username or password")
-    if audience == "admin" and not allowed(user.role, "admin:access"):
+    if user.role == "SCOPED" and not scoped_permissions.active_membership(db, user.id):
+        raise HTTPException(403, "Organization access denied")
+    if audience == "admin" and not _admin_allowed(db, user):
         raise HTTPException(403, "Management access denied")
     # Lock the observed account credential in the same transaction as session creation.
     # A concurrent password reset or disable cannot mint a new session from the old password.
@@ -111,15 +132,15 @@ def _login(body, request, response, db, *, audience):
         "code": "OK",
         "data": {
             **({"accessToken": token, "tokenType": "bearer"} if body.transport == "bearer" else {"tokenType": "cookie"}),
-            "user": {"id": user.id, "username": user.username, "displayName": user.display_name, "role": user.role},
+            "user": _identity(db, user),
         },
     }
 
 
 @admin_auth_router.get("/me")
 @router.get("/me")
-def me(user: User = Depends(get_current_user)):
-    return {"code": "OK", "data": {"id": user.id, "username": user.username, "displayName": user.display_name, "role": user.role}}
+def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return {"code": "OK", "data": _identity(db, user)}
 
 
 @admin_auth_router.post("/logout")
@@ -143,8 +164,9 @@ class PasswordChange(BaseModel):
     newPassword: str = Field(min_length=15, max_length=128)
 
 
+@admin_auth_router.post("/password")
 @router.post("/password")
-def change_password(body: PasswordChange, response: Response,
+def change_password(body: PasswordChange, request: Request, response: Response,
                     user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     previous = user.password_hash
     if not verify_password(body.currentPassword, previous):
@@ -158,5 +180,5 @@ def change_password(body: PasswordChange, response: Response,
         raise HTTPException(422, str(exc)) from exc
     except account_management.AccountConflict as exc:
         raise HTTPException(409, str(exc)) from exc
-    response.delete_cookie(browser_security.COOKIE, path="/api", httponly=True, samesite="strict")
+    response.delete_cookie(browser_security.cookie_name(request.url.path), path=browser_security.ADMIN_PATH if browser_security.is_admin_path(request.url.path) else "/api", httponly=True, samesite="strict")
     return {"code":"OK", "data":{"changed":True, "sessionsRevoked":True}}

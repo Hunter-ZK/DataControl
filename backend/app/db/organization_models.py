@@ -3,7 +3,7 @@
 A membership belongs to one tenant. Department permissions are granted through
 independent role bindings, never by unioning permissions and scopes separately.
 """
-from sqlalchemy import ForeignKey, ForeignKeyConstraint, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, ForeignKey, ForeignKeyConstraint, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.models import Base
@@ -28,6 +28,7 @@ class Membership(Base):
     __tablename__ = "sys_membership"
     user_id: Mapped[int] = mapped_column(ForeignKey("sys_user.id"), primary_key=True)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("sys_tenant.id"), nullable=False, index=True)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
     __table_args__ = (UniqueConstraint("user_id", "tenant_id"),)
 
 

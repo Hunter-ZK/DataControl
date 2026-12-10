@@ -110,7 +110,8 @@ def test_upgrade_from_pre_alembic_p0_schema(tmp_path: Path) -> None:
         assert metric_row == ("各项贷款余额", "ADDITIVE", "BASE", "MAX")
 
         revision = connection.execute("SELECT version_num FROM alembic_version").fetchone()[0]
-        assert revision == "20261209_0020"
+        assert revision == "20261209_0021"
+        assert "must_change_password" in _columns(connection, "sys_membership")
         assert {"tenant_id", "department_id", "role_code", "user_id"} <= _columns(connection, "sys_role_binding")
         assert {"dataset_id", "tenant_id", "department_id"} <= _columns(connection, "sys_asset_scope")
         assert {"rule_id", "asset_type", "asset_id"} <= _columns(connection, "biz_business_rule_asset")

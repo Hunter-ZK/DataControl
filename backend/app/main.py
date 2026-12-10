@@ -4,6 +4,8 @@ from starlette.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from backend.app.api.organization import router as organization_router
+from backend.app.api.scoped_assets import router as scoped_assets_router
 from backend.app.api.activity import router as activity_router, admin_audit_router
 from backend.app.api.admin import router as admin_router
 from backend.app.api.agent import router as agent_router
@@ -15,7 +17,7 @@ from backend.app.api.business_rules import router as business_rules_router
 from backend.app.api.sql_examples import admin_router as sql_examples_admin_router, router as sql_examples_router
 from backend.app.api.assets import router as assets_router
 from backend.app.api.auth import router as auth_router, admin_auth_router, resolve_user
-from backend.app.core import access_policy, browser_security
+from backend.app.core import access_policy, browser_security, scoped_boundary
 from backend.app.db.session import SessionLocal
 from backend.app.api.details import router as details_router
 from backend.app.api.naming_workbench import router as naming_router
@@ -41,9 +43,10 @@ app = FastAPI(title="DataControl API", version="0.5.0-p2", lifespan=lifespan,
               redoc_url=None, openapi_url="/openapi.json" if access_policy.ENV == "test" else None)
 
 
-def _authenticated(authorization, cookie, audience):
+def _request_access(authorization, cookie, audience, path):
     with SessionLocal() as db:
-        return resolve_user(authorization, cookie, db, audience=audience) is not None
+        user = resolve_user(authorization, cookie, db, audience=audience)
+        return user is not None, scoped_boundary.deny_reason(db, user, path)
 
 
 @app.middleware("http")
@@ -57,14 +60,20 @@ async def access_boundary(request: Request, call_next):
             and not browser_security.browser_write_allowed(request)):
         return JSONResponse({"detail":"Browser origin or client header rejected"}, status_code=403,
                             headers={"Cache-Control":"no-store"})
-    if access_policy.ENV != "test" and (path == "/api" or path.startswith("/api/")):
+    if path == "/api" or path.startswith("/api/"):
         if not (request.method == "POST" and path in {"/api/v1/auth/login", "/api/v1/admin/auth/login"}):
             credential = request.headers.get("X-DataControl-Service")
             service = (access_policy.is_metadata_service(request.method, path, credential)
                        or access_policy.is_grant_verifier(request.method, path, credential))
-            if not service and not await run_in_threadpool(_authenticated, authorization, cookie, "admin" if admin else "portal"):
-                return JSONResponse({"detail": "Authentication required"}, status_code=401,
-                                    headers={"Cache-Control": "no-store", "WWW-Authenticate": "Bearer"})
+            if access_policy.scoped_pilot() and service:
+                return JSONResponse({"detail": "Unscoped service disabled in pilot"}, status_code=403)
+            if access_policy.ENV != "test" or authorization or cookie or access_policy.scoped_pilot():
+                authenticated, denied = await run_in_threadpool(_request_access, authorization, cookie, "admin" if admin else "portal", path)
+                if not authenticated and not service and (access_policy.ENV != "test" or access_policy.scoped_pilot()):
+                    return JSONResponse({"detail": "Authentication required"}, status_code=401,
+                                        headers={"Cache-Control": "no-store", "WWW-Authenticate": "Bearer"})
+                if denied:
+                    return JSONResponse({"detail": denied}, status_code=403, headers={"Cache-Control": "no-store"})
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
@@ -73,6 +82,8 @@ async def access_boundary(request: Request, call_next):
         response.headers["Cache-Control"] = "no-store"
     return response
 
+app.include_router(organization_router)
+app.include_router(scoped_assets_router)
 app.include_router(auth_router)
 app.include_router(admin_auth_router)
 app.include_router(assets_router)
