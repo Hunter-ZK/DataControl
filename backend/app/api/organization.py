@@ -8,18 +8,18 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.api.assets import get_db
 from backend.app.api.auth import get_current_user
-from backend.app.core import access_policy, account_management, scoped_permissions as policy
+from backend.app.core import access_policy, account_management, auth_sessions, scoped_permissions as policy
 from backend.app.core.security import hash_password
 from backend.app.db.application_models import AuditLog
 from backend.app.db.models import Dataset, User
 from backend.app.db.organization_models import (
-    Tenant, Department, Membership, ScopedRole, RolePermission, RoleBinding, AssetScope,
+    Tenant, Department, Membership, ScopedRole, RolePermission, RoleBinding, AssetScope, OrganizationAudit,
 )
 
 router = APIRouter(prefix="/api/v1/admin/organization", tags=["organization"])
@@ -39,7 +39,23 @@ def guard(db, user, tenant_id=None):
         raise HTTPException(404, "Organization not found")
 
 
-def tenant(db, actor, tenant_id):
+def lock_tenant(db, actor, tenant_id):
+    # Obtain the SQLite writer lock before evaluating permissions or mutations.
+    # Shared PostgreSQL deployment is not certified by this path.
+    if db.get_bind().dialect.name != "sqlite":
+        raise HTTPException(503, "Organization write backend not accepted")
+    db.execute(update(Tenant).where(Tenant.id == tenant_id).values(status=Tenant.status)
+               .execution_options(synchronize_session=False))
+    db.refresh(actor)
+    if actor.status != "ENABLED":
+        raise HTTPException(403, "Account not enabled")
+
+
+def tenant(db, actor, tenant_id, *, write=False):
+    if write:
+        # Check before taking a lock, then check again after obtaining it.
+        guard(db, actor, tenant_id)
+        lock_tenant(db, actor, tenant_id)
     guard(db, actor, tenant_id)
     row = db.get(Tenant, tenant_id)
     if not row or row.status != "ENABLED":
@@ -54,8 +70,10 @@ def department(db, tenant_id, department_id):
     return row
 
 
-def audit(db, actor, action, target):
+def audit(db, actor, action, target, tenant_id):
     db.add(AuditLog(user_id=actor.id, action=action, target_type="ORGANIZATION", target_id=str(target)))
+    db.add(OrganizationAudit(tenant_id=tenant_id, actor_id=actor.id, action=action,
+                             object_id=str(target), created_at=auth_sessions.now()))
 
 
 def commit(db):
@@ -133,7 +151,7 @@ def create_tenant(body: Name, actor: User = Depends(get_current_user), db: Sessi
     try:
         db.flush()
         policy.initialize_roles(db, key)
-        audit(db, actor, "TENANT_CREATE", key)
+        audit(db, actor, "TENANT_CREATE", key, key)
         commit(db)
     except IntegrityError:
         db.rollback()
@@ -165,17 +183,17 @@ def detail(tenant_id: str, actor: User = Depends(get_current_user), db: Session 
 
 @router.post("/tenants/{tenant_id}/departments", status_code=201)
 def create_department(tenant_id: str, body: Name, actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    tenant(db, actor, tenant_id)
+    tenant(db, actor, tenant_id, write=True)
     key = str(uuid4())
     db.add(Department(id=key, tenant_id=tenant_id, name=body.name))
-    audit(db, actor, "DEPARTMENT_CREATE", key)
+    audit(db, actor, "DEPARTMENT_CREATE", key, tenant_id)
     commit(db)
     return result({"id": key})
 
 
 @router.post("/tenants/{tenant_id}/users", status_code=201)
 def create_user(tenant_id: str, body: CreateUser, actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    tenant(db, actor, tenant_id)
+    tenant(db, actor, tenant_id, write=True)
     try:
         account_management.validate_password(body.password, body.username)
     except ValueError as exc:
@@ -186,7 +204,7 @@ def create_user(tenant_id: str, body: CreateUser, actor: User = Depends(get_curr
     try:
         db.flush()
         db.add(Membership(user_id=user.id, tenant_id=tenant_id, must_change_password=True))
-        audit(db, actor, "MANAGED_USER_CREATE", user.id)
+        audit(db, actor, "MANAGED_USER_CREATE", user.id, tenant_id)
         commit(db)
     except IntegrityError:
         db.rollback()
@@ -195,9 +213,9 @@ def create_user(tenant_id: str, body: CreateUser, actor: User = Depends(get_curr
 
 
 def target_user(db, actor, tenant_id, user_id):
-    tenant(db, actor, tenant_id)
+    tenant(db, actor, tenant_id, write=True)
     member = db.get(Membership, user_id)
-    row = db.get(User, user_id)
+    row = db.get(User, user_id, populate_existing=True)
     if not member or member.tenant_id != tenant_id or not row or row.role != "SCOPED":
         raise HTTPException(404, "Account not found")
     if not platform(actor) and policy.allowed_in(db, user_id, tenant_id, "org:manage"):
@@ -211,6 +229,7 @@ def user_status(tenant_id: str, user_id: int, body: Status, actor: User = Depend
     if actor.id == row.id:
         raise HTTPException(409, "Cannot disable own account")
     try:
+        audit(db, actor, "MANAGED_USER_" + body.status, row.id, tenant_id)
         account_management.set_status(db, row, body.status, actor_id=actor.id)
     except account_management.AccountConflict as exc:
         raise HTTPException(409, str(exc)) from None
@@ -221,6 +240,7 @@ def user_status(tenant_id: str, user_id: int, body: Status, actor: User = Depend
 def reset_password(tenant_id: str, user_id: int, body: Password, actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
     row = target_user(db, actor, tenant_id, user_id)
     try:
+        audit(db, actor, "MANAGED_USER_PASSWORD_RESET", row.id, tenant_id)
         account_management.replace_password(db, row, body.password, actor_id=actor.id,
                                             previous_hash=row.password_hash, force_change=True)
     except ValueError as exc:
@@ -234,21 +254,21 @@ def reset_password(tenant_id: str, user_id: int, body: Password, actor: User = D
 def revoke_sessions(tenant_id: str, user_id: int, actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
     row = target_user(db, actor, tenant_id, user_id)
     account_management.revoke_credentials(db, row.id)
-    audit(db, actor, "MANAGED_USER_REVOKE", row.id)
+    audit(db, actor, "MANAGED_USER_REVOKE", row.id, tenant_id)
     commit(db)
     return result({"sessionsRevoked": True})
 
 
 @router.post("/tenants/{tenant_id}/roles", status_code=201)
 def create_role(tenant_id: str, body: CreateRole, actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    tenant(db, actor, tenant_id)
+    tenant(db, actor, tenant_id, write=True)
     if not set(body.permissions) <= policy.CUSTOM_PERMISSIONS or body.code in policy.BUILTINS:
         raise HTTPException(422, "Invalid custom permissions or reserved role")
     db.add(ScopedRole(tenant_id=tenant_id, code=body.code, name=body.name, kind="CUSTOM"))
     try:
         db.flush()
         db.add_all(RolePermission(tenant_id=tenant_id, role_code=body.code, permission=p) for p in set(body.permissions))
-        audit(db, actor, "ROLE_CREATE", tenant_id)
+        audit(db, actor, "ROLE_CREATE", tenant_id, tenant_id)
         commit(db)
     except IntegrityError:
         db.rollback()
@@ -277,14 +297,14 @@ def bind_role(tenant_id: str, body: Bind, actor: User = Depends(get_current_user
     key = str(uuid5(NAMESPACE_URL, f"datacontrol:{tenant_id}:{row.id}:{role.code}:{body.departmentId}"))
     db.add(RoleBinding(id=key, user_id=row.id, tenant_id=tenant_id, role_code=role.code, department_id=body.departmentId))
     account_management.revoke_credentials(db, row.id)
-    audit(db, actor, "ROLE_BIND", key)
+    audit(db, actor, "ROLE_BIND", key, tenant_id)
     commit(db)
     return result({"id": key})
 
 
 @router.delete("/tenants/{tenant_id}/bindings/{binding_id}")
 def unbind_role(tenant_id: str, binding_id: str, actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    tenant(db, actor, tenant_id)
+    tenant(db, actor, tenant_id, write=True)
     binding = db.get(RoleBinding, binding_id)
     if not binding or binding.tenant_id != tenant_id:
         raise HTTPException(404, "Binding not found")
@@ -293,7 +313,7 @@ def unbind_role(tenant_id: str, binding_id: str, actor: User = Depends(get_curre
         raise HTTPException(403, "Unit administrator is platform-managed")
     db.delete(binding)
     account_management.revoke_credentials(db, row.id)
-    audit(db, actor, "ROLE_UNBIND", binding_id)
+    audit(db, actor, "ROLE_UNBIND", binding_id, tenant_id)
     commit(db)
     return result({"removed": True})
 
@@ -301,13 +321,106 @@ def unbind_role(tenant_id: str, binding_id: str, actor: User = Depends(get_curre
 @router.post("/tenants/{tenant_id}/asset-scopes", status_code=201)
 def assign_asset(tenant_id: str, body: AssignAsset, actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
     guard(db, actor)
-    tenant(db, actor, tenant_id)
+    tenant(db, actor, tenant_id, write=True)
     department(db, tenant_id, body.departmentId)
     if not db.get(Dataset, body.datasetId):
         raise HTTPException(404, "Dataset not found")
     if db.get(AssetScope, body.datasetId):
         raise HTTPException(409, "Dataset already assigned; reassignment requires a reviewed migration")
     db.add(AssetScope(dataset_id=body.datasetId, tenant_id=tenant_id, department_id=body.departmentId))
-    audit(db, actor, "DATASET_SCOPE_ASSIGNED", body.datasetId)
+    audit(db, actor, "DATASET_SCOPE_ASSIGNED", body.datasetId, tenant_id)
     commit(db)
     return result({"assigned": True})
+
+
+class RoleUpdate(Name):
+    permissions: list[str] = Field(min_length=1, max_length=32)
+
+
+class UserUpdate(Input):
+    displayName: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/tenants/{tenant_id}/status")
+def tenant_status(tenant_id: str, body: Status, actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    guard(db, actor)
+    lock_tenant(db, actor, tenant_id)
+    guard(db, actor)
+    row = db.get(Tenant, tenant_id, populate_existing=True)
+    if not row:
+        raise HTTPException(404, "Organization not found")
+    row.status = body.status
+    for user_id in db.scalars(select(Membership.user_id).where(Membership.tenant_id == tenant_id)):
+        account_management.revoke_credentials(db, user_id)
+    audit(db, actor, "TENANT_" + body.status, tenant_id, tenant_id)
+    commit(db)
+    return result({"status": row.status})
+
+
+@router.put("/tenants/{tenant_id}/departments/{department_id}")
+def rename_department(tenant_id: str, department_id: str, body: Name, actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    tenant(db, actor, tenant_id, write=True)
+    row = department(db, tenant_id, department_id)
+    row.name = body.name
+    audit(db, actor, "DEPARTMENT_RENAME", department_id, tenant_id)
+    commit(db)
+    return result({"id": row.id})
+
+
+@router.put("/tenants/{tenant_id}/users/{user_id}")
+def edit_user(tenant_id: str, user_id: int, body: UserUpdate, actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    row = target_user(db, actor, tenant_id, user_id)
+    row.display_name = body.displayName
+    audit(db, actor, "MANAGED_USER_EDIT", row.id, tenant_id)
+    commit(db)
+    return result({"id": row.id})
+
+
+@router.put("/tenants/{tenant_id}/roles/{role_code}")
+def update_role(tenant_id: str, role_code: str, body: RoleUpdate, actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    tenant(db, actor, tenant_id, write=True)
+    row = db.get(ScopedRole, (tenant_id, role_code))
+    if not row or row.kind != "CUSTOM":
+        raise HTTPException(404, "Custom role not found")
+    if not set(body.permissions) <= policy.CUSTOM_PERMISSIONS:
+        raise HTTPException(422, "Invalid custom permissions")
+    row.name = body.name
+    db.execute(delete(RolePermission).where(RolePermission.tenant_id == tenant_id,
+                      RolePermission.role_code == role_code))
+    db.add_all(RolePermission(tenant_id=tenant_id, role_code=role_code, permission=p)
+               for p in set(body.permissions))
+    for user_id in set(db.scalars(select(RoleBinding.user_id).where(RoleBinding.tenant_id == tenant_id,
+                                           RoleBinding.role_code == role_code))):
+        account_management.revoke_credentials(db, user_id)
+    audit(db, actor, "ROLE_UPDATE", role_code, tenant_id)
+    commit(db)
+    return result({"code": role_code})
+
+
+@router.delete("/tenants/{tenant_id}/roles/{role_code}")
+def delete_role(tenant_id: str, role_code: str, actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    tenant(db, actor, tenant_id, write=True)
+    row = db.get(ScopedRole, (tenant_id, role_code))
+    if not row or row.kind != "CUSTOM":
+        raise HTTPException(404, "Custom role not found")
+    if db.scalar(select(RoleBinding.id).where(RoleBinding.tenant_id == tenant_id,
+                                             RoleBinding.role_code == role_code).limit(1)):
+        raise HTTPException(409, "Remove all role bindings first")
+    db.execute(delete(RolePermission).where(RolePermission.tenant_id == tenant_id,
+                      RolePermission.role_code == role_code))
+    db.delete(row)
+    audit(db, actor, "ROLE_DELETE", role_code, tenant_id)
+    commit(db)
+    return result({"removed": True})
+
+
+@router.get("/tenants/{tenant_id}/audit")
+def organization_audit(tenant_id: str, actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    # This is provisioning audit only, not a grant to inspect user business content.
+    guard(db, actor, tenant_id)
+    if not db.get(Tenant, tenant_id):
+        raise HTTPException(404, "Organization not found")
+    rows = db.scalars(select(OrganizationAudit).where(OrganizationAudit.tenant_id == tenant_id)
+                      .order_by(OrganizationAudit.id.desc()).limit(100)).all()
+    return result([{"id": r.id, "actorId": r.actor_id, "action": r.action,
+                    "objectId": r.object_id, "createdAt": r.created_at.isoformat()} for r in rows])

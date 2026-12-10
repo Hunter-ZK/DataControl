@@ -52,3 +52,12 @@ def dataset(asset_id: str, user: User = Depends(get_current_user), db: Session =
     return {"code": "OK", "data": {**payload(row), "columns": [
         {"assetId": c.asset_id, "columnName": c.column_name, "cnName": c.cn_name,
          "dataType": c.data_type, "description": c.biz_definition} for c in columns]}}
+
+
+@router.get("/permissions")
+def permissions(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    member, _ = scope(db, user)
+    return {"code": "OK", "data": {"tenantId": member.tenant_id, "grants": [
+        {"departmentId": d, "permission": p, "implemented": p == "asset:read"}
+        for d, p in sorted(set(policy.grants(db, user.id)), key=lambda x: (x[0] or "", x[1]))
+    ]}}

@@ -94,10 +94,24 @@ def test_organization_provisioning_and_department_isolation(tmp_path, monkeypatc
         identity(unit,"manager_a","Changed-synthetic-secret-789",True)
         assert [x["id"] for x in unit.get(prefix+"/context").json()["data"]["tenants"]] == [a]
         assert unit.get(prefix+tb).status_code == 404
+        assert unit.get(prefix+tb+"/audit").status_code == 404
+        assert unit.get(prefix+ta+"/audit").status_code == 200
+        assert unit.put(prefix+ta+"/roles/CUSTOM_READ", headers=aheaders, json={"name":"Changed","permissions":["agent:use"]}).status_code == 200
+        assert portal.get("/api/v1/scoped/datasets").status_code == 401
+        identity(portal,"member_a","Changed-synthetic-secret-456")
+        assert portal.get("/api/v1/scoped/datasets").json()["data"] == []
+        assert unit.delete(prefix+ta+"/roles/CUSTOM_READ",headers=aheaders).status_code == 409
         post(unit,ta+"/bindings",{"userId":u,"roleCode":"UNIT_ADMIN"},403)
         post(unit,ta+"/users/"+str(u)+"/status",{"status":"DISABLED"},200)
         assert portal.get("/api/v1/scoped/datasets").status_code == 401
         assert login(portal,"member_a","Changed-synthetic-secret-456").status_code == 401
+        post(admin,ta+"/status",{"status":"DISABLED"},200)
+        assert unit.get(prefix+"/context").status_code == 401
+        post(admin,ta+"/status",{"status":"ENABLED"},200)
+        identity(unit,"manager_a","Changed-synthetic-secret-789",True)
+        assert unit.get(prefix+ta).status_code == 200
+        monkeypatch.delenv("DATACONTROL_SCOPED_PILOT")
+        assert admin.get("/api/v1/admin/metadata/overview").status_code == 403
     finally:
         app.dependency_overrides.pop(get_db,None)
         engine.dispose()

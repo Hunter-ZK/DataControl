@@ -3,7 +3,9 @@
 A membership belongs to one tenant. Department permissions are granted through
 independent role bindings, never by unioning permissions and scopes separately.
 """
-from sqlalchemy import Boolean, ForeignKey, ForeignKeyConstraint, Integer, String, UniqueConstraint
+from datetime import datetime
+
+from sqlalchemy import DateTime, Boolean, ForeignKey, ForeignKeyConstraint, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.models import Base
@@ -70,3 +72,12 @@ class AssetScope(Base):
     department_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
     __table_args__ = (ForeignKeyConstraint(["tenant_id", "department_id"],
                                            ["sys_department.tenant_id", "sys_department.id"]),)
+
+class OrganizationAudit(Base):
+    __tablename__ = "sys_organization_audit"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("sys_tenant.id"), nullable=False, index=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("sys_user.id"), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    object_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)

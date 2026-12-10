@@ -110,8 +110,9 @@ def test_upgrade_from_pre_alembic_p0_schema(tmp_path: Path) -> None:
         assert metric_row == ("各项贷款余额", "ADDITIVE", "BASE", "MAX")
 
         revision = connection.execute("SELECT version_num FROM alembic_version").fetchone()[0]
-        assert revision == "20261209_0021"
+        assert revision == "20261209_0022"
         assert "must_change_password" in _columns(connection, "sys_membership")
+        assert {"tenant_id", "actor_id", "action", "object_id"} <= _columns(connection, "sys_organization_audit")
         assert {"tenant_id", "department_id", "role_code", "user_id"} <= _columns(connection, "sys_role_binding")
         assert {"dataset_id", "tenant_id", "department_id"} <= _columns(connection, "sys_asset_scope")
         assert {"rule_id", "asset_type", "asset_id"} <= _columns(connection, "biz_business_rule_asset")
@@ -176,7 +177,7 @@ def test_upgrade_from_existing_0008_creates_business_rule_lifecycle_table(tmp_pa
         } <= columns
         assert connection.execute(
             "SELECT version_num FROM alembic_version"
-        ).fetchone()[0] == "20261209_0021"
+        ).fetchone()[0] == "20261209_0022"
         assert {"rule_id", "asset_type", "asset_id"} <= _columns(connection, "biz_business_rule_asset")
     finally:
         connection.close()
