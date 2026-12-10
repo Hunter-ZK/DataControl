@@ -29,8 +29,8 @@ os._exit(17 if claim else 0)
 """
 
 
-def spawn(db):
-    return subprocess.Popen([sys.executable, "-c", CHILD, str(db.get_bind().url)],
+def spawn(session):
+    return subprocess.Popen([sys.executable, "-c", CHILD, str(session.get_bind().url)],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 
