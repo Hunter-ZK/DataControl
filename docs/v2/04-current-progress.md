@@ -1,7 +1,7 @@
 # DataControl 2.1 当前项目进度
 
 > 状态快照：2026-12-10
-> 代码基线：`feature/p1.3-business-rule-governance` @ `da0aef33442eca7771d758c4ac5f532758e51193`
+> 代码基线：`feature/p1.3-business-rule-governance` @ `5eb1ad4fae3eaa2a91528beab449b343c8ad1c22`
 > 本文是当前进度快照；后续代码提交后应更新本文件和 `02-development-roadmap.md`。代码已实现、自动化 CI 通过、本机验收、真实模型验收、正式发布是五种不同状态。
 
 ## 1. 仓库与验证基线
@@ -9,8 +9,8 @@
 | 项目 | 当前事实 |
 |---|---|
 | 活跃开发分支 | `feature/p1.3-business-rule-governance` |
-| 当前代码提交 | [da0aef3](https://github.com/Hunter-ZK/DataControl/commit/da0aef33442eca7771d758c4ac5f532758e51193) |
-| 近期开发量 | 相对上一轮 `9d399d7`，新增六批代码提交；详见本文件末尾本轮增量记录 |
+| 当前代码提交 | [5eb1ad4](https://github.com/Hunter-ZK/DataControl/commit/5eb1ad4fae3eaa2a91528beab449b343c8ad1c22) |
+| 近期开发量 | 相对上一轮 `d958fa6`，新增十批工程与回归修正提交；详见第7节 |
 | 默认分支 | `main` 仍停留在较早的 P2 冻结基线；本轮没有修改 main |
 | 生产状态 | S0 release gate 仍关闭；不能把当前开发分支暴露给单位用户或部署为生产服务 |
 
@@ -23,7 +23,7 @@
 | 双前端 | [48447570500](https://github.com/Hunter-ZK/DataControl/actions/runs/48447570500) | 4/4 jobs 成功 | Portal/Admin 构建和浏览器回归通过 |
 | 供应链证据 | [48447570433](https://github.com/Hunter-ZK/DataControl/actions/runs/48447570433) | 1/1 成功 | 候选 SBOM/扫描工作流完成；不代表正式依赖锁定或签名发布 |
 
-上轮文档提交 `9d399d7` 的 [CI](https://github.com/Hunter-ZK/DataControl/actions/runs/48505369214)、[双前端](https://github.com/Hunter-ZK/DataControl/actions/runs/48505369203)、[供应链](https://github.com/Hunter-ZK/DataControl/actions/runs/48505369453)、[SQL 隔离](https://github.com/Hunter-ZK/DataControl/actions/runs/48505369193) 均已确认成功。本轮代码提交后的完整 CI 以实际工作流状态为准，尚未签收。
+历史文档提交 `9d399d7` 的 [CI](https://github.com/Hunter-ZK/DataControl/actions/runs/48505369214)、[双前端](https://github.com/Hunter-ZK/DataControl/actions/runs/48505369203)、[供应链](https://github.com/Hunter-ZK/DataControl/actions/runs/48505369453)、[SQL 隔离](https://github.com/Hunter-ZK/DataControl/actions/runs/48505369193) 均已确认成功。本轮代码提交后的完整 CI 以实际工作流状态为准，尚未签收。
 
 CI 通过不证明本机模型、用户实际浏览器、内网网络、并发容量、生产代理、OS 沙箱或恢复演练已经通过。用户本机完整验证尚无本轮执行证据。
 
@@ -70,7 +70,7 @@ CI 通过不证明本机模型、用户实际浏览器、内网网络、并发�
 - 真实模型是否稳定调用上下文、规则和 Verified SQL 的端到端证据。
 - 独立本地 Embedding 模型的中文短码/长问题召回质量和容量评估。
 - 业务规则跨规则冲突、适用期/优先级和复杂规则落 SQL 的确定性验证。
-- 关键知识编制、审核、发布职责分离；当前同一管理员仍可完成多个动作。
+- 旧全局知识/Verified SQL 的职责分离及迁移仍未完成；组织部门规则已实现三账户分离、版本替代、同部门读权限交集和发布可见。
 - 独立保留集、实际模型消融和用户本机备份恢复演练。
 - 组织试点下搜索、关系、标准、指标、知识的完整 ACL 贯通。
 
@@ -86,7 +86,7 @@ CI 通过不证明本机模型、用户实际浏览器、内网网络、并发�
 **仍未完成**
 - MaxCompute 专有语法/函数覆盖；当前 Hive 近似转换不能被视为完整方言等价。
 - 复杂业务 SQL 的真实模型准确性和独立反例集验收。
-- SQL 测试管理 UI、可复用测试集、失败差异定位和版本化报告。
+- 已有文件式工作台、失败差异及输入摘要绑定报告；共享用例库、统一版本管理和经过安全验收的组织执行服务仍待实现。
 - 子进程/容器的 OS 级隔离、网络/文件系统/权限/资源逃逸测试。DuckDB 本身不是安全边界。
 - 任何模拟执行都只证明指定合成 Fixture 与目标方言子集，不证明真实生产引擎正确。
 
@@ -106,7 +106,7 @@ CI 通过不证明本机模型、用户实际浏览器、内网网络、并发�
 - 组织试点模式当前阻断 Agent/MCP；标准 Portal 的 run-grant 尚未与组织/部门 ACL 形成端到端授权。
 - 真实模型多阶段任务、超时取消、Worker 崩溃/重启、重复领取和故障注入实测。
 - 任务/成果/下载的组织范围授权及独立保留集。
-- Worker 局部日志及离线耗时/结果聚合已实现；独立进程领取和过期租约恢复、超时取消新增测试，尚需完整 CI 和实机验证。OpenTelemetry 跨服务 Trace/Span/Metrics、运行质量看板和真实模型容量仍未完成；Langfuse 尚未部署。
+- Worker 局部日志及离线耗时/结果聚合、Portal/Gateway/MCP 同 run ID 白名单事件已实现；独立进程领取和过期租约恢复、超时取消新增测试，尚需完整 CI 和实机验证。OpenTelemetry 跨服务 Trace/Span/Metrics、运行质量看板和真实模型容量仍未完成；Langfuse 尚未部署。
 
 ### P4 — 组织试点与正式内网交付
 
@@ -118,9 +118,11 @@ CI 通过不证明本机模型、用户实际浏览器、内网网络、并发�
 - 独立 Portal/Admin 登录 audience、管理审计、单位范围审计读取。
 - Scoped Portal 授权数据集列表、字面搜索、字段详情以及两端均授权的直接表血缘；不返回隐藏节点、任务名称或全局计数。
 - 跨单位、跨部门和旧版接口拒绝访问的真实 API 会话测试。
+- 部门规则编制、审核、发布三账户分离、版本替代、审计、管理端工作区和用户端已发布规则。
+- 组织知识备份校验、旧试点升级前快照、候选离线制品完整性清单。
 
 **明确未开放/未完成**
-- 组织模式不开放 Agent、SQL 测试、知识治理、全局搜索及未纳入 scope 的旧业务接口。
+- 组织模式不开放 Agent/MCP、组织 SQL 执行、全局搜索/知识及未纳入 scope 的旧业务接口；部门规则治理与已发布部门规则读取为新增独立受控切片。
 - 部门当前是平面结构；一个账号只属于一个单位；一个数据集当前只归属一个部门，跨部门共享需另行建模。
 - 现有数据集仍有 `table_name` 全局唯一约束；若不同单位允许相同物理表名，须先明确资产唯一键和迁移策略。
 - 组织授权采用关系策略，与旧 Casbin 角色授权尚未统一。
@@ -150,7 +152,7 @@ CI 通过不证明本机模型、用户实际浏览器、内网网络、并发�
 - 不因本次行业对标引入完整 OpenMetadata、DataHub、Dify、LangGraph、Keycloak、Langfuse、Kafka、Redis 或 Kubernetes。
 
 
-## 6. 2026-12-10 本轮代码增量（待完整验收）
+## 6. 2026-12-10 上轮代码增量（历史记录）
 
 | 批次 | 提交 | 内容 |
 |---|---|---|
@@ -161,5 +163,24 @@ CI 通过不证明本机模型、用户实际浏览器、内网网络、并发�
 | 5 | `b71df73` | 组织试点直接血缘；两端均需授权，旧版关系 API 仍拒绝 |
 | 6 | `da0aef3` | 本地 JSONL 文件、围栏版本关联、耗时/结果汇总 CLI |
 
-本轮未引入新外部依赖、未改数据库迁移、未开放真实业务连接、未解除生产门禁。代码与新增测试已提交，不代表新增测试已在所有目标平台执行。用户本机真实模型、完整多进程负载和正式安全 Gate 仍待验收。操作步骤见 [本轮核验](P3.6-engineering-acceptance.md)。
+上轮未引入新外部依赖、未改数据库迁移、未开放真实业务连接、未解除生产门禁。代码与新增测试已提交，不代表新增测试已在所有目标平台执行。用户本机真实模型、完整多进程负载和正式安全 Gate 仍待验收。操作步骤见 [本轮核验](P3.6-engineering-acceptance.md)。
 
+
+## 7. 本轮工程增量（待最终验收）
+
+| 提交 | 内容 |
+|---|---|
+| `302e469` | 修复进程恢复回归 Ruff F811 |
+| `ae06b17` | 部门规则独立 schema 0023、三角色工作流、授权与审计 |
+| `5575b12` | 双端部门知识工作区及发布规则读取 |
+| `9bc383d` | 真实 Cookie 会话负向测试、管理端 E2E |
+| `92db5ba` | SQL 文件式工作台与 CLI 输入 SHA-256 绑定 |
+| `422d568` | 修正管理端 E2E fixture 语法 |
+| `627cc9d` | Portal/Gateway/MCP 同 run ID 事件、组织 grant 显式拒绝 |
+| `8e53c4c` | 组织知识备份不变量、摘要验证、试点升级前快照 |
+| `37e69d9` | 离线候选制品清单及完整性验证 |
+| `5eb1ad4` | 更新 Atlas 导航回归，保留原有顺序并加入 SQL 工作台 |
+
+验证证据：上轮 `d958fa6` 主 CI 的 6 个后端任务因 Ruff F811 失败，已修复；中间提交 `9bc383d` 在 Ubuntu 3.13/3.14、macOS 3.13 的后端任务通过，后续推送取消其他在途任务。`37e69d9` SQL 隔离和供应链证据通过，双端三平台构建通过；用户端浏览器回归 19 通过、1 失败（旧导航预期未更新），已于 `5eb1ad4` 修正。最终提交的完整 CI 需以 [Actions](https://github.com/Hunter-ZK/DataControl/actions) 实际结论为准，不能把中间证据合并宣称最终全绿。
+
+本轮新增 Alembic 0023，未新增第三方运行依赖、未更换主架构、未解除生产门禁。完整操作见 [治理、SQL 工作台与交付核验](P4-governance-and-delivery-acceptance.md)。本机真实模型、Embedding、独立保留集、真实负载和 Linux 部署验收均未执行；组织 Agent/MCP 继续 fail closed。

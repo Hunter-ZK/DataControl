@@ -23,3 +23,7 @@ Production remains blocked. Before release: approve platform-specific dependency
 - [主 CI 48447570403](https://github.com/Hunter-ZK/DataControl/actions/runs/48447570403) 17/17 jobs 通过；这不替代目标 Linux 服务器离线安装和恢复演练。
 - 当前尚未证明：目标 OS/架构完整 lockfile、离线 wheelhouse/Node 包、签名制品与来源证明、秘密扫描及例外审批、加密备份与保留策略、异机恢复和正式 S6 验收。
 - 生产启动仍应 fail closed；不得通过配置开关绕过 S0 release gate。当前没有可宣称的生产发布包。
+
+## Follow-up increment
+
+Organization-table counts and department-rule ownership/actor invariants are included in backup/recovery checks. A trusted expected SHA-256 can be required before temporary recovery. Existing synthetic pilot upgrade produces a separate pre-migration SQLite snapshot. Candidate offline files can be inventoried and verified with `scripts/release_manifest.py`; see [offline candidate](../../deploy/linux/offline-candidate.md). No signature, complete offline dependency bundle, encryption or production restore approval is implied.

@@ -34,3 +34,7 @@ Install Playwright Chromium with `npm --prefix admin-web exec -- playwright inst
 ## 2026-12-10 状态修订
 
 本文件前半部分的“尚无 tenant/department ACL、无动态角色管理”属于早期阶段记录，已被当前代码更新。当前已实现组织/部门/自定义角色/数据集归属/独立 Portal 与 Admin 会话及跨单位/部门负向 API 测试；组织模式仍仅开放受控资产列表、字面检索、字段详情和两端均授权的直接表血缘，Agent/MCP、SQL 测试、知识治理和完整组织 ACL 尚未开放。最新证据见[当前项目进度](04-current-progress.md)和[组织试点记录](L1-organization-pilot.md)。
+
+## Later increment
+
+The earlier knowledge-blocked status applies to legacy/global knowledge and organization Agent knowledge. A separate scoped department rule workflow is now available with three distinct accounts, versioning and published-only reader access. See [acceptance](P4-governance-and-delivery-acceptance.md).

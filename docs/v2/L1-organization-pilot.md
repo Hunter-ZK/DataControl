@@ -7,7 +7,7 @@ This increment is an intentionally limited vertical slice, not shared-tenant pro
 - Platform bootstrap creates units, provisions unit administrators, and assigns existing synthetic dataset IDs. Unit administrators can manage their unit's departments, users, custom roles and bindings; cannot create other units, grant unit administrator, or operate on another tenant's account. A unit admin has no default dataset read permission.
 - Managed accounts require first/reset password change, revocation on account status/password/binding changes, and separate admin/portal sessions. Usernames are unique across the application instance. Roles are created from fixed permission codes; custom role editing revokes affected sessions, and deletion is allowed only without bindings. Built-ins are immutable. Unit status changes revoke all member sessions; departments can be renamed and managed display names edited. Scoped provisioning audit is read-only and limited to the chosen unit.
 - Scoped Portal dataset list, literal search, field detail and authorized one-hop table lineage. New scoped accounts cannot use legacy routes. In scoped mode all legacy business APIs, global search/knowledge/Agent and unscoped internal service access are blocked for every account. Existing worker refuses the organization database. Legacy launcher refuses startup if the database has organizations and pilot mode is disabled.
-- Current permissions for Agent, SQL testing, knowledge workflows, asset maintenance and auditor are definitions only, not enabled runtime features. Do not interpret role assignment as ability to run them. Full legacy mode is still available on the separate original synthetic development database.
+- Department-scoped rule author/reviewer/publisher permissions now enable the separate synthetic rule workflow, intersected with asset:read in the same department. Agent, SQL execution, other knowledge features, asset maintenance and auditor capabilities are not enabled runtime features. Do not interpret role assignment as ability to run them. Full legacy mode is still available on the separate original synthetic development database.
 
 ## Local acceptance (Windows PowerShell)
 Stop existing backend, Agent/Worker and frontends first; port 8000 must be free. In the same repository/venv:
@@ -40,7 +40,7 @@ npm --prefix admin-web run build
 
 ## Still blocking L1 full acceptance
 - Hierarchical department tree, role change version history, department-level business audit, cross-department shared assets and verified migration of the original metadata.
-- Scoped knowledge governance (distinct author/reviewer/publisher), search index/relations/standards/metrics, task artifacts, Agent/MCP runtime grants, SQL test product workflow, load/OS isolation and complete deployment acceptance.
+- Scoped Verified SQL, knowledge migration and conflict governance, search index/relations/standards/metrics, task artifacts, Agent/MCP runtime grants, SQL test product workflow, load/OS isolation and complete deployment acceptance.
 - SQLite writes now obtain a tenant write lock and recheck authorization; foreign-key enforcement and multi-process revocation races need further review. Do not enable real shared-tenant deployment. Current relational scoped policy evaluation is separate from the legacy Casbin adapter; consolidate before formal release.
 
 
@@ -52,3 +52,7 @@ npm --prefix admin-web run build
 ## 2026-12-10 直接血缘增量
 
 `GET /api/v1/scoped/datasets/{asset_id}/lineage` 先校验中心资产，再使用同一授权查询限制源和目标数据集，按稳定顺序分页。仅返回两端授权资产标识、名称、表名、证据状态，不返回任务名称、隐藏节点计数或穿越隐藏节点的多跳路径。组织试点页面只展示首50条；旧全局关系接口仍禁止。新增 API 负向用例覆盖跨部门、跨单位、授权撤销和旧版全局关系拒绝；浏览器回归使用 mocked response。组织 Agent、知识和 SQL 测试仍不开放。
+
+## Later increment: department knowledge and upgrade
+
+The preceding historical status predates the department-rule slice. Current pilot supports separate rule versions and three distinct actors, published-only reader access and tenant/department audit. Existing pilot databases must be upgraded with `python scripts/organization_pilot.py upgrade` after stopping services; a pre-migration snapshot is created. Agent/MCP and organization SQL execution remain denied. See [acceptance](P4-governance-and-delivery-acceptance.md).

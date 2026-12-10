@@ -39,3 +39,7 @@ Baseline 92d8ed9; this increment implements local code and acceptance candidates
 ## 2026-12-10 Fixture 测试增强
 
 输入类型与列声明严格匹配，避免 DuckDB 的隐式转换掩盖样本错误；非有限浮点拒绝。结果比较区分列名、行多重集及显式顺序，报告缺失/多余行的计数与最多10个样本，保留精确类型比较；使用同一人工预期结果反驳错误 INNER JOIN 和非严格正增长。仍仅 offline CLI / 合成测试；不接入普通 Agent/MCP，不支持真实业务数据或生产执行。正式容器逃逸、方言等价及工作台仍待验收。
+
+## Follow-up increment
+
+Standard Portal `/workbench/sql-test` edits and exports local synthetic JSON and imports a CLI result whose SHA-256 matches the exact input bytes. No HTTP SQL execution or server-side library is opened. Use `python -m agent3.evaluation.sql_test_cases --input CASE.json --output REPORT.json` in a separate synthetic execution environment; output must not already exist. Input hash binding is not a signed attestation. See [acceptance](P4-governance-and-delivery-acceptance.md).

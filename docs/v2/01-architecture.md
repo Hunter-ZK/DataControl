@@ -4,7 +4,7 @@
 >
 > 配套：[开发路线图](02-development-roadmap.md) · [行业标杆对标](03-industry-benchmark.md) · [当前项目进度](04-current-progress.md)
 >
-> 当前代码基线：`feature/p1.3-business-rule-governance` @ `da0aef33442eca7771d758c4ac5f532758e51193`（2026-12-10）。本文件记录架构目标与当前代码边界，不代表真实模型、本机部署或生产验收通过。历史 [V4 架构](../01-architecture.md)、[迁移记录](../P3-AGENT-MIGRATION.md)、[旧交付计划](../10-plan.md) 保留作历史依据；具体实现以批准的 ADR 和当前进度记录为准。
+> 当前代码基线：`feature/p1.3-business-rule-governance` @ `5eb1ad4fae3eaa2a91528beab449b343c8ad1c22`（2026-12-10）。本文件记录架构目标与当前代码边界，不代表真实模型、本机部署或生产验收通过。历史 [V4 架构](../01-architecture.md)、[迁移记录](../P3-AGENT-MIGRATION.md)、[旧交付计划](../10-plan.md) 保留作历史依据；具体实现以批准的 ADR 和当前进度记录为准。
 
 ## 1. 产品目标与约束
 
@@ -164,13 +164,13 @@ flowchart TB
 
 - 元数据检索：`backend/app/search/engine.py` 仍以 SQLite FTS5 保存派生索引，实际字面检索采用参数化 LIKE 与确定性排序；`search/smart.py` 增加词法候选与可选本地向量检索。向量存储仍是 SQLite 实现，Qdrant/OpenSearch 均未选为正式依赖。
 - 领域上下文：P1.1 智能检索、P1.2 ContextService/SchemaLinker/TaskContext 已接入 Portal、Agent/MCP 和证据展示；真实 Embedding 与真实模型质量仍需单独评估。
-- 业务知识：业务规则和 Verified SQL 已有持久化、版本、审核状态、元数据关联及上下文引用；规则编制/审核/发布目前可由同一管理员完成，尚未实现职责分离和完整冲突治理。
+- 业务知识：业务规则和 Verified SQL 已有持久化、版本、审核状态、元数据关联及上下文引用；旧全局规则仍保留原治理流程；组织试点新增独立部门规则表、同部门资产授权交集、编制/审核/发布三个不同账户、版本替代及发布后可见。未迁移旧规则或 Verified SQL，未接入组织 Agent 上下文，完整冲突治理待完成。
 - Agent 身份：MCP 已从静态 PoC 身份改为 Portal 签发/校验的 run capability，并使用请求级身份上下文；但组织试点模式有意阻断 Agent/MCP 和旧版全局业务 API，组织身份到 Agent 工具的完整授权闭环尚未开放。
 - 身份与浏览器会话：已有 Argon2id、服务端不透明会话、Portal/Admin 独立 audience、HttpOnly Cookie、Origin 写请求校验、会话撤销及登录限流。当前浏览器 Origin 策略仍是本机开发约束，正式 HTTPS 域名、可信代理、SSO/step-up 与生产密钥托管未验收。
-- SQL 测试：已有参数化合成 Fixture、独立预期结果断言及受限子进程执行；DuckDB/子进程资源限制不等于抵御恶意多租户的 OS/容器安全沙箱。增加 Fixture 类型严格检查、结果差异和边界业务反例；不得把模拟通过解释为生产 SQL 正确。
+- SQL 测试：已有参数化合成 Fixture、独立预期结果断言及受限子进程执行；DuckDB/子进程资源限制不等于抵御恶意多租户的 OS/容器安全沙箱。增加 Fixture 类型严格检查、结果差异和边界业务反例；标准 Portal 新增本地文件式 SQL 工作台，独立 CLI 生成绑定输入 SHA-256 的报告，不上传、不通过 HTTP 执行 SQL；不得把模拟通过解释为生产 SQL 正确。
 - 并发与任务：持久任务、幂等键、租约/fencing、阶段 checkpoint、取消及 SQLite 任务准入限额已有实现；当前限额是工程默认值，不是容量实测。本轮增加独立进程领取竞争、退出后的过期租约恢复、旧围栏拒绝及超时取消回归；完整多进程压力、多主机和正式 PostgreSQL 并发行为尚未验证。
-- 组织管理：已有合成数据组织试点，包括单位、平面部门、用户、内置/自定义角色、部门授权、数据集归属、独立 Portal/Admin 入口及管理审计。组织试点仅开放受控资产列表/详情和两端均授权的直接表血缘；Agent、SQL 测试、知识治理等角色权限目前尚未全部接入运行时。
-- 运行追踪：Worker 已提供本地白名单 JSONL 生命周期事件、任务/围栏版本/阶段/Gateway run ID、耗时与结果分类，以及离线统计 CLI；没有 Prompt、SQL、凭据或模型正文。暂未接入 OpenTelemetry 跨服务 Trace/Span 导出，也不等于不可篡改审计。
+- 组织管理：已有合成数据组织试点，包括单位、平面部门、用户、内置/自定义角色、部门授权、数据集归属、独立 Portal/Admin 入口及管理审计。组织试点开放受控资产列表/详情、两端均授权的直接表血缘和部门规则治理；组织 Agent/MCP、共享 SQL 执行、全局知识及其余未做 scope 的 API 仍禁止。
+- 运行追踪：Worker 已提供本地白名单 JSONL 生命周期事件、任务/围栏版本/阶段/Gateway run ID、耗时与结果分类，以及离线统计 CLI；没有 Prompt、SQL、凭据或模型正文。Portal grant、Gateway execution 和 MCP transport 已补充同一 run ID 的白名单结构化日志；暂未接入 OpenTelemetry 标准 Trace/Span/OTLP 导出，也不等于不可篡改审计。
 - `agent/runtime-manifest.json` 仍标记 `realModelAccepted=false`；真实模型端到端验收、本机完整验证、独立保留集和正式发布 Gate 均未通过。
 
 详见[当前项目进度](04-current-progress.md)，不要将代码存在、CI 通过或合成测试通过等同于正式产品验收。
