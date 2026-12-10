@@ -23,6 +23,7 @@ from backend.app.core import knowledge_epoch
 MAX_ATTEMPT_SECONDS = 600
 MAX_EXTRACTION_SECONDS = 1800
 RENEW_SECONDS = 15
+CANCEL_GRACE_SECONDS = 5
 
 
 def build_prompt(question, confirmed_decisions):
@@ -184,8 +185,11 @@ async def run_once(runtime=None):
         with SessionLocal() as db:
             try:
                 is_budget = isinstance(exc, ValueError) and "prompt budget" in str(exc)
+                reason = ("Task context exceeds prompt budget; split task" if is_budget else
+                          "Agent attempt timed out" if isinstance(exc, TimeoutError) else
+                          "Agent attempt failed")
                 tasks.fail(db, claim["taskId"], claim["fence"], retryable=not is_budget,
-                           reason="Task context exceeds prompt budget; split task" if is_budget else "Agent attempt failed")
+                           reason=reason)
             except HTTPException as exc:
                 if exc.status_code != 409:
                     raise
@@ -197,7 +201,7 @@ async def run_once(runtime=None):
                 job.cancel()
         if active.get("runId"):
             with suppress(Exception):
-                await runtime.cancel(active["runId"])
+                await asyncio.wait_for(runtime.cancel(active["runId"]), timeout=CANCEL_GRACE_SECONDS)
         await asyncio.gather(attempt, lease, return_exceptions=True)
         worker_telemetry.emit("attempt_finished", claim, outcome=outcome,
                               elapsed_ms=worker_telemetry.elapsed(start))
