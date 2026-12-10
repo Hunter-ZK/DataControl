@@ -1,12 +1,12 @@
 """Minimal scoped dataset/column read path; no legacy search/index reuse."""
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session, aliased
 
 from backend.app.api.assets import get_db
 from backend.app.api.auth import get_current_user
 from backend.app.core import access_policy, scoped_permissions as policy
-from backend.app.db.models import Column, Dataset, User
+from backend.app.db.models import Column, Dataset, TableLineage, User
 from backend.app.db.organization_models import AssetScope
 
 router = APIRouter(prefix="/api/v1/scoped", tags=["scoped-assets"])
@@ -52,6 +52,35 @@ def dataset(asset_id: str, user: User = Depends(get_current_user), db: Session =
     return {"code": "OK", "data": {**payload(row), "columns": [
         {"assetId": c.asset_id, "columnName": c.column_name, "cnName": c.cn_name,
          "dataType": c.data_type, "description": c.biz_definition} for c in columns]}}
+
+
+@router.get("/datasets/{asset_id}/lineage")
+def direct_lineage(asset_id: str, limit: int = Query(50, ge=1, le=100),
+                   offset: int = Query(0, ge=0),
+                   user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Only direct edges whose two endpoints are in the same authorized projection.
+
+    Never traverse an unauthorized node or expose global counts, task names or
+    paths. This is a limited metadata read, not full lineage authorization.
+    """
+    authorized = query(db, user).with_only_columns(Dataset.asset_id)
+    if db.scalar(authorized.where(Dataset.asset_id == asset_id)) is None:
+        raise HTTPException(404, "Asset not found")
+    src, dst = aliased(Dataset), aliased(Dataset)
+    stmt = (select(TableLineage, src, dst)
+            .join(src, src.asset_id == TableLineage.src_asset_id)
+            .join(dst, dst.asset_id == TableLineage.dst_asset_id)
+            .where(TableLineage.src_asset_id.in_(authorized),
+                   TableLineage.dst_asset_id.in_(authorized),
+                   or_(TableLineage.src_asset_id == asset_id,
+                       TableLineage.dst_asset_id == asset_id))
+            .order_by(TableLineage.src_asset_id, TableLineage.dst_asset_id, TableLineage.id)
+            .offset(offset).limit(limit))
+    return {"code": "OK", "data": [
+        {"source": s.asset_id, "sourceName": s.biz_name, "sourceTable": s.table_name,
+         "target": d.asset_id, "targetName": d.biz_name, "targetTable": d.table_name,
+         "evidence": edge.evidence if edge.evidence in {"CONFIRMED", "INFERRED"} else "UNKNOWN"}
+        for edge, s, d in db.execute(stmt)]}
 
 
 @router.get("/permissions")

@@ -737,8 +737,10 @@ export const organizationApi = {
 }
 export interface ScopedDataset {assetId:string;tableName:string;bizName:string;description:string|null;layerCode:string;status:string}
 export interface ScopedDatasetDetail extends ScopedDataset {columns:{assetId:string;columnName:string;cnName:string|null;dataType:string;description:string|null}[]}
+export interface ScopedLineage {source:string;sourceName:string;sourceTable:string;target:string;targetName:string;targetTable:string;evidence:string}
 export const scopedAssetApi = {
   permissions:()=>get<{tenantId:string;grants:{departmentId:string|null;permission:string;implemented:boolean}[]}>('/scoped/permissions'),
   list:(q:string,offset:number)=>get<ScopedDataset[]>('/scoped/datasets',{params:{q,offset,limit:50}}),
   detail:(id:string)=>get<ScopedDatasetDetail>('/scoped/datasets/'+encodeURIComponent(id)),
+  lineage:(id:string)=>get<ScopedLineage[]>('/scoped/datasets/'+encodeURIComponent(id)+'/lineage'),
 }

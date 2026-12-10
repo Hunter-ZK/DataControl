@@ -5,7 +5,7 @@ from sqlalchemy.orm import sessionmaker
 
 from backend.app.api.assets import get_db
 from backend.app.core.security import hash_password
-from backend.app.db.models import Base, User, Dataset, Catalog, Column
+from backend.app.db.models import Base, User, Dataset, Catalog, Column, TableLineage
 from backend.app.main import app
 import backend.app.main as main
 
@@ -18,11 +18,17 @@ def test_organization_provisioning_and_department_isolation(tmp_path, monkeypatc
         db.add(User(username="bootstrap", display_name="Bootstrap", role="ADMIN", status="ENABLED",
                     password_hash=hash_password("synthetic-bootstrap-secret-123")))
         db.add(Catalog(catalog_code="test", catalog_name="Synthetic"))
-        for asset in ("synthetic-a", "synthetic-b", "synthetic-c"):
+        for asset in ("synthetic-a", "synthetic-b", "synthetic-c", "synthetic-d"):
             db.add(Dataset(asset_id=asset, table_name=asset, biz_name=asset, workspace_code="test",
                            layer_code="ODS", catalog_code="test"))
             db.add(Column(asset_id=asset+"-col", dataset_id=asset, column_name="id",
                           ordinal_no=1, data_type="BIGINT"))
+        db.add_all([
+            TableLineage(src_asset_id="synthetic-a", dst_asset_id="synthetic-d", task_name="internal"),
+            TableLineage(src_asset_id="synthetic-a", dst_asset_id="synthetic-b", task_name="hidden-department"),
+            TableLineage(src_asset_id="synthetic-c", dst_asset_id="synthetic-a", task_name="hidden-tenant"),
+            TableLineage(src_asset_id="synthetic-b", dst_asset_id="synthetic-d", task_name="hidden-hop"),
+        ])
         db.commit()
     monkeypatch.setattr(main, "SessionLocal", factory)
     monkeypatch.setenv("DATACONTROL_SCOPED_PILOT", "1")
@@ -69,7 +75,7 @@ def test_organization_provisioning_and_department_isolation(tmp_path, monkeypatc
         post(admin,ta+"/bindings",{"userId":u,"roleCode":"BASIC","departmentId":d3},404)
         post(admin,ta+"/bindings",{"userId":v,"roleCode":"BASIC","departmentId":d1},404)
         post(admin,ta+"/bindings",{"userId":manager,"roleCode":"UNIT_ADMIN"})
-        for path, asset, dept in [(ta,"synthetic-a",d1),(ta,"synthetic-b",d2),(tb,"synthetic-c",d3)]:
+        for path, asset, dept in [(ta,"synthetic-a",d1),(ta,"synthetic-b",d2),(tb,"synthetic-c",d3),(ta,"synthetic-d",d1)]:
             post(admin,path+"/asset-scopes",{"datasetId":asset,"departmentId":dept})
         post(admin,tb+"/asset-scopes",{"datasetId":"synthetic-a","departmentId":d3},409)
         portal = TestClient(app, base_url="http://127.0.0.1:5173")
@@ -83,8 +89,16 @@ def test_organization_provisioning_and_department_isolation(tmp_path, monkeypatc
         assert portal.get("/api/v1/scoped/datasets/synthetic-b").status_code == 404
         assert portal.get("/api/v1/scoped/datasets/synthetic-c").status_code == 404
         assert portal.get("/api/v1/scoped/datasets/synthetic-a").json()["data"]["columns"][0]["columnName"] == "id"
-        assert [x["assetId"] for x in portal.get("/api/v1/scoped/datasets").json()["data"]] == ["synthetic-a"]
+        assert [x["assetId"] for x in portal.get("/api/v1/scoped/datasets").json()["data"]] == ["synthetic-a", "synthetic-d"]
         assert portal.get("/api/v1/scoped/datasets?q=synthetic-c").json()["data"] == []
+        lineage = portal.get("/api/v1/scoped/datasets/synthetic-a/lineage")
+        assert lineage.status_code == 200
+        edges = lineage.json()["data"]
+        assert [(e["source"], e["target"]) for e in edges] == [("synthetic-a", "synthetic-d")]
+        assert "taskName" not in edges[0] and "hidden-" not in lineage.text
+        assert portal.get("/api/v1/scoped/datasets/synthetic-b/lineage").status_code == 404
+        assert portal.get("/api/v1/scoped/datasets/synthetic-c/lineage").status_code == 404
+        assert portal.get("/api/v1/relations/graph/synthetic-a").status_code == 403
         assert portal.post("/api/v1/agent/query",headers=pheaders,json={}).status_code == 403
         assert login(admin,"member_a","Changed-synthetic-secret-456",True).status_code == 403
         unit = TestClient(app,base_url="http://127.0.0.1:5174")
@@ -100,6 +114,7 @@ def test_organization_provisioning_and_department_isolation(tmp_path, monkeypatc
         assert portal.get("/api/v1/scoped/datasets").status_code == 401
         identity(portal,"member_a","Changed-synthetic-secret-456")
         assert portal.get("/api/v1/scoped/datasets").json()["data"] == []
+        assert portal.get("/api/v1/scoped/datasets/synthetic-a/lineage").status_code == 404
         assert unit.delete(prefix+ta+"/roles/CUSTOM_READ",headers=aheaders).status_code == 409
         post(unit,ta+"/bindings",{"userId":u,"roleCode":"UNIT_ADMIN"},403)
         post(unit,ta+"/users/"+str(u)+"/status",{"status":"DISABLED"},200)

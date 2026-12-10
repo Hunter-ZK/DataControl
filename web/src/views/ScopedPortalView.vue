@@ -12,23 +12,24 @@
         </el-table>
         <el-button :disabled="offset===0" @click="page(-50)">上一页</el-button><el-button :disabled="rows.length<50" @click="page(50)">下一页</el-button>
       </div>
-      <section v-if="detail" class="dc-card content"><h2>{{detail.bizName}}</h2><p>{{detail.tableName}}</p><p>{{detail.description}}</p><el-table :data="detail.columns"><el-table-column prop="columnName" label="字段"/><el-table-column prop="cnName" label="中文名称"/><el-table-column prop="dataType" label="类型"/><el-table-column prop="description" label="描述"/></el-table></section>
+      <section v-if="detail" class="dc-card content"><h2>{{detail.bizName}}</h2><p>{{detail.tableName}}</p><p>{{detail.description}}</p><el-table :data="detail.columns"><el-table-column prop="columnName" label="字段"/><el-table-column prop="cnName" label="中文名称"/><el-table-column prop="dataType" label="类型"/><el-table-column prop="description" label="描述"/></el-table><h3>直接关联表（仅授权范围）</h3><p>最多展示 50 条直接血缘；不包含未授权资产或跨越未授权资产的路径。</p><el-table :data="lineage" empty-text="暂无可见直接关联"><el-table-column prop="sourceName" label="来源表"/><el-table-column prop="targetName" label="目标表"/><el-table-column prop="evidence" label="证据状态"/></el-table></section>
     </template>
   </main>
 </template>
 <script setup lang="ts">
 import {onMounted,ref} from 'vue'
 import {useRouter} from 'vue-router'
-import {authApi,scopedAssetApi,type ScopedDataset,type ScopedDatasetDetail} from '@/api/client'
+import {authApi,scopedAssetApi,type ScopedDataset,type ScopedDatasetDetail,type ScopedLineage} from '@/api/client'
 import AccountPasswordForm from '@/components/AccountPasswordForm.vue'
 const router=useRouter(),q=ref(''),offset=ref(0),rows=ref<ScopedDataset[]>([]),detail=ref<ScopedDatasetDetail|null>(null),busy=ref(false),error=ref(''),mustChange=ref(false)
 const grants=ref<{departmentId:string|null;permission:string;implemented:boolean}[]>([])
-let requestId=0
-async function load(){const id=++requestId;busy.value=true;error.value='';detail.value=null;try{const result=await scopedAssetApi.list(q.value,offset.value);if(id===requestId)rows.value=result}catch{if(id===requestId){rows.value=[];error.value='无法读取授权资产，请确认组织试点和账户权限'}}finally{if(id===requestId)busy.value=false}}
+const lineage=ref<ScopedLineage[]>([])
+let requestId=0,detailRequestId=0
+async function load(){const id=++requestId;++detailRequestId;busy.value=true;error.value='';detail.value=null;lineage.value=[];try{const result=await scopedAssetApi.list(q.value,offset.value);if(id===requestId)rows.value=result}catch{if(id===requestId){rows.value=[];error.value='无法读取授权资产，请确认组织试点和账户权限'}}finally{if(id===requestId)busy.value=false}}
 function search(){offset.value=0;void load()}
 function page(delta:number){offset.value=Math.max(0,offset.value+delta);void load()}
-async function selectRow(row:ScopedDataset){detail.value=null;try{detail.value=await scopedAssetApi.detail(row.assetId)}catch{error.value='无权读取该资产或资产已失效'}}
-function changed(){localStorage.removeItem('datacontrol_token');localStorage.removeItem('datacontrol_user');void router.replace('/login')}
+async function selectRow(row:ScopedDataset){const id=++detailRequestId;detail.value=null;lineage.value=[];error.value='';try{const [asset,edges]=await Promise.all([scopedAssetApi.detail(row.assetId),scopedAssetApi.lineage(row.assetId)]);if(id===detailRequestId){detail.value=asset;lineage.value=edges}}catch{if(id===detailRequestId)error.value='无权读取该资产或资产已失效'}}
+function changed(){++requestId;++detailRequestId;rows.value=[];detail.value=null;lineage.value=[];localStorage.removeItem('datacontrol_token');localStorage.removeItem('datacontrol_user');void router.replace('/login')}
 async function logout(){try{await authApi.logout();changed()}catch{error.value='退出未确认，请检查连接'}}
 onMounted(async()=>{try{const user=await authApi.me();mustChange.value=!!user.mustChangePassword;if(!mustChange.value){grants.value=(await scopedAssetApi.permissions()).grants;await load()}}catch{void router.replace('/login')}})
 </script>
