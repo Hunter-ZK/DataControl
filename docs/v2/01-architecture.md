@@ -46,7 +46,7 @@ flowchart TB
     API["Portal API / 资产服务"]:::done
     GW["Gateway / 会话及事件流"]:::improve
     TS["Task Service / 持久化"]:::improve
-    KS["知识治理 / 成果版本"]:::todo
+    KS["知识治理 / 成果版本"]:::improve
   end
   subgraph L3["L3 Agent Runtime"]
     direction LR
@@ -74,13 +74,13 @@ flowchart TB
       SEM["Semantic Registry / QueryIR / Compiler"]:::improve
       ONT["业务本体 / 关系约束"]:::todo
       AST["SQL AST / Lineage / Validator"]:::improve
-      BOX["受控 Sandbox 验证"]:::todo
+      BOX["受控 Sandbox 验证"]:::improve
     end
     subgraph TASK["Task & Quality Engine"]
       direction LR
       SK["专业 Skills / DDL / ETL"]:::improve
-      DIAG["复杂 SQL 差异诊断"]:::todo
-      REQ["需求分析 / 综合成果生成"]:::todo
+      DIAG["复杂 SQL 差异诊断"]:::improve
+      REQ["需求分析 / 综合成果生成"]:::improve
       EVAL["Evaluation"]:::improve
     end
   end
@@ -97,7 +97,7 @@ flowchart TB
     INF["SQLGlot / DuckDB 基础适配"]:::done
     MODEL["本地模型 / 关系数据库生产配置"]:::improve
     IDX["SQLite 向量索引 / 本地 Embedding"]:::improve
-    QUEUE["队列 / Worker / 沙箱隔离"]:::todo
+    QUEUE["队列 / Worker / 沙箱隔离"]:::improve
     DEP["HTTPS / 离线发布 / 备份"]:::todo
   end
   subgraph SYS["横向系统治理（贯穿 L1–L7）"]
@@ -105,7 +105,7 @@ flowchart TB
     S1["S1 认证 / RBAC / 资产与工具授权"]:::improve
     S2["S2 网络隔离 / 密钥 / 数据防泄漏"]:::todo
     S3["S3 AI 可信 / 注入防护 / 证据与审批"]:::improve
-    S4["S4 并发 / 限流 / 调度 / 资源隔离"]:::todo
+    S4["S4 并发 / 限流 / 调度 / 资源隔离"]:::improve
     S5["S5 重试 / 幂等 / 恢复 / 降级"]:::improve
     S6["S6 日志 / 指标 / 追踪 / 审计"]:::improve
     S7["S7 测试 / CI / 供应链 / 发布回滚"]:::improve
@@ -267,7 +267,7 @@ flowchart TB
   S -. "产品永久边界" .-> N["不连接任何真实业务数据库"]
 ```
 
-开发可以单机逻辑隔离；生产依单位安全要求定拓扑、账户、网络分段和审计保留期限。沙箱必须操作系统/容器级隔离、限制网络文件和资源；只允许支持的 SQL，禁止任意文件、扩展、外部访问及生产凭据。模型及检索组件不得静默外传。Web 并发、Agent 并发、模型并发分别限额；初期持久任务表+受限 Worker，必要时采用成熟队列。DataControl 自身应用数据库沿用既有候选 MySQL 或经 ADR 验证其他方案；不预设硬件、SLA 或性能指标。
+开发可以单机逻辑隔离；生产依单位安全要求定拓扑、账户、网络分段和审计保留期限。沙箱必须操作系统/容器级隔离、限制网络文件和资源；只允许支持的 SQL，禁止任意文件、扩展、外部访问及生产凭据。模型及检索组件不得静默外传。Web 并发、Agent 并发、模型并发分别限额；初期持久任务表+受限 Worker，必要时采用成熟队列。DataControl 自身应用数据库以 SQLite 作为开发/受控试点基线；正式多人部署优先评估 PostgreSQL 或单位批准的关系库，须经 ADR、迁移、事务和并发测试后确定；不预设硬件、SLA 或性能指标。
 
 ## 6. 数据架构
 
