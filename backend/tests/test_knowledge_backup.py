@@ -7,7 +7,8 @@ from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session
 
 from backend.app.db.models import Base, BusinessRule, Catalog, CommonSql, Dataset
-from scripts.backup_knowledge import backup, inspect_db, recovery_drill, quarantine_restored_runtime
+from scripts.backup_knowledge import backup, inspect_db, recovery_drill, quarantine_restored_runtime, verify_snapshot
+from backend.app.db import organization_models  # noqa: F401
 from backend.app.db.application_models import AuthSession, AgentRunGrant
 from backend.app.db.models import User
 
@@ -33,8 +34,13 @@ def test_knowledge_backup_restore_and_index_rebuild_do_not_touch_source(tmp_path
     assert report["integrity"] == "ok"
     assert report["counts"]["biz_business_rule"] == 1
     assert report["counts"]["ast_common_sql"] == 1
+    assert report["organizationCounts"]["biz_scoped_knowledge_rule"] == 0
     restored = recovery_drill(snapshot)
     assert restored["passed"] and restored["rebuiltIndexCount"] == 1
+    assert restored["restoredOrganizationCounts"] == report["organizationCounts"]
+    assert verify_snapshot(snapshot, report["sha256"])["passed"]
+    with pytest.raises(RuntimeError, match="SHA-256 mismatch"):
+        verify_snapshot(snapshot, "0" * 64)
     assert source.read_bytes() == before
     assert inspect_db(snapshot) == inspect_db(source)
     with pytest.raises(FileExistsError):

@@ -28,6 +28,9 @@ from backend.app.search.indexer import rebuild_search_index
 TABLES = ("ast_dataset", "ast_column", "biz_metric", "std_code_table", "std_data_standard",
           "std_word_root", "biz_stat_system", "biz_business_rule", "biz_business_rule_asset",
           "ast_common_sql", "ast_common_sql_dataset")
+ORG_TABLES = ("sys_tenant", "sys_department", "sys_membership", "sys_scoped_role",
+              "sys_scoped_role_permission", "sys_role_binding", "sys_asset_scope",
+              "sys_organization_audit", "biz_scoped_knowledge_rule")
 
 
 def inspect_db(path: Path) -> dict:
@@ -35,11 +38,28 @@ def inspect_db(path: Path) -> dict:
         if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise RuntimeError("SQLite integrity check failed")
         present = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        missing = set(TABLES) - present
+        missing = set(TABLES + ORG_TABLES) - present
         if missing:
             raise RuntimeError("Missing knowledge tables; upgrade the application schema first: " + ", ".join(sorted(missing)))
         counts = {table: db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in TABLES}
-        return {"counts": counts, "integrity": "ok"}
+        org_counts = {table: db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                      for table in ORG_TABLES}
+        # Scope is checked explicitly: legacy metadata can have historical FK gaps.
+        invalid = db.execute("""
+            SELECT COUNT(*) FROM biz_scoped_knowledge_rule r
+            LEFT JOIN sys_asset_scope s ON r.dataset_id=s.dataset_id
+            LEFT JOIN sys_department d ON r.department_id=d.id AND r.tenant_id=d.tenant_id
+            WHERE s.dataset_id IS NULL OR d.id IS NULL
+               OR s.tenant_id<>r.tenant_id OR s.department_id<>r.department_id
+               OR (r.status IN ('APPROVED','PUBLISHED','SUPERSEDED')
+                   AND (r.reviewer_id IS NULL OR r.author_id=r.reviewer_id))
+               OR (r.status IN ('PUBLISHED','SUPERSEDED')
+                   AND (r.publisher_id IS NULL OR r.publisher_id=r.author_id
+                        OR r.publisher_id=r.reviewer_id))
+        """).fetchone()[0]
+        if invalid:
+            raise RuntimeError("Scoped knowledge ownership or actor separation is invalid")
+        return {"counts": counts, "organizationCounts": org_counts, "integrity": "ok"}
 
 
 def backup(source: Path, destination: Path) -> dict:
@@ -112,18 +132,38 @@ def recovery_drill(snapshot: Path) -> dict:
         if before != after or index_count != actual_count or actual_count != expected_count:
             raise RuntimeError("Restored knowledge counts or derivative index count differ")
         return {"passed": True, "restoredCounts": after["counts"], "rebuiltIndexCount": actual_count,
+                "restoredOrganizationCounts": after["organizationCounts"],
                 "temporaryRestore": True, "sourceModified": False, "runtimeQuarantine": quarantine}
+
+
+def verify_snapshot(snapshot: Path, expected_sha256: str) -> dict:
+    if len(expected_sha256) != 64 or any(c not in "0123456789abcdef" for c in expected_sha256):
+        raise ValueError("Expected lowercase SHA-256 digest")
+    with snapshot.open("rb") as stream:
+        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    if actual != expected_sha256:
+        raise RuntimeError("Backup SHA-256 mismatch; refuse recovery")
+    return recovery_drill(snapshot)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--source", type=Path)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--verify-rebuild", action="store_true")
+    parser.add_argument("--verify-snapshot", type=Path)
+    parser.add_argument("--expected-sha256")
     args = parser.parse_args()
-    report = {"backup": backup(args.source, args.output)}
-    if args.verify_rebuild:
-        report["recovery"] = recovery_drill(args.output)
+    if args.verify_snapshot:
+        if not args.expected_sha256 or args.source or args.output or args.verify_rebuild:
+            parser.error("Snapshot verification requires only --verify-snapshot and --expected-sha256")
+        report = {"recovery": verify_snapshot(args.verify_snapshot, args.expected_sha256)}
+    else:
+        if not args.source or not args.output or args.expected_sha256:
+            parser.error("Backup requires --source and --output")
+        report = {"backup": backup(args.source, args.output)}
+        if args.verify_rebuild:
+            report["recovery"] = verify_snapshot(args.output, report["backup"]["sha256"])
     print(json.dumps(report, ensure_ascii=True, indent=2))
 
 
