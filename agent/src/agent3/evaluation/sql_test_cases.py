@@ -4,6 +4,7 @@ No production connections, arbitrary DDL, uploaded files, or external paths.
 This module is not exposed to MCP or the Portal until OS isolation is accepted.
 """
 from collections import Counter
+import hashlib
 import json
 import math
 from datetime import date
@@ -129,18 +130,43 @@ def evaluate_case(case: SQLTestCase) -> dict:
             "expectedColumns": case.expected_columns, "expectedRows": case.expected_rows}
 
 
+def evaluate_input(raw: bytes) -> tuple[dict, int]:
+    """Bind the report to exact source bytes, not to a browser reserialization."""
+    if len(raw) > 200_000:
+        raise ValueError("Fixture payload too large")
+    result = evaluate_case(SQLTestCase.model_validate_json(raw))
+    result = {**result, "schemaVersion": 1, "inputSha256": hashlib.sha256(raw).hexdigest()}
+    return result, 0 if result.get("assertion") == "passed" else 1
+
+
 def main():
+    import argparse
     import sys
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input", type=Path, help="Local synthetic JSON file; defaults to stdin")
+    parser.add_argument("--output", type=Path, help="New local UTF-8 report file; defaults to stdout")
+    args = parser.parse_args()
+    if args.output and args.output.exists():
+        parser.error("Use a new report filename")
     try:
-        raw = sys.stdin.buffer.read(200_001)
-        if len(raw) > 200_000:
-            raise ValueError("Fixture payload too large")
-        result = evaluate_case(SQLTestCase.model_validate_json(raw))
-        print(json.dumps(result, ensure_ascii=True, allow_nan=False))
-        return 0 if result.get("assertion") == "passed" else 1
+        if args.input:
+            with args.input.open("rb") as stream:
+                raw = stream.read(200_001)
+        else:
+            raw = sys.stdin.buffer.read(200_001)
+        result, code = evaluate_input(raw)
     except (ValueError, TypeError):
-        print('{"status":"invalid_test_case","assertion":"not_run"}')
-        return 2
+        result, code = {"schemaVersion": 1, "status": "invalid_test_case", "assertion": "not_run",
+                        "syntheticOnly": True, "productionExecution": False}, 2
+    output = json.dumps(result, ensure_ascii=True, allow_nan=False) + "\n"
+    if args.output:
+        with args.output.open("x", encoding="utf-8", newline="\n") as stream:
+            stream.write(output)
+    else:
+        print(output, end="")
+    return code
 
 
 if __name__ == "__main__":

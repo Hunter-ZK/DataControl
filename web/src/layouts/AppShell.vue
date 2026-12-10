@@ -149,6 +149,7 @@ const primary = [
   { to: '/workbench/naming', label: '字段规范化命名', icon: FileText },
   { to: '/standards', label: '数据标准', icon: BookOpenCheck, assetType: 'STANDARD' },
   { to: '/stat-systems', label: '统计制度', icon: FileText, assetType: 'STAT_SYSTEM' },
+  { to: '/workbench/sql-test', label: 'SQL 合成测试', icon: FileText },
 ]
 const secondary = [
   { to: '/overview', label: '数据概览', icon: BarChart3 },
@@ -159,7 +160,7 @@ const mobileLinks = computed(() => [
   ...secondary,
 ])
 const navGroups = computed(() => [
-  { title: '工作空间', items: [primary[0], primary[6], primary[7]] },
+  { title: '工作空间', items: [primary[0], primary[6], primary[7], primary[10]] },
   { title: '数据发现', items: [primary[2], primary[1]] },
   { title: '数据理解', items: [primary[5], primary[8], primary[3], primary[9], primary[4]] },
   { title: '其他', items: secondary },

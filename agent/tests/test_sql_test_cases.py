@@ -96,3 +96,15 @@ def test_customer_growth_fixture_catches_wrong_grain_and_missing_history():
         assert result["status"] == "completed", result
         assert result["assertion"] == expected_assertion
         assert result["productionExecution"] is False
+
+
+def test_report_fingerprint_binds_exact_input_bytes():
+    import hashlib
+    from agent3.evaluation.sql_test_cases import evaluate_input
+    raw = case("SELECT SUM(n) AS total FROM sample").model_dump_json().encode("utf-8")
+    report, code = evaluate_input(raw)
+    assert code == 0
+    assert report["inputSha256"] == hashlib.sha256(raw).hexdigest()
+    assert report["schemaVersion"] == 1
+    changed, _ = evaluate_input(raw + b" ")
+    assert changed["inputSha256"] != report["inputSha256"]
