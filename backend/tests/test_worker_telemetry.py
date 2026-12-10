@@ -20,6 +20,7 @@ def test_worker_events_correlate_without_business_payload(db, monkeypatch, caplo
     assert [r["event"] for r in records] == [
         "attempt_started", "stage_started", "stage_finished", "attempt_finished"]
     assert all(r["taskId"] == row.id and r["attempt"] == 1 for r in records)
+    assert len({r["fenceVersion"] for r in records}) == 1
     assert records[1]["runId"] == records[2]["runId"]
     assert records[-1]["outcome"] == "draft_saved"
     assert records[-1]["elapsedMs"] >= 0
@@ -28,7 +29,7 @@ def test_worker_events_correlate_without_business_payload(db, monkeypatch, caplo
 
 
 def test_event_rejects_unknown_labels(caplog):
-    claim = {"taskId": str(uuid4()), "attempt": 1, "planRevision": 1,
+    claim = {"taskId": str(uuid4()), "attempt": 1, "planRevision": 1, "fence": 2,
              "question": "never log"}
     with caplog.at_level(logging.INFO, logger=telemetry.LOGGER_NAME):
         telemetry.emit("unknown event", claim)

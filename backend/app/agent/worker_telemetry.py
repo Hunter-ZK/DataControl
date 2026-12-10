@@ -33,6 +33,7 @@ def emit(event, claim, *, stage=None, run_id=None, outcome=None, elapsed_ms=None
                   "timestamp": datetime.now(UTC).isoformat(),
                   "taskId": str(UUID(claim["taskId"])),
                   "attempt": int(claim["attempt"]),
+                  "fenceVersion": int(claim["fence"]),
                   "planRevision": int(claim["planRevision"])}
         if run_id is not None:
             record["runId"] = str(UUID(run_id))
