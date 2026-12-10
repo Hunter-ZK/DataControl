@@ -8,12 +8,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
+from time import monotonic
 from contextlib import aclosing, suppress
 from uuid import uuid4
 
 from fastapi import HTTPException
 
-from backend.app.agent import business_tasks as tasks, task_plan
+from backend.app.agent import business_tasks as tasks, task_plan, worker_telemetry
 from backend.app.agent.runtime import EmbeddedAgentGateway, AgentCapacityUnavailable
 from backend.app.db.session import SessionLocal
 from backend.app.core import knowledge_epoch
@@ -56,13 +58,32 @@ async def keep_lease(claim):
             tasks.renew(db, claim["taskId"], claim["fence"])
 
 
+async def consume_stage(runtime, claim, stage, prompt, run_id):
+    start = monotonic()
+    outcome = "error"
+    worker_telemetry.emit("stage_started", claim, stage=stage, run_id=run_id)
+    try:
+        result = await consume(runtime, run_id, prompt, claim)
+        outcome = "result_received"
+        return result
+    except asyncio.CancelledError:
+        outcome = "cancelled"
+        raise
+    except AgentCapacityUnavailable:
+        outcome = "capacity_unavailable"
+        raise
+    finally:
+        worker_telemetry.emit("stage_finished", claim, stage=stage, run_id=run_id,
+                              outcome=outcome, elapsed_ms=worker_telemetry.elapsed(start))
+
+
 async def run_stages(runtime, claim, confirmed, active):
     if claim["taskType"] == "general":
         active["runId"] = str(uuid4())
         prompt = build_prompt(claim["question"], confirmed)
         if len(prompt) > task_plan.MAX_PROMPT:
             raise ValueError("Task context exceeds prompt budget; split task")
-        result = await consume(runtime, active["runId"], prompt, claim)
+        result = await consume_stage(runtime, claim, "general", prompt, active["runId"])
         with SessionLocal() as db:
             tasks.publish_draft(db, claim["taskId"], claim["fence"], result)
         return "draft_saved"
@@ -77,14 +98,15 @@ async def run_stages(runtime, claim, confirmed, active):
         with SessionLocal() as db:
             tasks._worker_row(db, claim["taskId"], claim["fence"])
         if stage in saved:
+            worker_telemetry.emit("checkpoint_reused", claim, stage=stage)
             previous.append({"stage": stage, "answer": saved[stage]["answer"],
                              "evidence": saved[stage].get("evidence", {})})
             continue
         prompt = task_plan.build_stage_prompt(claim["question"], confirmed, stage, previous)
         active["runId"] = str(uuid4())
-        print("DataControl stage:", claim["taskId"], "attempt", claim["attempt"], stage, flush=True)
-        result = await asyncio.wait_for(consume(runtime, active["runId"], prompt, claim),
-                                        timeout=MAX_ATTEMPT_SECONDS)
+        result = await asyncio.wait_for(
+            consume_stage(runtime, claim, stage, prompt, active["runId"]),
+            timeout=MAX_ATTEMPT_SECONDS)
         with SessionLocal() as db:
             # Incomplete intermediate stages are visible to the owner for correction.
             # Never checkpoint missing evidence or claim completion from prose alone.
@@ -94,6 +116,7 @@ async def run_stages(runtime, claim, confirmed, active):
             tasks.save_checkpoint(db, claim["taskId"], claim["fence"], stage, result)
             row = tasks._worker_row(db, claim["taskId"], claim["fence"])
             saved_result = json.loads(tasks.checkpoints(db, row)[stage].result_json)
+        worker_telemetry.emit("checkpoint_saved", claim, stage=stage, run_id=active["runId"])
         previous.append({"stage": stage, "answer": saved_result["answer"],
                          "evidence": saved_result.get("evidence", {})})
     raise RuntimeError("Extraction workflow ended without final draft")
@@ -118,6 +141,9 @@ async def run_once(runtime=None):
                      for d in tasks.decisions(db, claim["taskId"])
                      if d.kind in {"clarify", "revise"}]
     active = {}
+    start = monotonic()
+    outcome = "error"
+    worker_telemetry.emit("attempt_started", claim)
     attempt = asyncio.create_task(run_stages(runtime, claim, confirmed, active))
     lease = asyncio.create_task(keep_lease(claim))
     try:
@@ -127,7 +153,8 @@ async def run_once(runtime=None):
         # A finished stage must not be turned into failure because its terminal
         # database write raced a renewal. The DB fence remains authoritative.
         if attempt in done:
-            return attempt.result()
+            outcome = attempt.result()
+            return outcome
         if lease in done:
             lease.result()
             raise RuntimeError("Lease renewal ended unexpectedly")
@@ -139,7 +166,8 @@ async def run_once(runtime=None):
             except HTTPException as exc:
                 if exc.status_code != 409:
                     raise
-        return "knowledge_changed"
+        outcome = "knowledge_changed"
+        return outcome
     except AgentCapacityUnavailable:
         with SessionLocal() as db:
             try:
@@ -147,7 +175,11 @@ async def run_once(runtime=None):
             except HTTPException as exc:
                 if exc.status_code != 409:
                     raise
-        return "waiting_for_capacity"
+        outcome = "waiting_for_capacity"
+        return outcome
+    except asyncio.CancelledError:
+        outcome = "cancelled"
+        raise
     except Exception as exc:
         with SessionLocal() as db:
             try:
@@ -157,7 +189,8 @@ async def run_once(runtime=None):
             except HTTPException as exc:
                 if exc.status_code != 409:
                     raise
-        return "attempt_failed_or_superseded"
+        outcome = "attempt_failed_or_superseded"
+        return outcome
     finally:
         for job in (attempt, lease):
             if not job.done():
@@ -166,6 +199,8 @@ async def run_once(runtime=None):
             with suppress(Exception):
                 await runtime.cancel(active["runId"])
         await asyncio.gather(attempt, lease, return_exceptions=True)
+        worker_telemetry.emit("attempt_finished", claim, outcome=outcome,
+                              elapsed_ms=worker_telemetry.elapsed(start))
 
 
 async def serve(poll_seconds=5.0, runtime=None):
@@ -189,6 +224,12 @@ def main():
     parser.add_argument("--serve", action="store_true", help="Poll the durable local task queue")
     parser.add_argument("--poll-seconds", type=float, default=5.0)
     args = parser.parse_args()
+    logger = logging.getLogger(worker_telemetry.LOGGER_NAME)
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
     if args.serve:
         try:
             asyncio.run(serve(args.poll_seconds))
