@@ -8,6 +8,7 @@ from sqlalchemy import engine_from_config, pool
 from backend.app.core.config import DATABASE_URL
 from backend.app.db.application_models import AuditLog, SearchHistory, AgentConversation, AgentTurn, AgentToolEvent, AgentDebugEvent, NamingRun  # noqa: F401
 from backend.app.db.models import Base
+from backend.app.db import organization_models  # noqa: F401
 
 config = context.config
 config.set_main_option("sqlalchemy.url", DATABASE_URL)
