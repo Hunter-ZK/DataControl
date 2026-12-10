@@ -72,3 +72,14 @@ def departments_for(db, user_id, permission):
 
 def admin_access(db, user_id):
     return any(perm in ADMIN_PERMISSIONS for _, perm in grants(db, user_id))
+
+
+KNOWLEDGE_PERMISSIONS = frozenset({"knowledge:author", "knowledge:review", "knowledge:publish"})
+
+
+def knowledge_departments(db, user_id):
+    """Knowledge operations require read and action grants in the SAME department."""
+    entries = set(grants(db, user_id))
+    return {dept for dept, permission in entries
+            if dept is not None and permission in KNOWLEDGE_PERMISSIONS
+            and (dept, "asset:read") in entries}

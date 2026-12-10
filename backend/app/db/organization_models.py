@@ -5,7 +5,7 @@ independent role bindings, never by unioning permissions and scopes separately.
 """
 from datetime import datetime
 
-from sqlalchemy import DateTime, Boolean, ForeignKey, ForeignKeyConstraint, Integer, String, UniqueConstraint
+from sqlalchemy import DateTime, Boolean, ForeignKey, ForeignKeyConstraint, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.models import Base
@@ -81,3 +81,27 @@ class OrganizationAudit(Base):
     action: Mapped[str] = mapped_column(String(64), nullable=False)
     object_id: Mapped[str] = mapped_column(String(128), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class ScopedKnowledgeRule(Base):
+    """Department-owned synthetic rule versions, separate from legacy global knowledge."""
+    __tablename__ = "biz_scoped_knowledge_rule"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    department_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    dataset_id: Mapped[str] = mapped_column(ForeignKey("ast_dataset.asset_id"), nullable=False)
+    code: Mapped[str] = mapped_column(String(64), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="DRAFT")
+    author_id: Mapped[int] = mapped_column(ForeignKey("sys_user.id"), nullable=False)
+    reviewer_id: Mapped[int | None] = mapped_column(ForeignKey("sys_user.id"))
+    publisher_id: Mapped[int | None] = mapped_column(ForeignKey("sys_user.id"))
+    review_note: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "department_id"], ["sys_department.tenant_id", "sys_department.id"]),
+        UniqueConstraint("tenant_id", "department_id", "code", "version"),
+    )

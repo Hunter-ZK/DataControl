@@ -7,7 +7,7 @@ from backend.app.api.assets import get_db
 from backend.app.api.auth import get_current_user
 from backend.app.core import access_policy, scoped_permissions as policy
 from backend.app.db.models import Column, Dataset, TableLineage, User
-from backend.app.db.organization_models import AssetScope
+from backend.app.db.organization_models import AssetScope, ScopedKnowledgeRule
 
 router = APIRouter(prefix="/api/v1/scoped", tags=["scoped-assets"])
 
@@ -83,10 +83,30 @@ def direct_lineage(asset_id: str, limit: int = Query(50, ge=1, le=100),
         for edge, s, d in db.execute(stmt)]}
 
 
+@router.get("/datasets/{asset_id}/rules")
+def published_rules(asset_id: str, offset: int = Query(0, ge=0),
+                    user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    member, departments = scope(db, user)
+    if db.scalar(query(db, user).where(Dataset.asset_id == asset_id)) is None:
+        raise HTTPException(404, "Asset not found")
+    owner = db.get(AssetScope, asset_id, populate_existing=True)
+    if not owner or owner.tenant_id != member.tenant_id or owner.department_id not in departments:
+        raise HTTPException(404, "Asset not found")
+    rows = db.scalars(select(ScopedKnowledgeRule).where(
+        ScopedKnowledgeRule.tenant_id == member.tenant_id,
+        ScopedKnowledgeRule.department_id == owner.department_id,
+        ScopedKnowledgeRule.dataset_id == asset_id, ScopedKnowledgeRule.status == "PUBLISHED")
+        .order_by(ScopedKnowledgeRule.code).offset(offset).limit(50))
+    return {"code": "OK", "data": [{"code": r.code, "version": r.version, "name": r.name,
+                                      "content": r.content} for r in rows]}
+
+
 @router.get("/permissions")
 def permissions(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     member, _ = scope(db, user)
+    knowledge = policy.knowledge_departments(db, user.id)
     return {"code": "OK", "data": {"tenantId": member.tenant_id, "grants": [
-        {"departmentId": d, "permission": p, "implemented": p == "asset:read"}
+        {"departmentId": d, "permission": p, "implemented": p == "asset:read" or
+         (d in knowledge and p in policy.KNOWLEDGE_PERMISSIONS)}
         for d, p in sorted(set(policy.grants(db, user.id)), key=lambda x: (x[0] or "", x[1]))
     ]}}
