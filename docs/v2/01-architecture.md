@@ -1,10 +1,10 @@
-# DataControl 2.0 项目架构基线
+# DataControl 2.1 项目架构基线（行业对标修订版）
 
-> 版本：2.0-draft.1 | 日期：2026-12-07 | 状态：待项目负责人评审，非实施完成证明
+> 版本：2.1-draft.1 | 日期：2026-12-10 | 状态：按当前开发分支更新，待项目负责人评审；不构成生产验收
 >
-> 配套：[开发文档与 P0–P4 推进计划](02-development-roadmap.md)
+> 配套：[开发路线图](02-development-roadmap.md) · [行业标杆对标](03-industry-benchmark.md) · [当前项目进度](04-current-progress.md)
 >
-> 参考代码：`feature/local-deepseek-llamacpp-20261030` @ `0b34b7db02edf509d2072149c12331e732826730`。本次仅整理文档，不改变代码、现有 UI 或生产执行边界。历史 [V4 架构](../01-architecture.md)、[迁移记录](../P3-AGENT-MIGRATION.md)、[旧交付计划](../10-plan.md) 保留作历史依据；新周期以本文件及配套开发文档为研讨基线，具体实现以批准的 ADR 为准。
+> 当前代码基线：`feature/p1.3-business-rule-governance` @ `221103e5ea2888624a155ac6c07846fbf50bd778`（2026-12-10）。本文件记录架构目标与当前代码边界，不代表真实模型、本机部署或生产验收通过。历史 [V4 架构](../01-architecture.md)、[迁移记录](../P3-AGENT-MIGRATION.md)、[旧交付计划](../10-plan.md) 保留作历史依据；具体实现以批准的 ADR 和当前进度记录为准。
 
 ## 1. 产品目标与约束
 
@@ -160,15 +160,19 @@ flowchart TB
 | L6 | Portal relational store、`backend/app/search/`、语义 fixtures | 权威事实与派生索引分离，持久知识、案例及版本 |
 | L7 | SQLite 开发、SQLGlot、DuckDB 适配、llama.cpp 路径 | 内网模型、数据库、检索、队列、隔离及运维；选型待验证 |
 
-### 3.2 现有基线的限制
+### 3.2 当前基线的限制（按 2026-12-10 代码更新）
 
-- 迁移记录：Agent3.0 → DataAgent-dsh → DataControl；旧 LangGraph Runtime 不再作为运行时，旧 Qdrant/QueryContext 设计可参考但不等于当前完整 RAG。
-- `backend/app/search/engine.py` 虽建立 FTS5 表，实际检索主要是 LIKE 与自定义排序；`agent/src/agent3/knowledge/verified_sql.py` 为内存列表、字符串匹配，且 search 未落实 authz。
-- `agent/src/agent3/adapters/mcp/server.py` 使用 PoC 静态身份；不得作为内部多用户授权方案。
-- `MetricDefinition`、`QueryIR`、compiler 已有标准指标路径，多阶段复杂查询及跨源受治理关联待增强；时间策略（如 LATEST 与调度参数）需统一。
-- `agent/runtime-manifest.json` 仍标记 integrated=false、realModelAccepted=false；真实模型验收状态须本地重新核实。quick 模式绕开 MCP，仅适用于无专业工具的快速回答。
-- P1.1 增量实现：Portal/Agent 共享智能元数据检索，保留原文字模式；本地向量索引和 Embedding 适配可选，未配置/失效明确降级。详见 [P1.1 实现记录](P1.1-smart-retrieval.md)。P1.2 首版已接入 ContextService、ContextBuilder、字段链接及 MCP，详见 [P1.2 实现记录](P1.2-context-intelligence.md)。完整规则治理、实际模型质量及内网部署仍未验收。
+- 元数据检索：`backend/app/search/engine.py` 仍以 SQLite FTS5 保存派生索引，实际字面检索采用参数化 LIKE 与确定性排序；`search/smart.py` 增加词法候选与可选本地向量检索。向量存储仍是 SQLite 实现，Qdrant/OpenSearch 均未选为正式依赖。
+- 领域上下文：P1.1 智能检索、P1.2 ContextService/SchemaLinker/TaskContext 已接入 Portal、Agent/MCP 和证据展示；真实 Embedding 与真实模型质量仍需单独评估。
+- 业务知识：业务规则和 Verified SQL 已有持久化、版本、审核状态、元数据关联及上下文引用；规则编制/审核/发布目前可由同一管理员完成，尚未实现职责分离和完整冲突治理。
+- Agent 身份：MCP 已从静态 PoC 身份改为 Portal 签发/校验的 run capability，并使用请求级身份上下文；但组织试点模式有意阻断 Agent/MCP 和旧版全局业务 API，组织身份到 Agent 工具的完整授权闭环尚未开放。
+- 身份与浏览器会话：已有 Argon2id、服务端不透明会话、Portal/Admin 独立 audience、HttpOnly Cookie、Origin 写请求校验、会话撤销及登录限流。当前浏览器 Origin 策略仍是本机开发约束，正式 HTTPS 域名、可信代理、SSO/step-up 与生产密钥托管未验收。
+- SQL 测试：已有参数化合成 Fixture、独立预期结果断言及受限子进程执行；DuckDB/子进程资源限制不等于抵御恶意多租户的 OS/容器安全沙箱。不得把模拟通过解释为生产 SQL 正确。
+- 并发与任务：持久任务、幂等键、租约/fencing、阶段 checkpoint、取消及 SQLite 任务准入限额已有实现；当前限额是工程默认值，不是容量实测。多进程/多主机和正式 PostgreSQL 并发行为尚未验证。
+- 组织管理：已有合成数据组织试点，包括单位、平面部门、用户、内置/自定义角色、部门授权、数据集归属、独立 Portal/Admin 入口及管理审计。组织试点仅开放受控资产列表/详情；Agent、SQL 测试、知识治理等角色权限目前尚未全部接入运行时。
+- `agent/runtime-manifest.json` 仍标记 `realModelAccepted=false`；真实模型端到端验收、本机完整验证、独立保留集和正式发布 Gate 均未通过。
 
+详见[当前项目进度](04-current-progress.md)，不要将代码存在、CI 通过或合成测试通过等同于正式产品验收。
 ## 4. 核心架构与共享契约
 
 ### 4.1 领域上下文
@@ -291,3 +295,21 @@ flowchart TB
 - [Ragas](https://github.com/explodinggradients/ragas)；[Spider 2.0](https://github.com/xlang-ai/Spider2)；[OWASP GenAI Security](https://genai.owasp.org/)
 
 参考仅用于后续组件调查，不表示已通过许可证或实测审查。
+
+
+## 9. 行业标杆对标与技术决策
+
+本轮对标的结论不是更换现有技术栈，而是用成熟产品校准领域模型、授权边界、SQL 测试、Agent 运行及交付标准。详细产品映射、源码入口、采用/不采用决策见[行业标杆对标记录](03-industry-benchmark.md)。
+
+| 能力域 | 主要参考 | DataControl 决策 |
+|---|---|---|
+| 元数据目录与治理 | OpenMetadata、DataHub | 借鉴资产实体、所有权、版本、关系和治理生命周期；不部署完整数据中台 |
+| 语义层与业务上下文 | Wren AI、dbt MetricFlow | 借鉴实体、粒度、关联路径和指标语义；保留 Agent3 Core，不引入第二套语义运行时 |
+| SQL 工作台与权限交互 | Apache Superset | 借鉴 SQL Lab 编辑、资产浏览和权限呈现；不接入真实业务数据库 |
+| SQL 单元测试 | SQLMesh、dbt Core | 借鉴 Fixture、预期结果、断言和差异报告；继续使用人工合成数据及独立测试环境 |
+| 身份与管理 | Keycloak | 借鉴身份生命周期、会话与管理控制台；当前 Argon2id/服务端会话继续演进，SSO 需求明确后再评估 OIDC/Keycloak |
+| Agent 编排 | Dify、LangGraph | 借鉴运行历史、节点状态、checkpoint 和人工中断；dsh 仍是唯一 Agent Loop |
+| 可观测与评估 | OpenTelemetry、Langfuse | 将标准 Trace/Span/Metrics 纳入 P3.6/P4 选型；Langfuse 仅候选，须先验证离线、隐私和运维成本 |
+| 任务并发 | Celery 等成熟队列 | 当前持久任务表继续使用；只有 SQLite/单 Worker 实测出现瓶颈且完成离线与一致性验证后才评估队列迁移 |
+
+技术栈继续采用 Vue 3 + TypeScript、FastAPI、SQLAlchemy/Alembic、Agent3 Core、dsh、MCP、SQLGlot 与 DuckDB 合成测试。SQLite 继续作为开发/受控试点基线；正式多人数据库须通过 ADR、迁移、事务和并发测试后再选型。不得为追逐 Star 数量引入不必要的微服务、Kafka、Redis、Kubernetes 或完整第三方平台。
