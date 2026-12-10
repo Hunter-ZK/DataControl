@@ -5,6 +5,8 @@ This module is not exposed to MCP or the Portal until OS isolation is accepted.
 """
 from collections import Counter
 import json
+import math
+from datetime import date
 import re
 from typing import Literal
 
@@ -35,6 +37,26 @@ class FixtureTable(BaseModel):
             raise ValueError("Duplicate fixture column")
         if any(len(row) != len(names) for row in self.rows):
             raise ValueError("Fixture row width mismatch")
+        for row in self.rows:
+            for column, cell in zip(self.columns, row):
+                if cell is None:
+                    continue
+                kind = column.type
+                if kind in {"VARCHAR", "DATE"}:
+                    valid = type(cell) is str
+                    if valid and kind == "DATE":
+                        try:
+                            valid = date.fromisoformat(cell).isoformat() == cell
+                        except ValueError:
+                            valid = False
+                elif kind == "BIGINT":
+                    valid = type(cell) is int
+                elif kind == "DOUBLE":
+                    valid = type(cell) in {int, float} and math.isfinite(cell)
+                else:
+                    valid = type(cell) is bool
+                if not valid:
+                    raise ValueError("Fixture cell type does not match declared column")
         return self
 
 
@@ -51,10 +73,14 @@ class SQLTestCase(BaseModel):
     def check_case(self):
         if len({t.name.casefold() for t in self.tables}) != len(self.tables):
             raise ValueError("Duplicate fixture table")
+        if any(not c or len(c) > 256 for c in self.expected_columns):
+            raise ValueError("Invalid expected column label")
         if any(len(row) != len(self.expected_columns) for row in self.expected_rows):
             raise ValueError("Expected row width mismatch")
         for row in [r for t in self.tables for r in t.rows] + self.expected_rows:
             for cell in row:
+                if isinstance(cell, float) and not math.isfinite(cell):
+                    raise ValueError("Non-finite fixture number")
                 if isinstance(cell, str) and len(cell) > 256:
                     raise ValueError("Fixture cell too long")
                 if isinstance(cell, int) and not -(2**63) <= cell < 2**63:
@@ -76,9 +102,28 @@ def evaluate_case(case: SQLTestCase) -> dict:
         return {**result, "assertion": "not_run"}
     actual = [_row_key(row) for row in result["rows"]]
     expected = [_row_key(row) for row in case.expected_rows]
-    rows_match = actual == expected if case.ordered else Counter(actual) == Counter(expected)
-    passed = rows_match and result["columns"] == case.expected_columns
-    return {**result, "assertion": "passed" if passed else "failed",
+    actual_counts, expected_counts = Counter(actual), Counter(expected)
+    rows_match = actual == expected if case.ordered else actual_counts == expected_counts
+    columns_match = result["columns"] == case.expected_columns
+    passed = rows_match and columns_match
+
+    def samples(counts):
+        return [{"row": json.loads(key), "count": count}
+                for key, count in sorted(counts.items())[:10]]
+
+    missing = expected_counts - actual_counts
+    unexpected = actual_counts - expected_counts
+    mismatch = None
+    if case.ordered and not rows_match:
+        mismatch = next((i for i, pair in enumerate(zip(actual, expected))
+                         if pair[0] != pair[1]), min(len(actual), len(expected)))
+    comparison = {"columnsMatch": columns_match, "rowsMatch": rows_match,
+                  "ordered": case.ordered, "firstMismatchIndex": mismatch,
+                  "expectedRowCount": len(expected), "actualRowCount": len(actual),
+                  "missingRowCount": sum(missing.values()),
+                  "unexpectedRowCount": sum(unexpected.values()),
+                  "missingSamples": samples(missing), "unexpectedSamples": samples(unexpected)}
+    return {**result, "comparison": comparison, "assertion": "passed" if passed else "failed",
             "businessCorrectness": "fixture_assertions_passed" if passed else "fixture_assertions_failed",
             "expectedColumns": case.expected_columns, "expectedRows": case.expected_rows}
 
