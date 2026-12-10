@@ -52,7 +52,8 @@ class FixtureTable(BaseModel):
                 elif kind == "BIGINT":
                     valid = type(cell) is int
                 elif kind == "DOUBLE":
-                    valid = type(cell) in {int, float} and math.isfinite(cell)
+                    valid = (type(cell) is int and -(2**63) <= cell < 2**63
+                             or type(cell) is float and math.isfinite(cell))
                 else:
                     valid = type(cell) is bool
                 if not valid:

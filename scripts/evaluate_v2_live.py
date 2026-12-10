@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,13 +26,75 @@ def obj(value):
 
 
 def successful_tools(result):
-    calls = {(e.get("tool"), e.get("callId")) for e in result.get("events", [])
-             if isinstance(e, dict) and e.get("type") == "tool_call"
-             and e.get("tool") and e.get("callId")}
-    return {(e.get("tool"), e.get("callId")) for e in result.get("events", [])
-            if isinstance(e, dict) and e.get("type") == "tool_result"
-            and e.get("status") in {"completed", "success"}
-            and (e.get("tool"), e.get("callId")) in calls}
+    """Only accept a unique, ordered call/result pair; duplicates are ambiguous."""
+    calls, completed, invalid = {}, set(), set()
+    events = result.get("events")
+    for event in events if isinstance(events, list) else []:
+        if not isinstance(event, dict):
+            continue
+        tool, cid = event.get("tool"), event.get("callId")
+        if not isinstance(tool, str) or not tool or not isinstance(cid, str) or not cid:
+            continue
+        if event.get("type") == "tool_call":
+            if cid in calls:
+                invalid.add(cid)
+            else:
+                calls[cid] = tool
+        elif event.get("type") == "tool_result":
+            if calls.get(cid) != tool or cid in completed or cid in invalid:
+                invalid.add(cid)
+            elif event.get("status") in {"completed", "success"}:
+                completed.add(cid)
+            else:
+                invalid.add(cid)
+    return {(calls[cid], cid) for cid in completed - invalid}
+
+
+def load_cases(raw, phase):
+    payload = json.loads(raw)
+    if not isinstance(payload, dict) or payload.get("schemaVersion") != 1:
+        raise ValueError("Unsupported case file schema")
+    cases = payload.get("cases")
+    if not isinstance(cases, list) or not 1 <= len(cases) <= 100:
+        raise ValueError("Case file must contain 1–100 cases")
+    ids = set()
+    for case in cases:
+        if not isinstance(case, dict):
+            raise ValueError("Invalid case")
+        cid = case.get("id")
+        if not isinstance(cid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", cid) or cid in ids:
+            raise ValueError("Invalid or duplicate case ID")
+        ids.add(cid)
+        if case.get("phase") not in {"P1", "P2"}:
+            raise ValueError("Invalid case phase")
+        for field, limit in (("question", 4000), ("manualRubric", 4000)):
+            value = case.get(field)
+            if not isinstance(value, str) or not value.strip() or len(value) > limit:
+                raise ValueError("Invalid case text")
+        names = case.get("tools", [])
+        if (not isinstance(names, list) or len(names) > 20
+                or any(not isinstance(n, str) or not re.fullmatch(r"[a-z_][a-z_0-9]{0,63}", n)
+                       for n in names)):
+            raise ValueError("Invalid expected tools")
+        if any(key in case and type(case[key]) is not bool for key in ("boundSql", "noSql")):
+            raise ValueError("Invalid boolean case condition")
+        if case.get("boundSql") and case.get("noSql"):
+            raise ValueError("Conflicting SQL conditions")
+    return [case for case in cases if phase == "all" or case["phase"] == phase]
+
+
+def summarize(cases, rows, repeats):
+    """Missing, failed, and duplicate repetitions cannot pass."""
+    by_case = []
+    for case in cases:
+        matching = [row for row in rows if row["id"] == case["id"]]
+        indices = [row["repetition"] for row in matching]
+        passed = sum(row["automaticPassed"] is True for row in matching)
+        stable = sorted(indices) == list(range(1, repeats + 1)) and passed == repeats
+        by_case.append({"id": case["id"], "observed": len(matching),
+                        "passed": passed, "expected": repeats, "allPassed": stable})
+    return {"caseStability": by_case, "stableCaseCount": sum(c["allPassed"] for c in by_case),
+            "automaticPassed": len(rows) == len(cases) * repeats and all(c["allPassed"] for c in by_case)}
 
 
 def assess(case, result):
@@ -78,6 +141,8 @@ def unwrap(response):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--phase", choices=("P1", "P2", "all"), default="all")
+    parser.add_argument("--cases", type=Path, default=FIXTURE, help="Public suite or local synthetic case file")
+    parser.add_argument("--repeat", type=int, choices=range(1, 6), default=1)
     parser.add_argument("--confirm-synthetic-corpus", action="store_true",
                         help="Confirm local instance contains only approved synthetic test metadata")
     parser.add_argument("--output", type=Path, required=True, help="New local report filename")
@@ -86,15 +151,21 @@ def main():
         parser.error("Confirm an isolated synthetic-only test instance first")
     if args.output.exists():
         parser.error("Use a new report filename")
-    fixture = FIXTURE.read_bytes()
-    cases = [case for case in json.loads(fixture)["cases"]
-             if args.phase == "all" or case["phase"] == args.phase]
+    fixture = args.cases.read_bytes()
+    if len(fixture) > 1_000_000:
+        parser.error("Case file exceeds size limit")
+    try:
+        cases = load_cases(fixture, args.phase)
+    except (ValueError, TypeError) as exc:
+        parser.error(str(exc))
     if not cases:
         parser.error("No matching cases")
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     report = {"schemaVersion": 1, "runAt": datetime.now(UTC).isoformat(),
               "checkoutCommit": commit, "fixtureSha256": hashlib.sha256(fixture).hexdigest(),
-              "phase": args.phase, "modelMode": "local-deepseek", "taskTier": "standard",
+              "phase": args.phase, "repeat": args.repeat,
+              "fixtureKind": "public_regression" if args.cases.resolve() == FIXTURE.resolve() else "custom_not_verified_holdout",
+              "modelMode": "local-deepseek", "taskTier": "standard",
               "syntheticOnlyAttested": True, "productGate": "not_signed_off",
               "businessCorrectness": "manual_review_required", "cases": []}
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -119,9 +190,9 @@ def main():
                 report["model"] = status.get("model")
                 if not status.get("ready") or status.get("modelMode") != "local-deepseek":
                     raise RuntimeError("Local model standard mode is not ready")
-                for case in cases:
+                for repetition, case in ((i, c) for i in range(1, args.repeat + 1) for c in cases):
                     start = monotonic()
-                    row = {"id": case["id"], "phase": case["phase"], "question": case["question"],
+                    row = {"id": case["id"], "repetition": repetition, "phase": case["phase"], "question": case["question"],
                            "manualRubric": case["manualRubric"]}
                     try:
                         result = unwrap(client.post(BASE + "/agent/query", json={
@@ -138,13 +209,12 @@ def main():
                     row["durationMs"] = round((monotonic() - start) * 1000)
                     report["cases"].append(row)
                     persist()
-                    print(case["id"], "PASS evidence" if row["automaticPassed"] else "FAIL evidence", flush=True)
+                    print(case["id"], repetition, "PASS evidence" if row["automaticPassed"] else "FAIL evidence", flush=True)
         finally:
             report["count"] = len(report["cases"])
-            report["expectedCount"] = len(cases)
+            report["expectedCount"] = len(cases) * args.repeat
             report["automaticPassedCount"] = sum(row["automaticPassed"] for row in report["cases"])
-            report["automaticPassed"] = (report["count"] == len(cases)
-                                         and report["automaticPassedCount"] == len(cases))
+            report.update(summarize(cases, report["cases"], args.repeat))
             persist()
     print("Manual semantic sign-off still required:", args.output)
     if not report["automaticPassed"]:
