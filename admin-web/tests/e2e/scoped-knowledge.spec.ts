@@ -1,0 +1,15 @@
+import {test,expect} from '@playwright/test'
+test('department knowledge reviewer sees rule workflow, not organization account tools',async({page})=>{
+  await page.route('**/api/v1/admin/auth/me',route=>route.fulfill({json:{code:'OK',data:{id:2,username:'reviewer',role:'SCOPED',scopedPilot:true,orgManage:false,knowledgeManage:true}}}))
+  await page.route('**/api/v1/admin/organization/knowledge/context',route=>route.fulfill({json:{code:'OK',data:{userId:2,departments:[{id:'d1',name:'合成部门',actions:['review']}]}}}))
+  await page.route('**/api/v1/admin/organization/knowledge/rules?**',route=>route.fulfill({json:{code:'OK',data:[{id:'r1',departmentId:'d1',datasetId:'a1',code:'R1',version:1,revision:2,name:'待审核合成规则',content:'人工构造示例',status:'PENDING_REVIEW',authorId:1,reviewerId:null,publisherId:null,reviewNote:null}]}}}))
+  await page.goto('/')
+  await expect(page.getByRole('heading',{name:'部门业务知识治理'})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'组织与权限管理'})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'新增规则'})).toHaveCount(0)
+  await page.getByRole('button',{name:'查看',exact:true}).click()
+  await expect(page.getByRole('button',{name:'审核通过'})).toBeDisabled()
+  await page.getByPlaceholder('审核意见（至少10字符）').fill('已经核对合成业务规则与样本证据')
+  await expect(page.getByRole('button',{name:'审核通过'})).toBeEnabled()
+  await expect(page.getByRole('button',{name:'发布',exact:true})).toHaveCount(0)
+})
