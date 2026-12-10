@@ -1,6 +1,7 @@
 """Scoped policy decisions. No fallback to legacy global roles for members."""
 from sqlalchemy import select
 
+from backend.app.db.models import User
 from backend.app.db.organization_models import (
     Department, Membership, RoleBinding, RolePermission, ScopedRole, Tenant,
 )
@@ -35,7 +36,9 @@ def initialize_roles(db, tenant_id):
 
 def active_membership(db, user_id):
     return db.scalar(select(Membership).join(Tenant, Tenant.id == Membership.tenant_id)
-                     .where(Membership.user_id == user_id, Tenant.status == "ENABLED"))
+                     .join(User, User.id == Membership.user_id)
+                     .where(Membership.user_id == user_id, Tenant.status == "ENABLED",
+                            User.status == "ENABLED", User.role == "SCOPED"))
 
 
 def grants(db, user_id):
@@ -43,6 +46,7 @@ def grants(db, user_id):
     if membership is None:
         return []
     stmt = (select(RoleBinding.department_id, RolePermission.permission)
+            .select_from(RoleBinding)
             .join(ScopedRole, (ScopedRole.tenant_id == RoleBinding.tenant_id) &
                   (ScopedRole.code == RoleBinding.role_code))
             .join(RolePermission, (RolePermission.tenant_id == ScopedRole.tenant_id) &

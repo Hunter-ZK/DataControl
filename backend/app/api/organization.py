@@ -34,7 +34,8 @@ def guard(db, user, tenant_id=None):
         raise HTTPException(403, "Scoped pilot is not enabled")
     if platform(user):
         return
-    if user.role != "SCOPED" or not tenant_id or not policy.allowed_in(db, user.id, tenant_id, "org:manage"):
+    member = policy.active_membership(db, user.id) if user.role == "SCOPED" else None
+    if not member or member.must_change_password or not tenant_id or not policy.allowed_in(db, user.id, tenant_id, "org:manage"):
         raise HTTPException(404, "Organization not found")
 
 

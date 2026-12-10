@@ -176,7 +176,7 @@ def test_upgrade_from_existing_0008_creates_business_rule_lifecycle_table(tmp_pa
         } <= columns
         assert connection.execute(
             "SELECT version_num FROM alembic_version"
-        ).fetchone()[0] == "20261209_0019"
+        ).fetchone()[0] == "20261209_0021"
         assert {"rule_id", "asset_type", "asset_id"} <= _columns(connection, "biz_business_rule_asset")
     finally:
         connection.close()

@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sqlalchemy import select
-from backend.app.core import account_management
+from backend.app.core import account_management, access_policy, scoped_boundary
 from backend.app.core.security import hash_password
 from backend.app.db.application_models import AuditLog
 from backend.app.db.models import User
@@ -34,6 +34,8 @@ def main():
     parser.add_argument("--role", choices=["USER", "ADMIN", "DEVELOPER"], default="USER")
     args = parser.parse_args()
     with SessionLocal() as db:
+        if access_policy.scoped_pilot() or scoped_boundary.has_organizations(db):
+            raise RuntimeError("Use organization account management; legacy CLI is disabled for the pilot")
         if args.action == "list":
             for user in db.scalars(select(User).order_by(User.id)):
                 print(user.id, user.username, user.role, user.status)

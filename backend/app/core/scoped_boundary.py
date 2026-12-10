@@ -3,9 +3,13 @@
 Legacy APIs, unscoped service credentials, search index and Agent are not
 certified for shared tenants. Never let a managed account fall through.
 """
-from backend.app.core import access_policy
 from sqlalchemy import select
+from backend.app.core import access_policy
 from backend.app.db.organization_models import Membership, Tenant
+
+
+def has_organizations(db):
+    return db.scalar(select(Tenant.id).limit(1)) is not None
 
 
 def deny_reason(db, user, path):
@@ -27,7 +31,7 @@ def deny_reason(db, user, path):
         if not (path.startswith("/api/v1/admin/organization/") or
                 path.startswith("/api/v1/scoped/")):
             return "Legacy endpoint not authorized for organization accounts"
-    if not access_policy.scoped_pilot() and not auth and db.scalar(select(Tenant.id).limit(1)) is not None:
+    if not access_policy.scoped_pilot() and not auth and has_organizations(db):
         return "Organization database requires scoped pilot mode"
     if access_policy.scoped_pilot() and not auth:
         if path.startswith("/api/v1/admin/organization/") or path.startswith("/api/v1/scoped/"):

@@ -100,6 +100,12 @@ async def run_stages(runtime, claim, confirmed, active):
 
 
 async def run_once(runtime=None):
+    from backend.app.core import access_policy, scoped_boundary
+    if access_policy.scoped_pilot():
+        return "organization_pilot_worker_disabled"
+    with SessionLocal() as db:
+        if scoped_boundary.has_organizations(db):
+            return "organization_database_worker_disabled"
     runtime = runtime or EmbeddedAgentGateway()
     status = await runtime.status("local-deepseek", "multi")
     if not status.ready or status.modelMode != "local-deepseek":

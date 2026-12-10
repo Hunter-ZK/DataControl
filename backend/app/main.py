@@ -33,8 +33,12 @@ P3_RUNTIME_CONTRACT = "embedded-agent-gateway-v1"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     access_policy.check_startup()
-    from backend.app.agent.history import reconcile_startup
-    reconcile_startup()
+    with SessionLocal() as db:
+        if scoped_boundary.has_organizations(db) and not access_policy.scoped_pilot():
+            raise RuntimeError("Organization database requires scoped pilot mode; do not use the legacy launcher")
+    if not access_policy.scoped_pilot():
+        from backend.app.agent.history import reconcile_startup
+        reconcile_startup()
     yield
 
 
