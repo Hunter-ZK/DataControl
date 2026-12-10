@@ -1,7 +1,10 @@
 """Request-scoped MCP identity. No model-supplied principal or shared static user."""
 from __future__ import annotations
 
+import asyncio
 from contextvars import ContextVar
+from time import monotonic
+from agent3.adapters import transport_telemetry
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from agent3.adapters.mcp.delegation import inspect_run, authz_from_identity, DelegationDenied
@@ -30,7 +33,18 @@ class RunGrantMiddleware:
             await JSONResponse({"detail": "Run capability denied"}, status_code=401)(scope, receive, send)
             return
         reset = _current.set(authz_from_identity(identity))
+        run_id = identity["runId"]
+        start = monotonic()
+        outcome = "error"
+        transport_telemetry.emit("mcp", "request_started", run_id)
         try:
             await self.app(scope, receive, send)
+            # Transport completion, not business/tool success.
+            outcome = "completed"
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
         finally:
             _current.reset(reset)
+            transport_telemetry.emit("mcp", "request_finished", run_id,
+                                     elapsed_ms=transport_telemetry.elapsed(start), outcome=outcome)

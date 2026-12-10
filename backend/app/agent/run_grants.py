@@ -11,6 +11,7 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.core import access_policy, auth_sessions, knowledge_epoch
+from backend.app.agent import grant_telemetry
 from backend.app.db.application_models import AgentRunGrant, AgentBusinessTask, AgentTurn, AgentConversation
 from backend.app.db.models import User
 from backend.app.db.session import SessionLocal
@@ -39,7 +40,8 @@ def digest(token):
 
 def _subject_live(db, grant):
     user = db.get(User, grant.user_id, populate_existing=True)
-    if not user or user.status != "ENABLED":
+    if (not user or user.status != "ENABLED" or user.role == "SCOPED"
+            or access_policy.scoped_pilot()):
         return False
     if grant.knowledge_revision is not None and grant.knowledge_revision != knowledge_epoch.current(db):
         return False
@@ -85,6 +87,7 @@ def issue(db, *, user_id, run_id, model_mode, task_tier, purpose, resource_id=No
     except IntegrityError as exc:
         db.rollback()
         raise GrantDenied("Run identity already assigned") from exc
+    grant_telemetry.emit("grant_issued", run_id)
     return token
 
 
@@ -134,7 +137,9 @@ def activate(db, token, *, run_id, model_mode, task_tier):
             raise GrantDenied("Run capability was already used or revoked")
         raise CapacityUnavailable("Agent execution capacity unavailable")
     db.commit()
-    return verify(db, token, require_active=True)
+    verified = verify(db, token, require_active=True)
+    grant_telemetry.emit("grant_activated", run_id)
+    return verified
 
 
 def heartbeat(db, token):
@@ -153,9 +158,13 @@ def heartbeat(db, token):
 
 
 def revoke(db, token):
-    db.execute(update(AgentRunGrant).where(AgentRunGrant.token_sha256 == digest(token),
-                                          AgentRunGrant.revoked_at.is_(None)).values(revoked_at=now()))
+    row = db.get(AgentRunGrant, digest(token), populate_existing=True)
+    run_id = row.run_id if row else None
+    count = db.execute(update(AgentRunGrant).where(AgentRunGrant.token_sha256 == digest(token),
+                                                  AgentRunGrant.revoked_at.is_(None)).values(revoked_at=now())).rowcount
     db.commit()
+    if count == 1:
+        grant_telemetry.emit("grant_revoked", run_id)
 
 
 @contextmanager

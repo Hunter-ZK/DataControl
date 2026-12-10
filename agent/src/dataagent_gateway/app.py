@@ -17,6 +17,7 @@ from dataagent_gateway.runner import HarnessRunError, HeadlessHarnessRunner, _de
 from dataagent_gateway.quick import LocalQuickFailure, LocalQuickRunner
 
 from dataagent_gateway import access_policy
+from agent3.adapters import transport_telemetry
 from dataagent_gateway.resource_limits import MAX_ACTIVITY_EVENTS
 from agent3.adapters.mcp.delegation import inspect_run, DelegationDenied, ExecutionCapacityUnavailable
 
@@ -141,7 +142,7 @@ async def _run_options(body, token):
     return {"run_grant": token} if body.taskTier != "quick" else {}
 
 
-async def _authorized_run(runner, body, token, options, **kwargs):
+async def _authorized_run_inner(runner, body, token, options, **kwargs):
     """Renew the execution lease independently of model activity; deny stale results."""
     if access_policy.environment() == "test":
         return await runner.run(body.question.strip(), session_id=body.sessionId, **kwargs, **options)
@@ -169,6 +170,24 @@ async def _authorized_run(runner, body, token, options, **kwargs):
         await asyncio.gather(work, lease, return_exceptions=True)
 
 
+async def _authorized_run(runner, body, token, options, *, trace_run_id=None, **kwargs):
+    # The request UUID was checked by _run_options in non-test mode.
+    run_id = trace_run_id or str(body.runId)
+    start = time.monotonic()
+    outcome = "error"
+    transport_telemetry.emit("gateway", "execution_started", run_id)
+    try:
+        result = await _authorized_run_inner(runner, body, token, options, **kwargs)
+        outcome = "completed"
+        return result
+    except asyncio.CancelledError:
+        outcome = "cancelled"
+        raise
+    finally:
+        transport_telemetry.emit("gateway", "execution_finished", run_id,
+                                 elapsed_ms=transport_telemetry.elapsed(start), outcome=outcome)
+
+
 @app.post("/v1/query")
 async def query(body: QueryRequest, token: Annotated[str | None, Header(alias="X-DataControl-Run")] = None):
     allow_public_test(body.modelMode, body.publicGatewayConsent)
@@ -183,7 +202,7 @@ async def query(body: QueryRequest, token: Annotated[str | None, Header(alias="X
     options = await _run_options(body, token)
     run_id = str(body.runId or uuid4())
     _admit(run_id, body.modelMode)
-    task = asyncio.create_task(_authorized_run(runner, body, token, options))
+    task = asyncio.create_task(_authorized_run(runner, body, token, options, trace_run_id=run_id))
     _register(run_id, body.modelMode, task)
     try:
         result = await task
@@ -261,7 +280,7 @@ async def query_stream(body: QueryRequest, token: Annotated[str | None, Header(a
     # Register eagerly: cancellation or a second request can arrive before the
     # StreamingResponse iterator is first consumed.
     task = asyncio.create_task(
-        _authorized_run(runner, body, token, options, on_activity=on_activity)
+        _authorized_run(runner, body, token, options, trace_run_id=run_id, on_activity=on_activity)
     )
     _register(run_id, body.modelMode, task)
 
@@ -313,7 +332,7 @@ async def query_stream(body: QueryRequest, token: Annotated[str | None, Header(a
                     "type": "error", "reason": reason, "code": code, "message": message,
                 })
             except Exception:
-                LOG.exception("[AgentStream:%s] unexpected failure", run_id[:8])
+                LOG.warning("[AgentStream:%s] unexpected failure", run_id[:8])
                 yield _json_line({"type": "error", "message": "Agent 处理异常，请查看服务端日志。"})
         finally:
             _forget(run_id, task)
