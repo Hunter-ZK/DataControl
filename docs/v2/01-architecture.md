@@ -173,6 +173,7 @@ flowchart TB
 - `agent/runtime-manifest.json` 仍标记 `realModelAccepted=false`；真实模型端到端验收、本机完整验证、独立保留集和正式发布 Gate 均未通过。
 
 详见[当前项目进度](04-current-progress.md)，不要将代码存在、CI 通过或合成测试通过等同于正式产品验收。
+
 ## 4. 核心架构与共享契约
 
 ### 4.1 领域上下文
