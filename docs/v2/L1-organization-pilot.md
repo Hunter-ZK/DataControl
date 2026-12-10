@@ -42,3 +42,8 @@ npm --prefix admin-web run build
 - Hierarchical department tree, role change version history, department-level business audit, cross-department shared assets and verified migration of the original metadata.
 - Scoped knowledge governance (distinct author/reviewer/publisher), search index/relations/standards/metrics, task artifacts, Agent/MCP runtime grants, SQL test product workflow, load/OS isolation and complete deployment acceptance.
 - SQLite writes now obtain a tenant write lock and recheck authorization; foreign-key enforcement and multi-process revocation races need further review. Do not enable real shared-tenant deployment. Current relational scoped policy evaluation is separate from the legacy Casbin adapter; consolidate before formal release.
+
+
+## 2026-12-10 状态修订
+
+当前 Admin 已增加单位启停、部门重命名、用户显示名称编辑、自定义角色编辑/删除约束、授权变更会话撤销和单位范围管理审计。主 CI 17/17、双前端 4/4 jobs 通过。上述仍是合成组织试点，不构成共享租户生产验收；组织模式下 Agent/MCP、SQL 测试、知识治理等尚未开放。完整限制见本文件上一节及[当前项目进度](04-current-progress.md)。

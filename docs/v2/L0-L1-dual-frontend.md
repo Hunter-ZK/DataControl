@@ -29,3 +29,8 @@ Install Playwright Chromium with `npm --prefix admin-web exec -- playwright inst
 1. L0 all existing tests pass; not enough to fix the known syntax issue.
 2. L1 tenant/department ownership, scoped role bindings, persistent policies, identity propagation through search/Agent/MCP, migration and negative isolation tests; organization and account management UI after scoped API contract. Do not expose unscoped global account administration.
 3. Formal origin/trusted proxy/session policies, step-up authentication, secure deployment, actual load and isolation acceptance.
+
+
+## 2026-12-10 状态修订
+
+本文件前半部分的“尚无 tenant/department ACL、无动态角色管理”属于早期阶段记录，已被当前代码更新。当前已实现组织/部门/自定义角色/数据集归属/独立 Portal 与 Admin 会话及跨单位/部门负向 API 测试；组织模式仍仅开放受控资产列表、字面检索和字段详情，Agent/MCP、SQL 测试、知识治理和完整组织 ACL 尚未开放。最新证据见[当前项目进度](04-current-progress.md)和[组织试点记录](L1-organization-pilot.md)。

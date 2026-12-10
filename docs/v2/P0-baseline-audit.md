@@ -168,3 +168,8 @@ GitHub Actions 已验证相应测试通过，但用户本机的 Python、Node、
 第二轮 GitHub Actions：[全部 17 个 CI jobs 通过](https://github.com/Hunter-ZK/DataControl/actions/runs/47750116116)。其中包含 Python/Agent 3.13 与 3.14 跨平台测试、Frontend、Browser E2E、Agent Stub E2E。第一轮 CI 暴露的调试测试断言与新脱敏契约不一致、Playwright 不支持 ubuntu-latest 当前镜像的问题，已修复。
 
 下一步：先在独立 worktree 执行本地 setup/verify，确认本机服务启动与环境；随后单独设计 SEC-01–SEC-05 的可信身份与资产授权方案。真实模型 E2E 和单位内网部署仍未验收，不应直接跳到 RAG 功能开发。
+
+
+## 2026-12-10 后续增量状态指引
+
+本报告第 4 节的 SEC-01 至 SEC-08 是 2026-12-07 的历史发现快照，不应直接作为 2026-12-10 的当前状态。后续已新增会话与 run-grant 身份、Argon2id、Origin 防护、Gateway/MCP 授权、组织范围试点、SQL 合成测试隔离和任务并发准入等实现；同时仍存在组织范围工具授权、OS 隔离、正式网络部署、多进程并发和发布制品等未关闭事项。请以[04-current-progress.md](04-current-progress.md)、[S0 架构与安全专项](S0-system-architecture.md)、[L1 组织试点](L1-organization-pilot.md)为当前状态依据。本历史报告不重写当时的审查事实，也不代表后续问题全部关闭。

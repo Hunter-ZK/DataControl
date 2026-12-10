@@ -24,3 +24,13 @@ Baseline 92d8ed9; this increment implements local code and acceptance candidates
 - https://docs.getdbt.com/docs/build/unit-tests
 - https://docs.celeryq.dev/
 - https://grafana.com/docs/k6/
+
+
+## 2026-12-10 最新实现补充
+
+- SQL 测试用例已支持参数化合成 Fixture、表/字段/类型白名单、独立 expected-result 断言及执行成功/结果正确性分离；测试 CLI 仍不暴露为普通 Agent 任意工具。
+- `synthetic_sandbox.py` 使用受限子进程、超时、内存/线程/临时空间和结果规模限制；仅人工合成数据。该实现不是针对敌对多租户的完整 OS/容器安全边界。
+- [SQL 测试隔离 workflow 48447570412](https://github.com/Hunter-ZK/DataControl/actions/runs/48447570412) 当前代码基线 1/1 job 通过。
+- SQLite 任务准入已在事务中串行化额度检查；默认每用户 10 个非终态任务、全局 100 个，并发回归覆盖竞争场景。此限额不是经压测得出的容量承诺；非 SQLite 的准入路径仍需经过验证。
+- Worker 的租约/fencing/checkpoint 继续使用业务任务状态，不依赖 Celery/Redis。是否迁移成熟队列，须先证明 Python 3.14、离线依赖、可靠投递、重复消息、取消和状态恢复均满足要求。
+- k6 目前是元数据 HTTP 负载测试基线，不是 Agent/模型/SQL Worker 的容量验收；未有真实 50–200 用户容量结论。
