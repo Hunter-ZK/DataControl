@@ -5,6 +5,7 @@
     <template v-else>
       <el-alert v-if="error" :title="error" type="error" :closable="false"/>
       <div class="dc-card content">
+        <details><summary>我的有效权限</summary><p>以下为当前账户的有效授权；标记“尚未开放”的能力不会被执行。</p><el-table :data="grants"><el-table-column prop="departmentId" label="部门 ID"/><el-table-column prop="permission" label="权限"/><el-table-column label="运行状态"><template #default="{row}">{{row.implemented?'已开放':'尚未开放'}}</template></el-table-column></el-table></details>
         <el-input v-model="q" placeholder="检索授权数据集" @keyup.enter="search"><template #append><el-button @click="search">检索</el-button></template></el-input>
         <el-table :data="rows" v-loading="busy" empty-text="没有授权数据集" @row-click="selectRow">
           <el-table-column prop="bizName" label="业务名称"/><el-table-column prop="tableName" label="表名"/><el-table-column prop="layerCode" label="分层"/>
@@ -21,6 +22,7 @@ import {useRouter} from 'vue-router'
 import {authApi,scopedAssetApi,type ScopedDataset,type ScopedDatasetDetail} from '@/api/client'
 import AccountPasswordForm from '@/components/AccountPasswordForm.vue'
 const router=useRouter(),q=ref(''),offset=ref(0),rows=ref<ScopedDataset[]>([]),detail=ref<ScopedDatasetDetail|null>(null),busy=ref(false),error=ref(''),mustChange=ref(false)
+const grants=ref<{departmentId:string|null;permission:string;implemented:boolean}[]>([])
 let requestId=0
 async function load(){const id=++requestId;busy.value=true;error.value='';detail.value=null;try{const result=await scopedAssetApi.list(q.value,offset.value);if(id===requestId)rows.value=result}catch{if(id===requestId){rows.value=[];error.value='无法读取授权资产，请确认组织试点和账户权限'}}finally{if(id===requestId)busy.value=false}}
 function search(){offset.value=0;void load()}
@@ -28,6 +30,6 @@ function page(delta:number){offset.value=Math.max(0,offset.value+delta);void loa
 async function selectRow(row:ScopedDataset){detail.value=null;try{detail.value=await scopedAssetApi.detail(row.assetId)}catch{error.value='无权读取该资产或资产已失效'}}
 function changed(){localStorage.removeItem('datacontrol_token');localStorage.removeItem('datacontrol_user');void router.replace('/login')}
 async function logout(){try{await authApi.logout();changed()}catch{error.value='退出未确认，请检查连接'}}
-onMounted(async()=>{try{const user=await authApi.me();mustChange.value=!!user.mustChangePassword;if(!mustChange.value)await load()}catch{void router.replace('/login')}})
+onMounted(async()=>{try{const user=await authApi.me();mustChange.value=!!user.mustChangePassword;if(!mustChange.value){grants.value=(await scopedAssetApi.permissions()).grants;await load()}}catch{void router.replace('/login')}})
 </script>
 <style scoped>.content{padding:20px;margin:16px 0}.content .el-table{margin:15px 0}</style>
