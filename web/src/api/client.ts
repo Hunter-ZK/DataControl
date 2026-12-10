@@ -665,6 +665,7 @@ export const authApi = {
   login: (username: string, password: string) => post<any>('/auth/login', { username, password, transport: 'cookie' }),
   me: () => get<any>('/auth/me'),
   logout: () => post('/auth/logout'),
+  changePassword: (currentPassword:string,newPassword:string) => post('/auth/password',{currentPassword,newPassword}),
 }
 
 export const activityApi = {
@@ -701,4 +702,35 @@ export const businessTaskApi = {
   create: (requestKey: string, question: string, taskType: BusinessTaskType = 'general') => post<BusinessTask>('/agent/tasks', {requestKey, question, taskType}),
   decide: (id: string, version: number, kind: BusinessTaskDecision, note: string, artifactId?: string) =>
     post<BusinessTask>('/agent/tasks/' + encodeURIComponent(id) + '/decisions', {version, kind, note, artifactId}),
+}
+
+export interface OrganizationContext {enabled:boolean;platform:boolean;tenants:{id:string;name:string;status:string}[];customPermissions?:string[]}
+export interface OrganizationDetail {
+  id:string;name:string;
+  departments:{id:string;name:string}[];
+  users:{id:number;username:string;displayName:string;status:string;mustChangePassword:boolean}[];
+  roles:{code:string;name:string;kind:string;permissions:string[]}[];
+  bindings:{id:string;userId:number;roleCode:string;departmentId:string|null}[];
+  assetScopes:{datasetId:string;departmentId:string}[];
+}
+const orgPath = (id:string) => '/admin/organization/tenants/'+encodeURIComponent(id)
+export const organizationApi = {
+  context:()=>get<OrganizationContext>('/admin/organization/context'),
+  detail:(id:string)=>get<OrganizationDetail>(orgPath(id)),
+  createTenant:(name:string)=>post<{id:string}>('/admin/organization/tenants',{name}),
+  createDepartment:(id:string,name:string)=>post(orgPath(id)+'/departments',{name}),
+  createUser:(id:string,body:{username:string;displayName:string;password:string})=>post(orgPath(id)+'/users',body),
+  setStatus:(id:string,userId:number,status:string)=>post(orgPath(id)+'/users/'+userId+'/status',{status}),
+  resetPassword:(id:string,userId:number,password:string)=>post(orgPath(id)+'/users/'+userId+'/password',{password}),
+  revoke:(id:string,userId:number)=>post(orgPath(id)+'/users/'+userId+'/revoke'),
+  createRole:(id:string,body:{code:string;name:string;permissions:string[]})=>post(orgPath(id)+'/roles',body),
+  bind:(id:string,body:{userId:number;roleCode:string;departmentId:string|null})=>post(orgPath(id)+'/bindings',body),
+  unbind:(id:string,bindingId:string)=>remove(orgPath(id)+'/bindings/'+encodeURIComponent(bindingId)),
+  assign:(id:string,body:{datasetId:string;departmentId:string})=>post(orgPath(id)+'/asset-scopes',body),
+}
+export interface ScopedDataset {assetId:string;tableName:string;bizName:string;description:string|null;layerCode:string;status:string}
+export interface ScopedDatasetDetail extends ScopedDataset {columns:{assetId:string;columnName:string;cnName:string|null;dataType:string;description:string|null}[]}
+export const scopedAssetApi = {
+  list:(q:string,offset:number)=>get<ScopedDataset[]>('/scoped/datasets',{params:{q,offset,limit:50}}),
+  detail:(id:string)=>get<ScopedDatasetDetail>('/scoped/datasets/'+encodeURIComponent(id)),
 }

@@ -16,12 +16,14 @@ import LoginView from '@/views/LoginView.vue'
 import RelationView from '@/views/RelationView.vue'
 import AgentView from '@/views/AgentView.vue'
 import NamingWorkbenchView from '@/views/NamingWorkbenchView.vue'
+import ScopedPortalView from '@/views/ScopedPortalView.vue'
 import AdminMovedView from '@/views/AdminMovedView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/login', name: 'login', component: LoginView },
+    { path: '/scoped', name: 'scoped', component: ScopedPortalView, meta: {title:'部门授权资产'} },
     {
       path: '/', component: AppShell, children: [
         { path: '', name: 'home', component: HomeView, meta: { title: '首页' } },
@@ -51,6 +53,10 @@ const router = createRouter({
 })
 
 router.beforeEach((to) => {
+  try {
+    const identity=JSON.parse(localStorage.getItem('datacontrol_user')||'{}')
+    if ((identity.role==='SCOPED'||identity.scopedPilot) && to.name!=='login' && to.name!=='scoped') return {name:'scoped'}
+  }catch{}
   if (to.name === 'search' && to.query.mode === 'ai') return { name: 'agent' }
   if (to.name === 'search' && to.query.mode === 'relation') return { name: 'relations' }
 })

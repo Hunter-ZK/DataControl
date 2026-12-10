@@ -1,0 +1,33 @@
+<template>
+  <main class="dc-container dc-page">
+    <header class="dc-page-head"><div><span class="dc-eyebrow">DATA ASSET PORTAL</span><h1 class="dc-title">部门授权数据资产</h1><p class="dc-subtitle">仅显示当前身份获准访问的数据集与字段。组织试点暂不开放旧版全局搜索及 Agent。</p></div><el-button @click="logout">退出登录</el-button></header>
+    <AccountPasswordForm v-if="mustChange" @changed="changed"/>
+    <template v-else>
+      <el-alert v-if="error" :title="error" type="error" :closable="false"/>
+      <div class="dc-card content">
+        <el-input v-model="q" placeholder="检索授权数据集" @keyup.enter="search"><template #append><el-button @click="search">检索</el-button></template></el-input>
+        <el-table :data="rows" v-loading="busy" empty-text="没有授权数据集" @row-click="selectRow">
+          <el-table-column prop="bizName" label="业务名称"/><el-table-column prop="tableName" label="表名"/><el-table-column prop="layerCode" label="分层"/>
+        </el-table>
+        <el-button :disabled="offset===0" @click="page(-50)">上一页</el-button><el-button :disabled="rows.length<50" @click="page(50)">下一页</el-button>
+      </div>
+      <section v-if="detail" class="dc-card content"><h2>{{detail.bizName}}</h2><p>{{detail.tableName}}</p><p>{{detail.description}}</p><el-table :data="detail.columns"><el-table-column prop="columnName" label="字段"/><el-table-column prop="cnName" label="中文名称"/><el-table-column prop="dataType" label="类型"/><el-table-column prop="description" label="描述"/></el-table></section>
+    </template>
+  </main>
+</template>
+<script setup lang="ts">
+import {onMounted,ref} from 'vue'
+import {useRouter} from 'vue-router'
+import {authApi,scopedAssetApi,type ScopedDataset,type ScopedDatasetDetail} from '@/api/client'
+import AccountPasswordForm from '@/components/AccountPasswordForm.vue'
+const router=useRouter(),q=ref(''),offset=ref(0),rows=ref<ScopedDataset[]>([]),detail=ref<ScopedDatasetDetail|null>(null),busy=ref(false),error=ref(''),mustChange=ref(false)
+let requestId=0
+async function load(){const id=++requestId;busy.value=true;error.value='';detail.value=null;try{const result=await scopedAssetApi.list(q.value,offset.value);if(id===requestId)rows.value=result}catch{if(id===requestId){rows.value=[];error.value='无法读取授权资产，请确认组织试点和账户权限'}}finally{if(id===requestId)busy.value=false}}
+function search(){offset.value=0;void load()}
+function page(delta:number){offset.value=Math.max(0,offset.value+delta);void load()}
+async function selectRow(row:ScopedDataset){detail.value=null;try{detail.value=await scopedAssetApi.detail(row.assetId)}catch{error.value='无权读取该资产或资产已失效'}}
+function changed(){localStorage.removeItem('datacontrol_token');localStorage.removeItem('datacontrol_user');void router.replace('/login')}
+async function logout(){try{await authApi.logout();changed()}catch{error.value='退出未确认，请检查连接'}}
+onMounted(async()=>{try{const user=await authApi.me();mustChange.value=!!user.mustChangePassword;if(!mustChange.value)await load()}catch{void router.replace('/login')}})
+</script>
+<style scoped>.content{padding:20px;margin:16px 0}.content .el-table{margin:15px 0}</style>
