@@ -58,3 +58,11 @@ git pull --ff-only
 ## 2026-12-10 状态修订
 
 早期“工具级动态身份待完成”已部分推进：Portal 签发 run-grant，Gateway 激活/续租并在结束时复核，MCP 通过请求级身份上下文执行最小权限工具调用；同时加入服务认证、输出限制、SQLite 准入锁和任务配额。组织试点模式仍阻断 Agent/MCP，OS 级隔离、跨进程压力和真实模型综合任务仍未验收。请以[当前项目进度](04-current-progress.md)为最新状态。
+
+
+## 2026-12-10 P3.6 工程增量
+
+- Worker 以 `--event-log` 可选写入本地 JSONL；以 taskId + fenceVersion 关联独立尝试，stage + runId 关联阶段执行。日志只记录服务器生成的 ID、时间、状态和耗时。
+- `scripts/summarize_worker_events.py` 汇总匹配的尝试与阶段 p50/p95、失败/容量等待、未闭合及重复事件，不输出任务 ID，不代表容量 SLA 或完整 OpenTelemetry。
+- 新增独立进程竞争领取、进程退出后模拟租约过期、旧 Worker 结果拒绝、超时关闭 stream、请求 Gateway cancel 的回归。合成测试不证明真实模型进程已停止。
+- 当前仍需新提交完整 CI、本机真实模型、正式多 Worker 并发与故障注入、跨服务追踪、组织运行授权和生产隔离验收。见[P3.6 核验](P3.6-engineering-acceptance.md)。

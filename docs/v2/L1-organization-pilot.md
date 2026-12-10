@@ -6,7 +6,7 @@ This increment is an intentionally limited vertical slice, not shared-tenant pro
 - Persistent tenant, flat department, single tenant membership per account, built-in and custom roles, department-specific role bindings, dataset ownership. Permissions and department scopes are evaluated together, not unioned independently. Unassigned datasets are denied.
 - Platform bootstrap creates units, provisions unit administrators, and assigns existing synthetic dataset IDs. Unit administrators can manage their unit's departments, users, custom roles and bindings; cannot create other units, grant unit administrator, or operate on another tenant's account. A unit admin has no default dataset read permission.
 - Managed accounts require first/reset password change, revocation on account status/password/binding changes, and separate admin/portal sessions. Usernames are unique across the application instance. Roles are created from fixed permission codes; custom role editing revokes affected sessions, and deletion is allowed only without bindings. Built-ins are immutable. Unit status changes revoke all member sessions; departments can be renamed and managed display names edited. Scoped provisioning audit is read-only and limited to the chosen unit.
-- Scoped Portal dataset list, literal search and field detail. New scoped accounts cannot use legacy routes. In scoped mode all legacy business APIs, global search/knowledge/Agent and unscoped internal service access are blocked for every account. Existing worker refuses the organization database. Legacy launcher refuses startup if the database has organizations and pilot mode is disabled.
+- Scoped Portal dataset list, literal search, field detail and authorized one-hop table lineage. New scoped accounts cannot use legacy routes. In scoped mode all legacy business APIs, global search/knowledge/Agent and unscoped internal service access are blocked for every account. Existing worker refuses the organization database. Legacy launcher refuses startup if the database has organizations and pilot mode is disabled.
 - Current permissions for Agent, SQL testing, knowledge workflows, asset maintenance and auditor are definitions only, not enabled runtime features. Do not interpret role assignment as ability to run them. Full legacy mode is still available on the separate original synthetic development database.
 
 ## Local acceptance (Windows PowerShell)
@@ -47,3 +47,8 @@ npm --prefix admin-web run build
 ## 2026-12-10 状态修订
 
 当前 Admin 已增加单位启停、部门重命名、用户显示名称编辑、自定义角色编辑/删除约束、授权变更会话撤销和单位范围管理审计。主 CI 17/17、双前端 4/4 jobs 通过。上述仍是合成组织试点，不构成共享租户生产验收；组织模式下 Agent/MCP、SQL 测试、知识治理等尚未开放。完整限制见本文件上一节及[当前项目进度](04-current-progress.md)。
+
+
+## 2026-12-10 直接血缘增量
+
+`GET /api/v1/scoped/datasets/{asset_id}/lineage` 先校验中心资产，再使用同一授权查询限制源和目标数据集，按稳定顺序分页。仅返回两端授权资产标识、名称、表名、证据状态，不返回任务名称、隐藏节点计数或穿越隐藏节点的多跳路径。组织试点页面只展示首50条；旧全局关系接口仍禁止。新增 API 负向用例覆盖跨部门、跨单位、授权撤销和旧版全局关系拒绝；浏览器回归使用 mocked response。组织 Agent、知识和 SQL 测试仍不开放。

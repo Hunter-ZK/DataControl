@@ -34,3 +34,8 @@ Baseline 92d8ed9; this increment implements local code and acceptance candidates
 - SQLite 任务准入已在事务中串行化额度检查；默认每用户 10 个非终态任务、全局 100 个，并发回归覆盖竞争场景。此限额不是经压测得出的容量承诺；非 SQLite 的准入路径仍需经过验证。
 - Worker 的租约/fencing/checkpoint 继续使用业务任务状态，不依赖 Celery/Redis。是否迁移成熟队列，须先证明 Python 3.14、离线依赖、可靠投递、重复消息、取消和状态恢复均满足要求。
 - k6 目前是元数据 HTTP 负载测试基线，不是 Agent/模型/SQL Worker 的容量验收；未有真实 50–200 用户容量结论。
+
+
+## 2026-12-10 Fixture 测试增强
+
+输入类型与列声明严格匹配，避免 DuckDB 的隐式转换掩盖样本错误；非有限浮点拒绝。结果比较区分列名、行多重集及显式顺序，报告缺失/多余行的计数与最多10个样本，保留精确类型比较；使用同一人工预期结果反驳错误 INNER JOIN 和非严格正增长。仍仅 offline CLI / 合成测试；不接入普通 Agent/MCP，不支持真实业务数据或生产执行。正式容器逃逸、方言等价及工作台仍待验收。
