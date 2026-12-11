@@ -38,3 +38,50 @@ jobs:
         run: npx playwright install --with-deps chromium
       - run: npm --prefix admin-web run test:e2e
       - run: npm --prefix web run test:e2e
+
+  live-auth:
+    runs-on: ubuntu-24.04
+    env:
+      DATACONTROL_ENV: development
+      DATACONTROL_ALLOW_EXTERNAL_TEST: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python -m pip install -e .
+      - name: Prepare isolated synthetic account database
+        shell: bash
+        run: |
+          echo "DATACONTROL_DATABASE_URL=sqlite:///$RUNNER_TEMP/live-auth.db" >> "$GITHUB_ENV"
+          echo "DATACONTROL_SEARCH_DB=$RUNNER_TEMP/live-auth-search.db" >> "$GITHUB_ENV"
+          echo "LIVE_AUTH_PASSWORD=$(python -c 'import secrets; print(secrets.token_urlsafe(24))')" >> "$GITHUB_ENV"
+      - run: python -m alembic upgrade head
+      - name: Create and reset synthetic test account
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          from backend.app.core.account_management import replace_password
+          from backend.app.core.security import hash_password
+          from backend.app.db.models import User
+          from backend.app.db.session import SessionLocal
+          with SessionLocal() as db:
+              user = User(username="ci_login_admin", display_name="Synthetic", role="ADMIN",
+                          status="ENABLED", password_hash=hash_password("Synthetic-before-reset-123"))
+              db.add(user)
+              db.commit()
+              replace_password(db, user, os.environ["LIVE_AUTH_PASSWORD"], actor_id=None,
+                               previous_hash=user.password_hash)
+          PY
+      - run: npm --prefix web install --no-audit --no-fund
+      - run: npm --prefix admin-web install --no-audit --no-fund
+      - working-directory: web
+        run: npx playwright install --with-deps chromium
+      - working-directory: web
+        run: npx playwright test --config playwright.live-auth.config.ts
