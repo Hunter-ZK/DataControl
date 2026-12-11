@@ -62,6 +62,9 @@ def test_official_development_worker_uses_deepseek(task_db, monkeypatch):  # noq
     monkeypatch.setattr(worker.access_policy, "ENV", "development")
     monkeypatch.setenv("DATACONTROL_OFFICIAL_DEEPSEEK_DEV", "1")
     monkeypatch.setattr(worker, "SessionLocal", sessionmaker(task_db.get_bind(), expire_on_commit=False))
+    from backend.app.db.application_models import KnowledgeEpoch
+    task_db.add(KnowledgeEpoch(id=1, revision=1))
+    task_db.commit()
     row = tasks.create(task_db, 1, str(uuid4()), "synthetic official API request")
 
     class OfficialGateway(FakeGateway):
@@ -73,6 +76,7 @@ def test_official_development_worker_uses_deepseek(task_db, monkeypatch):  # noq
             assert kwargs["model_mode"] == "deepseek"
             yield json.dumps({"type": "result", "result": {
                 "answer": "draft", "sqlExecuted": False, "hiddenReasoningExposed": False,
+                "knowledgeRevision": 1,
                 "events": [{"type": "tool_call", "tool": "search_assets", "callId": "c"},
                            {"type": "tool_result", "tool": "search_assets", "callId": "c", "status": "completed"}],
             }}).encode()
