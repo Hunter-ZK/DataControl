@@ -104,13 +104,17 @@ def _analyze(db, row):
         func.lower(Dataset.table_name).in_(sorted(physical)), Dataset.status != "OFFLINE"
     ).order_by(Dataset.asset_id)).all()
     if {x.table_name.casefold() for x in datasets} != physical or len(datasets) != len(physical):
-        raise HTTPException(422, "SQL must reference existing, uniquely resolved full table names")
+        missing = sorted(physical - {x.table_name.casefold() for x in datasets})
+        raise HTTPException(422, {"message": "SQL must reference existing, uniquely resolved full table names",
+                                  "tables": missing or sorted(physical)})
     metrics = _metrics(row)
     metric_rows = db.scalars(select(Metric).where(Metric.metric_code.in_(metrics))).all() if metrics else []
     if {x.metric_code for x in metric_rows} != set(metrics) or any(
         x.source_dataset_id not in {d.asset_id for d in datasets} for x in metric_rows
     ):
-        raise HTTPException(422, "Metric references must exist and belong to an analyzed source")
+        raise HTTPException(422, {"message": "Metric references must exist and belong to an analyzed source",
+                                  "metrics": sorted(set(metrics) - {m.metric_code for m in metric_rows
+                                                    if m.source_dataset_id in {d.asset_id for d in datasets}})})
     columns = db.scalars(select(Column).where(
         Column.dataset_id.in_([d.asset_id for d in datasets])).order_by(Column.asset_id)).all()
     payload = {
@@ -174,6 +178,26 @@ def list_examples(q: str = "", offset: int = Query(0, ge=0), limit: int = Query(
     total = db.scalar(select(func.count()).select_from(stmt.subquery()))
     rows = db.scalars(stmt.order_by(CommonSql.sql_code).offset(offset).limit(limit)).all()
     return {"code": "OK", "data": {"items": [_serialize(db, row) for row in rows], "total": total}}
+
+
+@admin_router.get("/sources")
+def list_sources(q: str = Query("", max_length=200), offset: int = Query(0, ge=0),
+                 _admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    stmt = select(Dataset).where(Dataset.status != "OFFLINE")
+    if q.strip():
+        stmt = stmt.where(or_(Dataset.table_name.contains(q.strip(), autoescape=True),
+                              Dataset.biz_name.contains(q.strip(), autoescape=True)))
+    rows = db.scalars(stmt.order_by(Dataset.table_name).offset(offset).limit(50)).all()
+    return {"code": "OK", "data": [{"tableName": r.table_name, "bizName": r.biz_name} for r in rows]}
+
+
+@admin_router.post("/check")
+def check_example(body: ExampleInput, _admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    row = CommonSql(version=1)
+    _apply(row, body)
+    datasets, _ = _analyze(db, row)
+    return {"code": "OK", "data": {"tables": [d.table_name for d in datasets],
+                                  "executionPerformed": False}}
 
 
 @admin_router.post("", status_code=201)

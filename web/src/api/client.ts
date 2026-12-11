@@ -646,6 +646,8 @@ export interface SqlExample {
 }
 export interface SqlExampleInput {title:string; question:string; sql_text:string; dialect:string; description:string; metric_codes:string[]}
 export const sqlExampleApi = {
+  sources:(q:string,offset=0)=>get<{tableName:string;bizName:string}[]>('/admin/sql-examples/sources',{params:{q,offset}}),
+  check:(body:SqlExampleInput)=>post<{tables:string[];executionPerformed:boolean}>('/admin/sql-examples/check',body),
   list:(q:string,offset:number)=>get<{items:SqlExample[];total:number}>('/admin/sql-examples',{params:{q,offset,limit:50}}),
   create:(body:SqlExampleInput & {sql_code:string})=>post<SqlExample>('/admin/sql-examples',body),
   save:async(code:string,body:SqlExampleInput & {expected_version:number; expected_row_revision?:number})=>(await http.put<{code:string;data:SqlExample}>('/admin/sql-examples/'+encodeURIComponent(code),body)).data.data,

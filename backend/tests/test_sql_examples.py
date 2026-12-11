@@ -36,6 +36,15 @@ def test_sql_reference_lifecycle_static_sources_and_metadata_drift():
             "sql_text": "WITH x AS (SELECT balance FROM demo.loan) SELECT SUM(balance) FROM x"}
     review = {"expected_version": 1, "decision": "APPROVE", "review_note": "已人工核对合成来源、字段和统计口径。"}
     try:
+        source = client.get(base + "/sources", params={"q": "loan"})
+        assert source.status_code == 200
+        assert source.json()["data"][0]["tableName"] == "demo.loan"
+        preview = client.post(base + "/check", json={k: v for k, v in body.items() if k != "sql_code"})
+        assert preview.status_code == 200 and preview.json()["data"]["tables"] == ["demo.loan"]
+        assert preview.json()["data"]["executionPerformed"] is False
+        missing = client.post(base + "/check", json={**{k: v for k, v in body.items() if k != "sql_code"},
+                              "sql_text": "SELECT balance FROM missing.table"})
+        assert missing.status_code == 422 and missing.json()["detail"]["tables"] == ["missing.table"]
         created = client.post(base, json=body)
         assert created.status_code == 201, created.text
         assert created.json()["data"]["reviewStatus"] == "PENDING"
