@@ -65,3 +65,19 @@ def is_grant_verifier(method, path, token):
         return False
     expected = service_token(PORTAL_KEY)
     return bool(expected and token and hmac.compare_digest(expected.encode(), token.encode()))
+
+
+def official_deepseek_dev():
+    return ENV == "development" and os.getenv("DATACONTROL_OFFICIAL_DEEPSEEK_DEV") == "1"
+
+
+def model_allowed(mode):
+    if scoped_pilot():
+        return False
+    if official_deepseek_dev():
+        return mode == "deepseek"
+    return mode == "local-deepseek" or (mode in {"deepseek", "free-test"} and external_models_allowed())
+
+
+def business_model_mode():
+    return "deepseek" if official_deepseek_dev() else "local-deepseek"

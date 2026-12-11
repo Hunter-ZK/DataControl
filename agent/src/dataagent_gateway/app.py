@@ -50,16 +50,16 @@ class QueryRequest(BaseModel):
 
     @model_validator(mode="after")
     def check_prompt_budget(self):
-        # Larger composed stage context is allowed only for local multi mode.
+        # Larger composed stage context is allowed only for trusted multi-mode tasks.
         # The Portal's public question input remains capped at 4000 characters.
-        if len(self.question) > 4000 and (self.modelMode, self.taskTier) != ("local-deepseek", "multi"):
+        if len(self.question) > 4000 and not (self.modelMode in {"local-deepseek", "deepseek"} and self.taskTier == "multi"):
             raise ValueError("Question exceeds 4000 characters")
         return self
 
 
 def allow_public_test(mode: str, consent: bool = False) -> None:
-    if mode != "local-deepseek" and not access_policy.external_models_allowed():
-        raise HTTPException(403, "External model access is disabled by local security policy")
+    if not access_policy.model_allowed(mode):
+        raise HTTPException(403, "Selected model is disabled by development security policy")
     if mode != "free-test":
         return
     if consent is False:
@@ -78,9 +78,10 @@ async def live():
 @app.get("/health")
 async def health(modelMode: Literal["deepseek", "free-test", "local-deepseek"] | None = None,
                  taskTier: Literal["standard", "multi", "quick"] = "standard"):
-    modelMode = modelMode or ("deepseek" if access_policy.external_models_allowed() else "local-deepseek")
-    if modelMode != "local-deepseek" and not access_policy.external_models_allowed():
-        return {"status": "degraded", "ready": False, "reason": "External models disabled"}
+    modelMode = modelMode or ("deepseek" if access_policy.model_allowed("deepseek") else "local-deepseek")
+    if not access_policy.model_allowed(modelMode):
+        return {"status": "degraded", "ready": False, "modelMode": modelMode,
+                "reason": "Selected model is disabled by development security policy"}
     if taskTier == "quick" and modelMode != "local-deepseek":
         raise HTTPException(422, "Quick mode only supports local DeepSeek")
     try:
@@ -150,6 +151,8 @@ async def _run_options(body, token):
     if (str(body.runId) != identity["runId"] or body.modelMode != identity.get("modelMode")
             or body.taskTier != identity.get("taskTier")):
         raise HTTPException(403, "Run capability does not match request")
+    if len(body.question) > 4000 and identity.get("purpose") != "business":
+        raise HTTPException(403, "Extended prompt requires a business task capability")
     # The credential is passed to transport only, never appended to the question.
     return {"run_grant": token} if body.taskTier != "quick" else {}
 

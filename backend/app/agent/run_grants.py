@@ -41,7 +41,7 @@ def digest(token):
 def _subject_live(db, grant):
     user = db.get(User, grant.user_id, populate_existing=True)
     if (not user or user.status != "ENABLED" or user.role == "SCOPED"
-            or access_policy.scoped_pilot()):
+            or access_policy.scoped_pilot() or not access_policy.model_allowed(grant.model_mode)):
         return False
     if grant.knowledge_revision is not None and grant.knowledge_revision != knowledge_epoch.current(db):
         return False
@@ -61,7 +61,7 @@ def _subject_live(db, grant):
         row = db.get(AgentBusinessTask, grant.resource_id, populate_existing=True)
         return bool(row and row.user_id == grant.user_id and row.status == "running"
                     and row.version == grant.fence and row.lease_until and row.lease_until > now()
-                    and grant.model_mode == "local-deepseek" and grant.task_tier == "multi")
+                    and grant.model_mode == access_policy.business_model_mode() and grant.task_tier == "multi")
     return grant.purpose == "one_shot" and grant.resource_id is None and grant.fence is None
 
 

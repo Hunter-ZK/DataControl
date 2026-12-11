@@ -894,8 +894,8 @@ class HeadlessHarnessRunner:
         if not health["ready"]:
             raise HarnessRunError(str(health["reason"] or "DataAgent runtime is not ready"))
 
-        if self.model_mode != "local-deepseek" and not access_policy.external_models_allowed():
-            raise HarnessRunError("External models disabled by local security policy")
+        if not access_policy.model_allowed(self.model_mode):
+            raise HarnessRunError("Selected model disabled by development security policy")
         env = _with_loopback_no_proxy(child_environment(self.model_mode))
         env["DSH_HOME"] = str(self.dsh_home)
         env["DSH_TELEMETRY_MODE"] = "DISABLED"

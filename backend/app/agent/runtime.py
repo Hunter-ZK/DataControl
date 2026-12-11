@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from backend.app.agent import run_grants
-from backend.app.core.access_policy import GATEWAY_KEY, service_headers, external_models_allowed
+from backend.app.core.access_policy import GATEWAY_KEY, service_headers, model_allowed
 from backend.app.core.config import (
     AGENT_GATEWAY_URL,
     AGENT_HOME,
@@ -121,8 +121,8 @@ class EmbeddedAgentGateway:
         gateway_health: dict[str, Any] = {}
         reason: str | None = None
 
-        if model_mode != "local-deepseek" and not external_models_allowed():
-            reason = "External model access is disabled by local security policy"
+        if not model_allowed(model_mode):
+            reason = "Selected model is disabled by development security policy"
         elif not self.agent_home.exists():
             reason = f"embedded agent directory is missing: {self.agent_home}"
         elif not source_migrated:

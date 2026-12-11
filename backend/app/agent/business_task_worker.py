@@ -18,7 +18,7 @@ from fastapi import HTTPException
 from backend.app.agent import business_tasks as tasks, task_plan, worker_telemetry
 from backend.app.agent.runtime import EmbeddedAgentGateway, AgentCapacityUnavailable
 from backend.app.db.session import SessionLocal
-from backend.app.core import knowledge_epoch
+from backend.app.core import knowledge_epoch, access_policy
 
 MAX_ATTEMPT_SECONDS = 600
 MAX_EXTRACTION_SECONDS = 1800
@@ -40,7 +40,7 @@ def build_prompt(question, confirmed_decisions):
 
 async def consume(runtime, run_id, prompt, claim):
     async with aclosing(runtime.stream(prompt, run_id=run_id,
-                                       model_mode="local-deepseek", task_tier="multi",
+                                       model_mode=access_policy.business_model_mode(), task_tier="multi",
                                        user_id=claim["userId"], business_task_id=claim["taskId"],
                                        fence=claim["fence"])) as stream:
         async for raw in stream:
@@ -131,9 +131,10 @@ async def run_once(runtime=None):
         if scoped_boundary.has_organizations(db):
             return "organization_database_worker_disabled"
     runtime = runtime or EmbeddedAgentGateway()
-    status = await runtime.status("local-deepseek", "multi")
-    if not status.ready or status.modelMode != "local-deepseek":
-        return "local_model_not_ready"
+    model_mode = access_policy.business_model_mode()
+    status = await runtime.status(model_mode, "multi")
+    if not status.ready or status.modelMode != model_mode:
+        return "official_model_not_ready" if model_mode == "deepseek" else "local_model_not_ready"
     with SessionLocal() as db:
         claim = tasks.claim(db)
         if not claim:
@@ -215,7 +216,7 @@ async def serve(poll_seconds=5.0, runtime=None):
     while True:
         try:
             outcome = await run_once(runtime)
-            if outcome not in {"no_task", "local_model_not_ready", "waiting_for_capacity"}:
+            if outcome not in {"no_task", "local_model_not_ready", "official_model_not_ready", "waiting_for_capacity"}:
                 print("DataControl task worker:", outcome, flush=True)
         except Exception as exc:
             # Do not log prompts, SQL, credentials or provider response bodies.

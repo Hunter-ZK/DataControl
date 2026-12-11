@@ -25,3 +25,15 @@ def authorized(token):
 
 def external_models_allowed():
     return environment() == "test" or (environment() == "development" and os.getenv("DATACONTROL_ALLOW_EXTERNAL_TEST") == "1")
+
+
+def official_deepseek_dev():
+    return environment() == "development" and os.getenv("DATACONTROL_OFFICIAL_DEEPSEEK_DEV") == "1"
+
+
+def model_allowed(mode):
+    if os.getenv("DATACONTROL_SCOPED_PILOT") == "1":
+        return False
+    if official_deepseek_dev():
+        return mode == "deepseek"
+    return mode == "local-deepseek" or (mode in {"deepseek", "free-test"} and external_models_allowed())

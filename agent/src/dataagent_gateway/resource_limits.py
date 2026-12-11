@@ -21,6 +21,8 @@ def child_environment(mode, *, environ=None):
     source = os.environ if environ is None else environ
     allowed = _OS_KEYS | (_EXTERNAL_KEYS if mode != "local-deepseek" else frozenset())
     env = {k: v for k, v in source.items() if k.upper() in allowed}
+    if mode == "deepseek" and source.get("DATACONTROL_OFFICIAL_DEEPSEEK_DEV") == "1":
+        env = {k: v for k, v in env.items() if k.upper() != "DEEPSEEK_BASE_URL"}
     if mode == "local-deepseek":
         env["DATACONTROL_LOCAL_MODEL_API_KEY"] = "local-no-key-required"
     return env
