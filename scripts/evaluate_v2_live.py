@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import getpass
 import json
 import os
 import re
@@ -146,6 +147,7 @@ def main():
     parser.add_argument("--confirm-synthetic-corpus", action="store_true",
                         help="Confirm local instance contains only approved synthetic test metadata")
     parser.add_argument("--output", type=Path, required=True, help="New local report filename")
+    parser.add_argument("--username", default=os.environ.get("DATACONTROL_EVAL_USER", "accept_user"))
     args = parser.parse_args()
     if not args.confirm_synthetic_corpus:
         parser.error("Confirm an isolated synthetic-only test instance first")
@@ -165,7 +167,7 @@ def main():
               "checkoutCommit": commit, "fixtureSha256": hashlib.sha256(fixture).hexdigest(),
               "phase": args.phase, "repeat": args.repeat,
               "fixtureKind": "public_regression" if args.cases.resolve() == FIXTURE.resolve() else "custom_not_verified_holdout",
-              "modelMode": "local-deepseek", "taskTier": "standard",
+              "modelMode": "deepseek", "taskTier": "standard",
               "syntheticOnlyAttested": True, "productGate": "not_signed_off",
               "businessCorrectness": "manual_review_required", "cases": []}
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -180,23 +182,23 @@ def main():
         try:
             with httpx.Client(timeout=600.0, trust_env=False) as client:
                 login = unwrap(client.post(BASE + "/auth/login", json={
-                    "username": os.environ.get("DATACONTROL_EVAL_USER", "demo"),
-                    "password": os.environ.get("DATACONTROL_EVAL_PASSWORD", "DataControl123!"),
+                    "username": args.username,
+                    "password": os.environ.get("DATACONTROL_EVAL_PASSWORD") or getpass.getpass("Test account password: "),
                 }))
                 client.headers["Authorization"] = "Bearer " + login["accessToken"]
                 status = unwrap(client.get(BASE + "/agent/status", params={
-                    "modelMode": "local-deepseek", "taskTier": "standard"}))
+                    "modelMode": "deepseek", "taskTier": "standard"}))
                 report["provider"] = status.get("provider")
                 report["model"] = status.get("model")
-                if not status.get("ready") or status.get("modelMode") != "local-deepseek":
-                    raise RuntimeError("Local model standard mode is not ready")
+                if not status.get("ready") or status.get("modelMode") != "deepseek":
+                    raise RuntimeError("Official DeepSeek standard mode is not ready")
                 for repetition, case in ((i, c) for i in range(1, args.repeat + 1) for c in cases):
                     start = monotonic()
                     row = {"id": case["id"], "repetition": repetition, "phase": case["phase"], "question": case["question"],
                            "manualRubric": case["manualRubric"]}
                     try:
                         result = unwrap(client.post(BASE + "/agent/query", json={
-                            "question": case["question"], "modelMode": "local-deepseek",
+                            "question": case["question"], "modelMode": "deepseek",
                             "taskTier": "standard"}))
                         row.update(assess(case, result))
                         row["answer"] = result.get("answer")

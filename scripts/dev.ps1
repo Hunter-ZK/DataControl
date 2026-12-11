@@ -83,6 +83,10 @@ if ($LASTEXITCODE -ne 0 -or [int]$nodeMajor -lt 24) {
   throw "This branch requires Node.js 24+; current version: $(& node --version)"
 }
 
+# Official DeepSeek only in ordinary synthetic development.
+$env:DATACONTROL_OFFICIAL_DEEPSEEK_DEV="1"
+$env:DATACONTROL_ALLOW_EXTERNAL_TEST="0"
+$env:DATACONTROL_AGENT_MODEL_MODE="deepseek"
 New-Item -ItemType Directory -Force -Path $local | Out-Null
 if (-not (Test-PortalReady)) {
   Write-Host "[DataControl] Initializing Portal, sample data and frontend..."

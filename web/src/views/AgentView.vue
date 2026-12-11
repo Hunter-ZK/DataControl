@@ -36,8 +36,7 @@
             <span class="chat-model-label">模型</span>
             <div class="model-options" role="group" aria-label="选择当前对话模型">
               <button type="button" :class="{selected:modelMode==='deepseek'}" :disabled="loading" @click="chooseModel('deepseek')">DeepSeek 官方</button>
-              <button type="button" :class="{selected:modelMode==='free-test'}" :disabled="loading" @click="chooseModel('free-test')"><FlaskConical :size="14"/>免费模型测试</button>
-              <button type="button" :class="{selected:modelMode==='local-deepseek'}" :disabled="loading" @click="chooseModel('local-deepseek')"><Cpu :size="14"/>本地 DeepSeek</button>
+              <span v-if="modelMode!=='deepseek'">历史模型会话（只读）；新建会话使用官方 DeepSeek。</span>
             </div>
             <div class="tier-options" role="group" aria-label="选择任务类型">
               <button type="button" :class="{active:taskTier==='standard'}" :disabled="loading"
@@ -68,6 +67,7 @@
             <span><Workflow :size="15"/>{{taskTier==='quick'?'极速回答 · 单次推理':taskTier==='multi'?'多步任务':'标准问数'}}</span>
             <span class="mode-safe"><ShieldCheck :size="15"/>{{taskTier==='quick'?'仅生成文本 · 不访问工具与 SQL':'仅生成和校验 · 不执行 SQL'}}</span>
           </div>
+          <div v-if="modelMode==='deepseek'" class="runtime-warning"><ShieldCheck :size="18"/><span>官方 DeepSeek API 开发测试：请求及工具上下文会发送到外部模型服务，仅使用人工合成或公开测试元数据，不输入真实内部资料。</span></div>
           <div v-if="modelMode==='free-test'" class="runtime-warning"><TriangleAlert :size="18"/><span>免费模型使用第三方公共网关，可能记录问题及工具信息。仅测试模拟数据；不得输入真实业务、内部 SQL、账号或个人信息。</span></div>
           <div v-if="modelMode==='local-deepseek' && taskTier!=='quick'" class="runtime-warning"><Cpu :size="18"/><span>调用本机 llama.cpp（127.0.0.1:9931）。7B CPU 推理可能较慢；完整任务仍使用 MCP 与静态 SQL 校验，不执行生产 SQL。</span></div>
           <div v-if="modelMode==='local-deepseek' && taskTier==='quick'" class="runtime-warning"><Zap :size="18"/><span>极速模式：仅参考本次问题，单次调用本地模型并尝试关闭深度思考；不读取历史对话、不查询元数据、不调用 Agent 工具或校验 SQL。可信问数请切换标准模式。</span></div>
@@ -199,7 +199,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowUp, ArrowUpRight, ChartNoAxesCombined, Code2, Copy, Cpu, Database, FlaskConical, History, LoaderCircle, PanelRight, PanelsTopLeft, RotateCcw, ShieldCheck, Sparkles, Square, ThumbsDown, ThumbsUp, TriangleAlert, Workflow, X, Zap } from 'lucide-vue-next'
+import { ArrowUp, ArrowUpRight, ChartNoAxesCombined, Code2, Copy, Cpu, Database, History, LoaderCircle, PanelRight, PanelsTopLeft, RotateCcw, ShieldCheck, Sparkles, Square, ThumbsDown, ThumbsUp, TriangleAlert, Workflow, X, Zap } from 'lucide-vue-next'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { agentApi, assetApi, type AgentActivity, type AgentModelMode, type AgentResult, type AgentStatus, type AgentStreamEvent, AgentTurnCancelledError, AgentStreamFailureError } from '@/api/client'
 import AgentConversationSidebar from '@/components/agent/AgentConversationSidebar.vue'
@@ -217,7 +217,7 @@ import { useAgentConversations } from '@/composables/useAgentConversations'
 const route = useRoute()
 const router = useRouter()
 const status = ref<AgentStatus | null>(null)
-const modelMode = ref<AgentModelMode>('local-deepseek')
+const modelMode = ref<AgentModelMode>('deepseek')
 async function chooseModel(value: AgentModelMode) {
   if (loading.value || modelMode.value === value) return
   if (messages.value.length) {
@@ -421,6 +421,8 @@ async function newSession() {
   if (loading.value) return
   mobileHistoryOpen.value = false
   clearActive(); resetConversationState()
+  modelMode.value='deepseek';taskTier.value='standard'
+  void refreshStatus()
   if (route.query.asset || route.query.q) await router.replace({ name: 'agent' })
 }
 
@@ -625,6 +627,7 @@ async function runAgentTurn(displayText: string, prompt: string, createTitle?: s
 
 async function submit() {
   const userQuestion = question.value.trim()
+  if (modelMode.value!=='deepseek') {ElMessage.warning('请新建会话使用官方 DeepSeek API。');return}
   if (!userQuestion || !status.value?.ready || loading.value) return
   question.value = ''
   resizeComposer()
@@ -638,7 +641,7 @@ async function submitClarification(
   messageIndex: number,
   payload: { values: string[]; labels: string[]; custom?: string },
 ) {
-  if (loading.value || !status.value?.ready) return
+  if (modelMode.value!=='deepseek'||loading.value || !status.value?.ready) return
   const message = messages.value[messageIndex]
   if (!message || message.role !== 'assistant' || !message.clarification || message.clarificationResolved) return
 
@@ -704,7 +707,7 @@ onMounted(async () => {
   const hasRouteAsset = typeof route.query.asset === 'string' && !!route.query.asset
   if (hasRouteAsset || initialQuestion) {
     clearActive(); resetConversationState()
-    modelMode.value = 'local-deepseek'
+    modelMode.value = 'deepseek'
     if (hasRouteAsset) await loadContext()
     if (initialQuestion) question.value = initialQuestion
   } else {

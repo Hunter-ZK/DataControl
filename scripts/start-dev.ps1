@@ -17,6 +17,11 @@ $mcpErr=Join-Path $localDir "agent-mcp.err.log"
 $gatewayOut=Join-Path $localDir "agent-gateway.log"
 $gatewayErr=Join-Path $localDir "agent-gateway.err.log"
 $expectedRuntimeContract="embedded-agent-gateway-v1"
+# Official DeepSeek only in ordinary synthetic development.
+$env:DATACONTROL_OFFICIAL_DEEPSEEK_DEV="1"
+$env:DATACONTROL_ALLOW_EXTERNAL_TEST="0"
+$env:DATACONTROL_AGENT_MODEL_MODE="deepseek"
+
 
 function Get-LogTail([string]$Path) {
   if(Test-Path $Path){ return ((Get-Content $Path -Tail 60) -join [Environment]::NewLine) }
@@ -104,30 +109,8 @@ if(-not $SkipAgent){
   }
   & $python -c "import agent3, dataagent_gateway"
   if($LASTEXITCODE -ne 0){throw "Embedded DataAgent package is unavailable after setup."}
-  # The local model is optional; never block official DeepSeek when it is offline.
-  $localModelDetected=$false
-  try {
-    & $python -m dataagent_gateway.local_provider probe >$null 2>$null
-    $localModelDetected=($LASTEXITCODE -eq 0)
-  } catch { $localModelDetected=$false }
-  if($localModelDetected){
-    Write-Host "[DataControl] Local llama.cpp detected; syncing separate local dsh profiles..."
-    try {
-      & (Join-Path $root "scripts\setup-local-model.ps1")
-    } catch {
-      Write-Warning "Local dsh model profile setup failed: $($_.Exception.Message). Official Agent remains available."
-    }
-  } else {
-    Write-Host "[DataControl] Local llama.cpp unavailable at 127.0.0.1:9931; local mode disabled until the model starts."
-  }
-  if($env:DATACONTROL_ALLOW_EXTERNAL_TEST -eq "1" -and -not(Test-Path (Join-Path $localDir "free-model-test-v2.7.2.ready"))){
-    try {
-      & (Join-Path $root "scripts\setup-free-model-test.ps1")
-      if($LASTEXITCODE -ne 0){Write-Warning "Optional free model installer exited with code $LASTEXITCODE"}
-    } catch {
-      Write-Warning "Optional free model could not be installed: $($_.Exception.Message). Official Agent is unaffected."
-    }
-  }
+  Write-Host "[DataControl] Official DeepSeek API development; use synthetic metadata only."
+  if([string]::IsNullOrWhiteSpace($env:DEEPSEEK_API_KEY)){Write-Warning "DEEPSEEK_API_KEY is missing; Agent queries remain unavailable."}
 }
 
 Assert-PortFree 8000 "DataControl API"

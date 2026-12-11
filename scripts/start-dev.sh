@@ -5,6 +5,8 @@ cd "$ROOT"
 SKIP_AGENT=0
 if [ "${1:-}" = "--skip-agent" ]; then SKIP_AGENT=1; fi
 EXPECTED_RUNTIME_CONTRACT="embedded-agent-gateway-v1"
+# Official DeepSeek only for synthetic development.
+export DATACONTROL_OFFICIAL_DEEPSEEK_DEV=1 DATACONTROL_ALLOW_EXTERNAL_TEST=0 DATACONTROL_AGENT_MODEL_MODE=deepseek
 PYTHON="$ROOT/.venv/bin/python"
 
 [ -x "$PYTHON" ] || { echo "DataControl environment is missing. Run ./scripts/setup-dev.sh first." >&2; exit 1; }
@@ -93,13 +95,7 @@ if [ "$SKIP_AGENT" -eq 0 ]; then
     fi
   fi
   "$PYTHON" -c 'import agent3, dataagent_gateway' >/dev/null 2>&1 || { echo "Embedded DataAgent Python package is unavailable after setup." >&2; exit 1; }
-  # Existing installations upgraded from earlier branches should also acquire
-  # the optional model without a separate setup command or env flag.
-  if [ "${DATACONTROL_ALLOW_EXTERNAL_TEST:-0}" = "1" ] && [ ! -f "$ROOT/.local/free-model-test-v2.7.2.ready" ]; then
-    if ! bash "$ROOT/scripts/setup-free-model-test.sh"; then
-      echo "[DataControl] Public model unavailable (upstream/compatibility); official agent continues." >&2
-    fi
-  fi
+  echo "[DataControl] Official DeepSeek API development; use synthetic metadata only."
 fi
 
 assert_port_free() {
