@@ -2,7 +2,7 @@
 
 旧版 P3 question suite 的 SQL 评分此前允许缺失校验结果；质量门禁可能复用遗留报告。本轮要求绑定校验工具结果，使用每次独立报告、题集指纹及模型身份比较基线。旧 scripts/p3_agent_acceptance.py 的客户端 sessionId 续接已不符合新版 API，不作为本周期验收依据。
 
-新增 scripts/evaluate_v2_live.py 仅使用本地模型标准模式及经操作者确认的独立合成测试实例，不自动播种或清空现有库，不上传结果，不执行生产 SQL。测试前确保该实例不含内部知识或真实数据。若实例不符合条件，不运行脚本。不得将报告中的回答或 SQL 自动加入案例库。
+新增 scripts/evaluate_v2_live.py 使用官方 DeepSeek API 标准模式及经操作者确认的独立合成测试实例（2026-12-11 起），不自动播种或清空现有库，不上传结果，不执行生产 SQL。测试前确保该实例不含内部知识或真实数据。若实例不符合条件，不运行脚本。不得将报告中的回答或 SQL 自动加入案例库。
 
 ~~~powershell
 .\.venv\Scripts\python.exe scripts/evaluate_v2_live.py --phase all --confirm-synthetic-corpus --output .local/p1-p2-live-01.json
@@ -24,3 +24,5 @@ DDL 工具参数不足而合理澄清时，自动工具门禁可能失败，须�
 ~~~
 
 输出每题每轮结果、稳定通过题数、缺失次数和题集 SHA256；全部轮次自动通过仍需逐题人工业务审核。本轮没有运行真实模型，不产生虚构质量分数。
+
+当前普通开发启动默认启用官方 DeepSeek API，不再启动/探测 llama.cpp 或安装公共免费模型。真实评估脚本默认账号 accept_user，交互输入已设置的密码（或由操作者通过环境变量提供）；只允许合成/公开测试元数据，不使用单位内部资料。旧版涉及本地模型的验收指引以此更新为准。
