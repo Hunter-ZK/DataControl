@@ -31,3 +31,18 @@ def test_release_gate_denies_formal_startup(monkeypatch):
     monkeypatch.setattr(access_policy, "ENV", "production")
     with pytest.raises(RuntimeError, match="release gate"):
         access_policy.check_startup()
+
+
+def test_official_deepseek_dev_opt_in_does_not_enable_public_or_local_modes(monkeypatch):
+    monkeypatch.setattr(access_policy, "ENV", "development")
+    monkeypatch.delenv("DATACONTROL_SCOPED_PILOT", raising=False)
+    monkeypatch.delenv("DATACONTROL_OFFICIAL_DEEPSEEK_DEV", raising=False)
+    monkeypatch.setenv("DATACONTROL_ALLOW_EXTERNAL_TEST", "0")
+    assert not access_policy.model_allowed("deepseek")
+    monkeypatch.setenv("DATACONTROL_OFFICIAL_DEEPSEEK_DEV", "1")
+    assert access_policy.model_allowed("deepseek")
+    assert access_policy.business_model_mode() == "deepseek"
+    assert not access_policy.model_allowed("free-test")
+    assert not access_policy.model_allowed("local-deepseek")
+    monkeypatch.setenv("DATACONTROL_SCOPED_PILOT", "1")
+    assert not access_policy.model_allowed("deepseek")

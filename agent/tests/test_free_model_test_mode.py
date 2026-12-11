@@ -22,3 +22,18 @@ def test_local_mode_is_separate_and_has_cpu_safe_timeout(monkeypatch):
     assert standard.timeout_seconds >= 180
     assert multi.timeout_seconds >= standard.timeout_seconds
     assert standard._command(None)[-3:] == ["--profile", "dataagent-headless-local", "--json"]
+
+
+def test_official_deepseek_development_policy(monkeypatch):
+    from dataagent_gateway import access_policy
+    from dataagent_gateway.resource_limits import child_environment
+    monkeypatch.setenv("DATACONTROL_ENV", "development")
+    monkeypatch.setenv("DATACONTROL_ALLOW_EXTERNAL_TEST", "0")
+    monkeypatch.setenv("DATACONTROL_OFFICIAL_DEEPSEEK_DEV", "1")
+    monkeypatch.delenv("DATACONTROL_SCOPED_PILOT", raising=False)
+    assert access_policy.model_allowed("deepseek")
+    assert not access_policy.model_allowed("free-test")
+    assert not access_policy.model_allowed("local-deepseek")
+    env = child_environment("deepseek", environ={"DATACONTROL_OFFICIAL_DEEPSEEK_DEV": "1",
+                            "DEEPSEEK_BASE_URL": "https://example.invalid", "DEEPSEEK_API_KEY": "synthetic"})
+    assert "DEEPSEEK_BASE_URL" not in env and env["DEEPSEEK_API_KEY"] == "synthetic"

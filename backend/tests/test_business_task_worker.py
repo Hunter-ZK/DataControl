@@ -56,3 +56,26 @@ def test_capacity_busy_does_not_spend_task_attempt(task_db, monkeypatch):  # noq
         current = tasks.owned(task_db, 1, row.id)
         assert current.status == "queued" and current.attempt == 0
         assert current.lease_until is None
+
+
+def test_official_development_worker_uses_deepseek(task_db, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(worker.access_policy, "ENV", "development")
+    monkeypatch.setenv("DATACONTROL_OFFICIAL_DEEPSEEK_DEV", "1")
+    monkeypatch.setattr(worker, "SessionLocal", sessionmaker(task_db.get_bind(), expire_on_commit=False))
+    row = tasks.create(task_db, 1, str(uuid4()), "synthetic official API request")
+
+    class OfficialGateway(FakeGateway):
+        async def status(self, mode, tier):
+            assert (mode, tier) == ("deepseek", "multi")
+            return SimpleNamespace(ready=True, modelMode=mode)
+
+        async def stream(self, prompt, **kwargs):
+            assert kwargs["model_mode"] == "deepseek"
+            yield json.dumps({"type": "result", "result": {
+                "answer": "draft", "sqlExecuted": False, "hiddenReasoningExposed": False,
+                "events": [{"type": "tool_call", "tool": "search_assets", "callId": "c"},
+                           {"type": "tool_result", "tool": "search_assets", "callId": "c", "status": "completed"}],
+            }}).encode()
+
+    assert asyncio.run(worker.run_once(OfficialGateway())) == "draft_saved"
+    assert tasks.owned(task_db, 1, row.id).status == "waiting_review"

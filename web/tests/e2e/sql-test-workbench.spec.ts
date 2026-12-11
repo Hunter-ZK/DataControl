@@ -2,7 +2,12 @@ import {test,expect} from '@playwright/test'
 test('SQL workbench exports a local synthetic fixture and rejects a mismatched report',async({page})=>{
   await page.route('**/api/v1/auth/me',route=>route.fulfill({json:{code:'OK',data:{id:1,username:'demo',role:'ADMIN'}}}))
   await page.goto('/workbench/sql-test')
-  await expect(page.getByRole('heading',{name:'SQL 合成测试'})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'SQL 合成测试',exact:true})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'人工测试数据'})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'人工预期结果'})).toBeVisible()
+  await page.getByRole('button',{name:'同比正增长示例'}).click()
+  await expect(page.getByLabel('待测试 SQL')).toHaveValue(/LEFT JOIN/)
+  await page.getByRole('button',{name:'载入示例',exact:true}).click()
   await expect(page.getByRole('button',{name:'导出用例 JSON'})).toBeDisabled()
   await page.getByText('确认仅包含人工合成数据',{exact:true}).click()
   const download=page.waitForEvent('download')
