@@ -33,11 +33,13 @@ if($LASTEXITCODE -ne 0){throw "Alembic migration failed"}
 & $python scripts\initialize_demo.py
 if($LASTEXITCODE -ne 0){throw "Safe synthetic initialization failed"}
 
-Push-Location web
-try{
-  & npm.cmd install --no-audit --no-fund --no-progress
-  if($LASTEXITCODE -ne 0){throw "Frontend npm install failed"}
-}finally{Pop-Location}
+foreach($frontend in @("web","admin-web")) {
+  Push-Location $frontend
+  try {
+    & npm.cmd install --no-audit --no-fund --no-progress
+    if($LASTEXITCODE -ne 0){throw "$frontend npm install failed"}
+  }finally{Pop-Location}
+}
 
 New-Item -ItemType Directory -Force -Path ".local" | Out-Null
 Set-Content -Path ".local\portal-setup-ready.txt" -Value "Portal + frontend ready; existing application data preserved" -Encoding UTF8

@@ -56,8 +56,9 @@ function Wait-HttpEndpoint([System.Diagnostics.Process]$Process,[string]$Url,[st
 if(-not(Test-Path $python)){throw "DataControl environment is missing. Run .\scripts\setup-dev.ps1 first."}
 & $python -c "import sys; raise SystemExit(0 if (3,13) <= sys.version_info[:2] < (3,15) else 1)"
 if($LASTEXITCODE -ne 0){throw "DataControl .venv must use Python 3.13 or 3.14."}
-if(-not(Get-Command npm -ErrorAction SilentlyContinue)){throw "npm is required."}
+if(-not(Get-Command npm.cmd -ErrorAction SilentlyContinue)){throw "npm.cmd is required."}
 if(-not(Test-Path (Join-Path $root "web\node_modules\.bin\vite.cmd"))){throw "Frontend dependencies are missing. Run .\scripts\setup-dev.ps1 first."}
+Assert-PortFree 5173 "DataControl user frontend"
 New-Item -ItemType Directory -Force -Path $localDir | Out-Null
 
 # A successful previous setup marker does not imply that newly added Python
@@ -176,7 +177,10 @@ try {
   Write-Host "DataControl API:    READY http://127.0.0.1:8000 ($expectedRuntimeContract)"
   Write-Host "DataControl Web:          http://127.0.0.1:5173"
   Push-Location web
-  try{npm run dev}finally{Pop-Location}
+  try{
+    & npm.cmd run dev
+    if($LASTEXITCODE -ne 0){throw "User frontend exited with code $LASTEXITCODE. Check the Vite output above."}
+  }finally{Pop-Location}
 } finally {
   foreach($proc in @($gateway,$mcp,$backend)){if($proc -and -not $proc.HasExited){Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue}}
 }
