@@ -83,8 +83,10 @@ class EmbeddedAgentGateway:
     async def _gateway_health(self, model_mode: str = "deepseek",
                               task_tier: str = "standard") -> tuple[bool, dict[str, Any]]:
         try:
-            # 8910 is a loopback process boundary. Ignore developer proxy env here.
-            async with httpx.AsyncClient(timeout=1.5, trust_env=False, headers=self.internal_headers()) as client:
+            # Readiness may spend up to 8s probing the model and MCP. Allow
+            # headroom for the Gateway's bounded response, not just TCP binding.
+            # 8910 is loopback; ignore developer proxy env here.
+            async with httpx.AsyncClient(timeout=10.0, trust_env=False, headers=self.internal_headers()) as client:
                 response = await client.get(f"{self.gateway_url}/health",
                                             params={"modelMode": model_mode, "taskTier": task_tier})
                 payload = response.json() if response.content else {}

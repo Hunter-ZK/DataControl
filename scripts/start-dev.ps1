@@ -46,7 +46,7 @@ function Wait-HttpEndpoint([System.Diagnostics.Process]$Process,[string]$Url,[st
     # connections. Keep that expected condition silent so Windows PowerShell
     # does not convert Python's traceback on stderr into a NativeCommandError
     # while $ErrorActionPreference is Stop.
-    & $python -c "import httpx,sys; u=sys.argv[1]; ok=False;`ntry:`n r=httpx.get(u,timeout=1.0,trust_env=False); ok=r.status_code<500`nexcept Exception:`n pass`nraise SystemExit(0 if ok else 1)" $Url
+    & $python -c "import httpx,sys; u=sys.argv[1]; ok=False;`ntry:`n r=httpx.get(u,timeout=1.0,trust_env=False); ok=r.status_code==200`nexcept Exception:`n pass`nraise SystemExit(0 if ok else 1)" $Url
     if($LASTEXITCODE -eq 0){return}
     Start-Sleep -Milliseconds 250
   }
@@ -157,16 +157,22 @@ try {
     $mcp=Start-Process -FilePath $python -ArgumentList "-m","agent3.adapters.mcp.server" -WorkingDirectory (Join-Path $root "agent") -RedirectStandardOutput $mcpOut -RedirectStandardError $mcpErr -PassThru
     Wait-ServicePort $mcp 8900 "Agent3 MCP" $mcpErr 30
     $gateway=Start-Process -FilePath $python -ArgumentList "-m","uvicorn","dataagent_gateway.app:app","--host","127.0.0.1","--port","8910" -WorkingDirectory $root -RedirectStandardOutput $gatewayOut -RedirectStandardError $gatewayErr -PassThru
-    Wait-HttpEndpoint $gateway "http://127.0.0.1:8910/health" "DataAgent Gateway" $gatewayErr 25
+    Wait-HttpEndpoint $gateway "http://127.0.0.1:8910/live" "DataAgent Gateway" $gatewayErr 25
 
-    $gatewayHealthJson=& $python -c "import httpx,json; r=httpx.get('http://127.0.0.1:8910/health',timeout=2.0,trust_env=False); r.raise_for_status(); print(json.dumps(r.json()))"
+    # Liveness and readiness are distinct. A slow/unavailable model must not
+    # tear down the already healthy Portal or prevent Vite from starting.
+    $gatewayHealthJson=& $python scripts\check_gateway_readiness.py
+    if($LASTEXITCODE -ne 0){throw "Gateway readiness diagnostic could not run."}
     $gatewayHealth=$gatewayHealthJson | ConvertFrom-Json
+    $gateway.Refresh()
+    if($gateway.HasExited){throw "Gateway exited during readiness check. See $gatewayErr"}
+    Wait-HttpEndpoint $gateway "http://127.0.0.1:8910/live" "DataAgent Gateway" $gatewayErr 5
     Write-Host "Agent3 MCP:        READY http://127.0.0.1:8900/mcp"
     if($gatewayHealth.ready){
       Write-Host "DataAgent Gateway: READY http://127.0.0.1:8910 (queries enabled)"
     }else{
       Write-Warning ("DataAgent Gateway PROCESS STARTED on 8910, but Agent queries are UNAVAILABLE: "+[string]$gatewayHealth.reason)
-      Write-Host "Agent setup: .\start.bat repair (includes the optional free model)."
+      Write-Host "Check the readiness reason above; local model/profile or MCP may not be ready. Portal remains available."
     }
     Write-Host "Agent 运行记录:     在另一 PowerShell 窗口执行："
     Write-Host "  Get-Content .\.local\agent-gateway.err.log -Tail 40 -Wait"

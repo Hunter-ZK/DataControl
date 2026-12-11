@@ -66,18 +66,30 @@ def allow_public_test(mode: str, consent: bool = False) -> None:
         raise HTTPException(403, "Public model request requires the client's explicit consent")
 
 
+# Process liveness must never invoke a model, profile check, or MCP request.
+READINESS_TIMEOUT_SECONDS = 8.0
+
+
+@app.get("/live")
+async def live():
+    return {"status": "ok", "component": "embedded-dataagent-gateway"}
+
+
 @app.get("/health")
 async def health(modelMode: Literal["deepseek", "free-test", "local-deepseek"] | None = None,
                  taskTier: Literal["standard", "multi", "quick"] = "standard"):
     modelMode = modelMode or ("deepseek" if access_policy.external_models_allowed() else "local-deepseek")
     if modelMode != "local-deepseek" and not access_policy.external_models_allowed():
         return {"status": "degraded", "ready": False, "reason": "External models disabled"}
-    if taskTier == "quick":
-        if modelMode != "local-deepseek":
-            raise HTTPException(422, "Quick mode only supports local DeepSeek")
-        status = await LocalQuickRunner().health()
-    else:
-        status = await HeadlessHarnessRunner(model_mode=modelMode, task_tier=taskTier).health()
+    if taskTier == "quick" and modelMode != "local-deepseek":
+        raise HTTPException(422, "Quick mode only supports local DeepSeek")
+    try:
+        runner = (LocalQuickRunner() if taskTier == "quick"
+                  else HeadlessHarnessRunner(model_mode=modelMode, task_tier=taskTier))
+        status = await asyncio.wait_for(runner.health(), timeout=READINESS_TIMEOUT_SECONDS)
+    except TimeoutError:
+        status = {"ready": False, "modelMode": modelMode,
+                  "reason": "Model/profile/MCP readiness probe timed out; Gateway process may still be live"}
     return {
         "status": "ok" if status["ready"] else "degraded",
         "component": "embedded-dataagent-gateway",
