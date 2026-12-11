@@ -25,7 +25,8 @@ http.interceptors.request.use((config) => {
   if (ADMIN_SURFACE && config.url === '/search') config.url = '/admin/asset-search'
   if (ADMIN_SURFACE && config.url?.startsWith('/auth/')) config.url = '/admin' + config.url
   config.headers['X-DataControl-Client'] = 'browser'
-  if (token) config.headers.Authorization = `Bearer ${token}`
+  // Browser login must never send a credential left by a previous version.
+  if (token && !String(config.url || '').endsWith('/auth/login')) config.headers.Authorization = `Bearer ${token}`
   return config
 })
 
@@ -662,7 +663,23 @@ export const adminApi = {
 }
 
 export const authApi = {
-  login: (username: string, password: string) => post<any>('/auth/login', { username, password, transport: 'cookie' }),
+  login: async (username: string, password: string) => {
+    if (!ADMIN_SURFACE) {
+      localStorage.removeItem('datacontrol_token')
+      localStorage.removeItem('datacontrol_user')
+    }
+    const data = await post<any>('/auth/login', { username: username.trim(), password, transport: 'cookie' })
+    if (!data?.user) throw new Error('LOGIN_RESPONSE_INVALID')
+    // Confirm that the cookie really reached the backend before reporting success.
+    let identity
+    try { identity = await get<any>('/auth/me') }
+    catch (error) {
+      if (axios.isAxiosError(error) && error.response?.status === 401) throw new Error('LOGIN_SESSION_MISSING')
+      throw error
+    }
+    if (!identity || identity.id !== data.user.id) throw new Error('LOGIN_SESSION_MISSING')
+    return { ...data, user: identity }
+  },
   me: () => get<any>('/auth/me'),
   logout: () => post('/auth/logout'),
   changePassword: (currentPassword:string,newPassword:string) => post('/auth/password',{currentPassword,newPassword}),

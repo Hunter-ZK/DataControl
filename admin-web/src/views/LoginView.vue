@@ -17,14 +17,14 @@
 import {ref} from 'vue'
 import {useRouter} from 'vue-router'
 import {authApi} from '@/api/client'
-import axios from 'axios'
+import { loginErrorMessage } from '@/api/loginError'
 const username=ref(''),password=ref(''),error=ref(''),busy=ref(false)
 const router=useRouter()
 async function submit(){
   if(busy.value)return
   busy.value=true;error.value=''
   try{await authApi.login(username.value,password.value);password.value='';await router.replace('/')}
-  catch(e){error.value=axios.isAxiosError(e)&&e.response?.status===403?'当前账户没有管理端权限':axios.isAxiosError(e)&&e.response?.status===429?'登录过于频繁，请稍后重试':'登录失败，请核对账号或服务状态'}
+  catch(e){error.value=loginErrorMessage(e)}
   finally{busy.value=false}
 }
 </script>
