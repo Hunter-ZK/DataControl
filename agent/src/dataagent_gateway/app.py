@@ -173,7 +173,7 @@ async def _authorized_run_inner(runner, body, token, options, **kwargs):
 async def _authorized_run(runner, body, token, options, *, trace_run_id=None, **kwargs):
     # The request UUID was checked by _run_options in non-test mode.
     run_id = trace_run_id or str(body.runId)
-    start = time.monotonic()
+    start = transport_telemetry.monotonic()
     outcome = "error"
     transport_telemetry.emit("gateway", "execution_started", run_id)
     try:
