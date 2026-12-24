@@ -6,7 +6,7 @@ DataControl is a self-contained data-asset service portal and DataAgent product.
 
 [Mac 与 Windows 双击启动及样本验收](docs/v2/native-desktop.md) · [原生版全阶段验收清单与操作指引](docs/v2/native-phases-acceptance.md) · [统一开发计划](docs/v2/native-implementation.md) · [Linux 预发布](deploy/linux/portal-staging.md) · [现场签收](docs/v2/native-signoff.md)
 
-原生候选分支 `feature/native-production-phases2-6-20261224` 已接入报送版本、三人审批、按期比较、组织范围内的指引及独立任务。个人验收请完整解压后双击 `Start-Mac.command` 或 `Start-Windows.cmd`。第一次联网自动准备环境，日后沿用独立样本。停止后双击对应的 `Refresh` 文件可保留旧目录并重新演练。源码版首次运行还需从 npm 构建前端。正式启动仍关闭，不接业务数据库，不执行生产 SQL。下列历史启动说明不适用于新组织预发布。
+原生候选分支 `feature/native-production-phases2-6-20261224` 已接入报送版本、三人审批、按期比较、组织范围内的指引及独立任务。个人验收请完整解压后双击 `Start-Mac.command` 或 `Start-Windows.cmd`。第一次联网自动准备环境，直接进入数据资产门户首页。右上角头像可切换身份或进入管理中心。日后沿用独立样本。停止后双击对应的 `Refresh` 文件可保留旧目录并重新演练。源码版首次运行还需从 npm 构建前端。正式启动仍关闭，不接业务数据库，不执行生产 SQL。下列历史启动说明不适用于新组织预发布。
 
 ## Historical phase
 P2 is frozen on `main`. PR #4 on `feature/p3-intelligence-relations` remains a draft while the project completes the first post-P3 hardening increment, **Next-P0: trusted core**.

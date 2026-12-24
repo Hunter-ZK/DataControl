@@ -168,14 +168,17 @@ def open_start(token):
 def make_surface(token, sample):
     import httpx
     from starlette.requests import Request
-    from starlette.responses import FileResponse, HTMLResponse, Response
+    from starlette.responses import HTMLResponse, Response
     from starlette.staticfiles import StaticFiles
     from backend.app.main import app
     roots = {port: ROOT / name / "dist" for port, name in zip(PORTS, ("web", "admin-web"))}
     static = {port: StaticFiles(directory=path) for port, path in roots.items()}
     page = (ROOT / "scripts/native_demo.html").read_text(encoding="utf8")
-    for key in ("datasets", "fields", "reportVersions", "workItems"):
-        page = page.replace("{{" + key + "}}", str(int(sample["initial"][key])))
+    # Session-only capability. No role-switch endpoint exists on the shared server.
+    switch_cookie = "dc_desktop_switch"
+    switch_key = challenge(token, "local-account-selector")
+    pages = {port: (root / "index.html").read_text(encoding="utf8").replace(
+        "<head>", '<head><meta name="dc-desktop" content="1">', 1) for port, root in roots.items()}
     headers = {"Cache-Control": "no-store", "X-Frame-Options": "DENY",
                "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
 
@@ -196,7 +199,11 @@ def make_surface(token, sample):
                 or req.headers.get("sec-fetch-site") == "cross-site"
                 or "\\" in path or ".." in path.split("/") or "//" in path):
             result = Response(status_code=403, headers=headers)
-        elif path == "/__demo" and req.method == "GET":
+        elif path in {"/__demo", "/__demo/roles"} and req.method == "GET":
+            if path.endswith("/roles") and not hmac.compare_digest(
+                    req.cookies.get(switch_cookie, "").encode(), switch_key.encode()):
+                return await HTMLResponse("请重新双击 Start 打开 DataControl。", status_code=403,
+                                          headers=headers)(scope, receive, send)
             result = HTMLResponse(page, headers={**headers, "Content-Security-Policy":
                                   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
                                   "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"})
@@ -205,8 +212,11 @@ def make_surface(token, sample):
         elif path == "/__demo/enter" and req.method == "POST":
             role = req.headers.get("x-demo-role", "")
             key = req.headers.get("x-demo-key", "").encode()
+            from_launcher = hmac.compare_digest(token.encode(), key)
+            from_selector = not key and hmac.compare_digest(
+                req.cookies.get(switch_cookie, "").encode(), switch_key.encode())
             if (role not in ROLES[port] or req.headers.get("origin") != origin
-                    or not hmac.compare_digest(token.encode(), key)):
+                    or not (from_launcher or from_selector)):
                 result = Response(status_code=403, headers=headers)
             else:
                 # Use the actual scoped login and its throttling, cookie and permission checks.
@@ -220,16 +230,26 @@ def make_surface(token, sample):
                                   media_type="application/json", headers=headers)
                 if "set-cookie" in auth.headers:
                     result.headers["set-cookie"] = auth.headers["set-cookie"]
+                    if from_launcher and auth.status_code == 200:
+                        result.set_cookie(switch_cookie, switch_key, path="/__demo", httponly=True,
+                                          samesite="strict")
         elif path in ("/health", "/ready") or path.startswith(
                 ("/api/v1/admin/organization/", "/api/v1/admin/auth/") if admin
                 else ("/api/v1/auth/", "/api/v1/scoped/")):
+            if path.endswith("/auth/logout") or path.endswith("/auth/logout-all"):
+                async def sign_out(message):
+                    if message["type"] == "http.response.start":
+                        message["headers"].append((b"set-cookie",
+                            b"dc_desktop_switch=; Path=/__demo; Max-Age=0; HttpOnly; SameSite=Strict"))
+                    await send(message)
+                return await app(scope, receive, sign_out)
             return await app(scope, receive, send)
         elif req.method in {"GET", "HEAD"} and not path.startswith(("/api", "/__demo")):
             if path.startswith("/assets/"):
                 result = await static[port].get_response(path[1:], scope) if (
                     roots[port] / path[1:]).is_file() else result
             else:
-                result = FileResponse(roots[port] / "index.html", headers=headers)
+                result = HTMLResponse(pages[port], headers=headers)
         return await result(scope, receive, send)
 
     return surface
