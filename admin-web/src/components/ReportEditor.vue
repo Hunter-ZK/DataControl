@@ -12,6 +12,7 @@
               :disabled="!!base && isCode(field.key)" :pattern="isCode(field.key) ? '[A-Za-z0-9_.\\-]+' : undefined"
               :placeholder="isCode(field.key) ? '英文字母、数字、下划线、点或短横线' : field.example"/>
           </label>
+          <label>表项别名（随版本审批）<input v-model.trim="draft.approvedAlias" maxlength="128"></label>
           <label>生效日期<input type="date" v-model="draft.validFrom" required></label>
           <label>结束日期（可选，不含当日）<input type="date" v-model="draft.validTo"></label>
           <label class="wide">前序表项 ID（拆分、合并时填写）
@@ -83,7 +84,7 @@ const title = props.edit ? '编辑口径草稿' : base ? '编制新版本' : '�
 const draft = reactive<ReportDraft>({
   departmentId: props.department, topic: base?.topic || '', reportCode: base?.reportCode || '',
   reportName: base?.reportName || '', formVersion: base?.formVersion || '', itemCode: base?.itemCode || '',
-  position: base?.position || '', name: base?.name || '', definition: base?.definition || '',
+  position: base?.position || '', approvedAlias:base?.approvedAlias || '', name: base?.name || '', definition: base?.definition || '',
   geography: base?.geography || '', unit: base?.unit || '', grain: base?.grain || '', aggregation: base?.aggregation || '',
   filters: base?.filters || '', nullPolicy: base?.nullPolicy || '', joinContract: base?.joinContract || '',
   reconciliation: base?.reconciliation || '', sourceTitle: base?.sourceTitle || '', sourceClause: base?.sourceClause || '',

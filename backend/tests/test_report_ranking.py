@@ -7,7 +7,7 @@ from backend.tests.test_scoped_reports import (  # noqa: F401
 
 
 @pytest.mark.parametrize("reverse", [True, False])
-def test_exact_name_and_code_first_even_on_one_row_pages(directory, reverse):
+def test_exact_name_and_code_first_even_on_one_row_pages(directory, reverse):  # noqa: F811
     clients, _ = directory
     author, reviewer, publisher = (clients[k + "_admin"] for k in ("author", "review", "publish"))
     name = "普惠小微贷款余额"
@@ -31,3 +31,17 @@ def test_exact_name_and_code_first_even_on_one_row_pages(directory, reverse):
     _act(publisher, result["SMALL"], "withdraw")
     assert lookup(name)["data"][0]["itemCode"] == "SMALL_YOY"
     assert lookup(name)["total"] == 1
+
+
+def test_approved_alias_only_enters_search_on_publication(directory):  # noqa: F811
+    clients, _ = directory
+    path = PORTAL + "/items"
+    author, reviewer, publisher = (clients[k + "_admin"] for k in ("author", "review", "publish"))
+    draft = _post(author, ADMIN + "/versions", _draft(approvedAlias="地区贷款"), 201)
+    query = dict(period=NOV, q="地区贷款")
+    assert _get(clients["reader"], path, **query)["total"] == 2
+    approved = _act(reviewer, _act(author, draft, "submit"), "approve")
+    _act(publisher, approved, "publish")
+    hit = _get(clients["reader"], path, **query)["data"][0]
+    assert hit["itemCode"] == "OTHER" and "批准别名" in hit["matchReason"]
+    assert _get(clients["reader"], path, period=NOV, q="M01/OTHER")["total"] == 1

@@ -2,6 +2,7 @@ import { isAxiosError } from 'axios'
 import { http } from './client'
 
 export interface ReportDraft {
+  approvedAlias?: string
   departmentId: string
   topic: string
   reportCode: string
@@ -41,6 +42,7 @@ export interface Report extends Omit<ReportDraft, 'departmentId'> {
   publishedAt: string | null
   status: string
   citation: string | null
+  underReview?: boolean
   matchReason?: string
 }
 

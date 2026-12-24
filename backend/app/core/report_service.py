@@ -2,7 +2,7 @@
 from datetime import UTC, date, datetime
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, or_, select, true
+from sqlalchemy import and_, case, func, literal, or_, select, true
 
 from backend.app.core import access_policy, auth_sessions, knowledge_epoch, scoped_permissions as policy
 from backend.app.db.models import Column, Dataset
@@ -10,6 +10,7 @@ from backend.app.db.organization_models import AssetScope
 from backend.app.db.report_models import ReportItem as Item, ReportVersion as Version
 
 FIELDS = {
+    "approvedAlias": "approved_alias",
     "topic": "topic", "reportName": "report_name", "formVersion": "form_version",
     "position": "position", "name": "name", "definition": "definition", "geography": "geography",
     "unit": "unit", "grain": "grain", "aggregation": "aggregation", "filters": "filters",
@@ -118,24 +119,30 @@ def _page(db, actor, period, q, dataset_id, topic, offset, limit, as_of, departm
         raise HTTPException(422, "检索条件超出范围")
     day, at = _day(period), _cutoff(as_of)
     stmt = _authorized_versions(db, actor, day, at, department_ids, item_id)
+    rank = literal(0)
     if q.strip():
+        exact = func.lower(q.strip())
+        canonical = or_(*(func.lower(field) == exact for field in (
+            Item.item_code, Item.report_code, Version.name, Version.report_name,
+            Item.report_code + "/" + Item.item_code)))
+        rank = case((canonical, 0), (func.lower(Version.approved_alias) == exact, 1), else_=2)
         fields = (Item.report_code, Item.item_code, Version.topic, Version.name, Version.report_name,
-                  Version.definition, Version.geography, Version.table_name, Version.column_name,
+                  Version.definition, Version.approved_alias, Version.geography, Version.table_name, Version.column_name,
                   Version.source_title, Version.source_clause, Column.cn_name, Column.standard_no,
                   Column.code_table_no)
-        stmt = stmt.where(or_(*(field.icontains(q.strip(), autoescape=True) for field in fields)))
+        stmt = stmt.where(or_(canonical, *(field.icontains(q.strip(), autoescape=True) for field in fields)))
     if dataset_id:
         stmt = stmt.where(Version.dataset_id == dataset_id)
     if topic:
         stmt = stmt.where(Version.topic == topic)
-    hits = stmt.cte("report_hits")
-    page = select(hits).order_by(hits.c.published_at.desc(), hits.c.id).offset(offset).limit(limit).cte()
+    hits = stmt.add_columns(rank.label("match_rank")).cte("report_hits")
+    page = select(hits).order_by(hits.c.match_rank, hits.c.published_at.desc(), hits.c.id).offset(offset).limit(limit).cte()
     count = select(func.count().label("total")).select_from(hits).subquery()
     rows = db.execute(
         select(count.c.total, Item, Version, Column, page.c.end_day).select_from(count)
         .outerjoin(page, true()).outerjoin(Version, Version.id == page.c.id)
         .outerjoin(Item, Item.id == Version.item_id).outerjoin(Column, Column.asset_id == Version.column_id)
-        .order_by(page.c.published_at.desc(), page.c.id)
+        .order_by(page.c.match_rank, page.c.published_at.desc(), page.c.id)
         .execution_options(populate_existing=True)
     ).all()
     data = []
@@ -152,10 +159,12 @@ def _page(db, actor, period, q, dataset_id, topic, offset, limit, as_of, departm
                      "citation": citation, "historical": as_of is not None,
                      "matchReason": "、".join(label for label, values in (
                          ("报表", [row.report_name, item.report_code]), ("专题", [row.topic]),
-                         ("表项", [row.name, item.item_code]), ("口径", [row.geography, row.definition]),
+                         ("批准别名", [row.approved_alias]), ("表项", [row.name, item.item_code]), ("口径", [row.geography, row.definition]),
                          ("字段", [row.column_name, row.table_name, column.cn_name, column.standard_no,
                                    column.code_table_no]), ("制度", [row.source_title, row.source_clause]))
                          if q.strip() and any(q.strip().casefold() in v.casefold() for v in values if v))})
+    from backend.app.core.report_governance import mark_disputes
+    mark_disputes(db, data, day)
     total = rows[0].total
     end = offset + len(data)
     return {"code": "OK", "data": data, "total": total, "nextOffset": end if end < total else None}

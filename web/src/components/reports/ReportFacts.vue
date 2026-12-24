@@ -6,6 +6,8 @@
       <span>表样 {{ row.formVersion }} · {{ row.position }}</span>
     </div>
     <h3>{{ row.name }} <small>{{ row.itemCode }} · v{{ row.version }}</small></h3>
+    <p v-if="row.approvedAlias">批准别名 · {{row.approvedAlias}}</p>
+    <p v-if="row.underReview" role="alert">该期依据正在核定，请先联系口径主管确认。</p>
     <p class="definition">{{ row.definition }}</p>
     <dl>
       <div><dt>归属口径</dt><dd>{{ row.geography }}</dd></div>
