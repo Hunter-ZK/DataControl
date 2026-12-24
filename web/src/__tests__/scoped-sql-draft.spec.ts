@@ -61,6 +61,8 @@ describe('authorized draft delivery', () => {
     const validate = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockRejectedValueOnce(Error('offline'))
     const clicked = vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(() => {})
     const { target, button, writeText, readOnly } = mount(validate)
+    target.querySelector('summary')!.click()
+    await vi.waitFor(() => expect(target.querySelector('input[type=checkbox]')).not.toBeNull())
     button('清空').click()
     await nextTick()
     expect(target.querySelector('pre')).toBeNull()
