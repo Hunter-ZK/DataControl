@@ -1,4 +1,4 @@
-"""Reproduce native phase 1 on synthetic fixtures. No running Portal or model required."""
+"""Reproduce all native phases on synthetic fixtures. No running Portal or model required."""
 from __future__ import annotations
 
 import argparse
@@ -30,7 +30,8 @@ def seed_browser():
     with Session(engine) as session:
         reader = seed_synthetic_directory(session)
         reader.password_hash = hash_password(os.environ["NATIVE_REVIEW_PASSWORD"])
-        session.commit()
+        from backend.tests.test_scoped_guidance import seed_scenario
+        seed_scenario(session, reader.password_hash)
     engine.dispose()
 
 
@@ -87,21 +88,35 @@ def main():
                 run(node, "node_modules/@playwright/test/cli.js", "install", "chromium", cwd="web")
         run(python, "-m", "alembic", "upgrade", "head")
         if args.browser or quick:
-            env.update(NATIVE_REVIEW_PASSWORD=secrets.token_urlsafe(30), DATACONTROL_SCOPED_PILOT="1")
+            env.update(NATIVE_REVIEW_PASSWORD=secrets.token_urlsafe(30), DATACONTROL_SCOPED_PILOT="1",
+                       DATACONTROL_SCOPED_GUIDANCE="1", DATACONTROL_SCOPED_WORK="1")
             run(python, "-c", "from scripts.verify_native_phase1 import seed_browser; seed_browser()")
             env.update(DATACONTROL_ENV="development", NATIVE_REVIEW_PAUSE="1" if args.review else "0")
-            run(node, "node_modules/@playwright/test/cli.js", "test", "--config", "playwright.native.config.ts",
-                *(["--headed"] if args.review else []), cwd="web")
+            if args.review:
+                print("Temporary reader / author / reviewer / publisher password:", env["NATIVE_REVIEW_PASSWORD"],
+                      flush=True)
+            worker = subprocess.Popen([python, "scripts/scoped_worker.py", "--poll", "0.5"], cwd=ROOT, env=env)
+            try:
+                run(node, "node_modules/@playwright/test/cli.js", "test", "--config", "playwright.native.config.ts",
+                    *(["--headed", "directory.spec.ts"] if args.review else []), cwd="web")
+            finally:
+                worker.terminate()
+                try:
+                    worker.wait(6)
+                except subprocess.TimeoutExpired:
+                    worker.kill()
+                    worker.wait()
             if quick:
                 print("PORTAL BROWSER CHECK PASSED. Run --browser for the complete browser checks.")
                 return
-            for key in ("NATIVE_REVIEW_PASSWORD", "NATIVE_REVIEW_PAUSE", "DATACONTROL_SCOPED_PILOT"):
+            for key in ("DATACONTROL_SCOPED_WORK", "DATACONTROL_SCOPED_GUIDANCE", "NATIVE_REVIEW_PASSWORD", "NATIVE_REVIEW_PAUSE", "DATACONTROL_SCOPED_PILOT"):
                 env.pop(key)
             env["DATACONTROL_ENV"] = "test"
         run(python, "-m", "pytest", "-q", *[
             f"backend/tests/test_{name}.py" for name in (
                 "migration_upgrade", "scoped_upgrade", "scoped_permissions", "scoped_field_lookup",
-                "organization_api", "scoped_knowledge", "portal_runtime", "account_management", "login_throttle"
+                "organization_api", "scoped_knowledge", "portal_runtime", "account_management",
+                "scoped_reports", "scoped_guidance", "scoped_work", "native_operations", "native_observability", "login_throttle"
             )])
         run(python, "-m", "pytest", "-q", "agent/tests/test_skill_catalog.py")
         run(npm, "run", "build", cwd="agent/guard-plugin")
@@ -112,6 +127,7 @@ def main():
         else:
             run("bash", "agent/scripts/setup_dataagent.sh")
         run(python, "agent/scripts/smoke_skill_invocation.py")
+        run(python, "agent/scripts/smoke_scoped_harness.py")
         run(npm, "run", "test", cwd="web")
         for project in ("web", "admin-web"):
             run(npm, "run", "build", cwd=project)
@@ -122,7 +138,7 @@ def main():
             if "PGPASSWORD" in os.environ:
                 env["PGPASSWORD"] = os.environ["PGPASSWORD"]
             run(python, "scripts/check_postgres.py")
-        print("PHASE 1 SYNTHETIC CHECKS PASSED",
+        print("NATIVE SYNTHETIC CHECKS PASSED",
               "| Chromium:", "passed" if args.browser else "not run",
               "| PostgreSQL:", "passed" if args.postgres else "not run",
               "| Live model, site acceptance and production: NOT APPROVED")
