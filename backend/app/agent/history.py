@@ -22,9 +22,18 @@ from backend.app.core import knowledge_epoch, access_policy
 
 ACTIVE = ("queued", "running", "cancel_requested")
 TERMINAL = ("completed", "failed", "cancelled", "timeout", "interrupted")
-TOOL_NAMES = frozenset(json.loads(
-    (Path(__file__).resolve().parents[3] / "agent" / "tool-catalog.json").read_text(encoding="utf-8")
-)["tools"])
+
+
+def _allowed_tools() -> frozenset[str]:
+    # The standalone staging Portal ships no Agent files and must never
+    # accept tool events. An Agent-enabled checkout still requires its manifest.
+    if access_policy.ENV == "staging" or access_policy.scoped_pilot():
+        return frozenset()
+    source = Path(__file__).resolve().parents[3] / "agent" / "tool-catalog.json"
+    return frozenset(json.loads(source.read_text(encoding="utf-8"))["tools"])
+
+
+TOOL_NAMES = _allowed_tools()
 
 
 def _json(value):

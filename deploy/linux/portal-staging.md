@@ -5,8 +5,8 @@
 ## 1　准备候选制品
 
 1. 构建机使用 Python 3.13 或 3.14、Node 24。运行仓库验收，保存依赖清单、构建日志和提交号。制备含 `.[postgres]` 全部传递依赖及产品 wheel 的离线目录。可在同架构的联网构建环境运行 `python -m pip wheel ".[postgres]" -w /受控构建目录/wheelhouse`。仓库尚未冻结生产依赖，正式签名和风险核准独立完成。
-2. 分别在 web 和 admin-web 安装受审依赖并运行 `npm run build`。交付目录 /opt/datacontrol 下保留两个 dist、backend、scripts/staging_portal.py、alembic.ini 和 migrations。禁止带 .local、开发库、密钥和默认口令。若交付文件包含内部资料，按单位权限控制读者。
-3. 目标机用专用非登录用户 datacontrol-portal，程序只读，状态目录 /var/lib/datacontrol-portal 权限 0700。将制品装入 /opt/datacontrol，建立 .venv。用已验签的离线 wheelhouse 和审核后的依赖锁安装，核对 `python -m pip check`。先在独立环境验证断网安装，禁止服务进程自动联网补包。
+2. 分别在 web 和 admin-web 安装受审依赖并运行 `npm run build`。交付目录 /opt/datacontrol 下保留 web/dist、admin-web/dist、scripts/staging_portal.py、alembic.ini 和 migrations。后端通过 wheel 安装，不复制 backend 源码树、agent 目录或开发测试文件。禁止带 .local、开发库、密钥和默认口令。若交付文件包含内部资料，按单位权限控制读者。
+3. 目标机用专用非登录用户 datacontrol-portal，程序只读，状态目录 /var/lib/datacontrol-portal 权限 0700。将制品装入 /opt/datacontrol，建立 .venv。用已验签的离线 wheelhouse 和审核后的依赖锁安装，核对 `python -m pip check`。可用 `.venv/bin/python -m pip install --no-index --find-links /受控目录/wheelhouse "datacontrol[postgres]"` 在全新环境验证本机依赖。生产候选包另需版本和哈希锁定。禁止服务进程自动联网补包。
 4. 检查同目录的 portal-staging.env.example。实际文件放 /etc/datacontrol/portal-staging.env，root 所有，权限 0600。通过受控方式配置至少 32 字节的随机独立密钥和 postgresql+psycopg 应用库 URL。不得把凭据写入脚本或命令历史。示例服务仅允许本机 PostgreSQL 和本机反向代理，远端主备需要专门审核网络白名单、CA 和 verify-full，禁止取消出站限制。
 5. 应用数据库专用。迁移账户负责建表和触发器，运行账户只获所需表、序列和函数权限，不得使用超级用户。每实例示例 2 个进程，每进程最多 10 个连接，至少预留运维、迁移及故障接管连接。单进程最多同时处理 4 个登录请求。共享出口限额仅用于预发布压测，按实测调整。
 
@@ -15,6 +15,7 @@
 冻结写入，备份并在隔离库试恢复。由运维分别向迁移命令和运行命令注入受控配置，切换到 /opt/datacontrol。以下命令仅用于独立应用库。已有数据库只做升级和核对，不重新建号。
 
 ```bash
+.venv/bin/python -I -c "from backend.app.main import app; from backend.app.agent.history import TOOL_NAMES; assert app and not TOOL_NAMES"
 .venv/bin/python -m alembic current
 .venv/bin/python -m alembic upgrade head
 .venv/bin/python -m alembic current

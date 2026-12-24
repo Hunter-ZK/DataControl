@@ -67,3 +67,14 @@ def test_shared_exit_local_window_is_still_bounded(monkeypatch):
     monkeypatch.setattr(login_throttle, "monotonic", lambda: 100)
     assert all(login_throttle.admit("nat", shared_exit=True) for _ in range(80))
     assert not login_throttle.admit("nat", shared_exit=True)
+
+
+def test_standalone_staging_does_not_require_agent_catalog(staging, tmp_path, monkeypatch):
+    from backend.app.agent import history
+    monkeypatch.setattr(history, "__file__", str(tmp_path / "backend/app/agent/history.py"))
+    assert history._allowed_tools() == frozenset()
+    monkeypatch.setattr(access_policy, "ENV", "development")
+    assert history._allowed_tools() == frozenset()
+    monkeypatch.setenv("DATACONTROL_SCOPED_PILOT", "0")
+    with pytest.raises(FileNotFoundError):
+        history._allowed_tools()

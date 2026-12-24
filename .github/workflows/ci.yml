@@ -35,6 +35,30 @@ jobs:
           DATACONTROL_TEST_POSTGRES_URL: postgresql+psycopg://postgres@127.0.0.1:5432/dc_test_native
           PGPASSWORD: isolated-ci-fixture
         run: python scripts/check_postgres.py
+      - name: Install the standalone Portal from local wheels without the Agent tree
+        shell: bash
+        env:
+          DATACONTROL_ENV: staging
+          DATACONTROL_STAGING_PORTAL: '1'
+          DATACONTROL_SCOPED_PILOT: '1'
+          DATACONTROL_DATABASE_URL: postgresql+psycopg://postgres@127.0.0.1:5432/dc_test_native
+          DATACONTROL_PORTAL_ORIGIN: https://portal.example.invalid
+          DATACONTROL_ADMIN_ORIGIN: https://admin.example.invalid
+        run: |
+          set -euo pipefail
+          python -m pip wheel ".[postgres]" --wheel-dir "$RUNNER_TEMP/wheels"
+          cd "$RUNNER_TEMP"
+          python -m venv portal
+          portal/bin/python -m pip install --no-index --find-links wheels "datacontrol[postgres]"
+          portal/bin/python -m pip check
+          export DATACONTROL_AUTH_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          portal/bin/python -I - <<'PYTHON'
+          from backend.app.main import app
+          from backend.app.core import access_policy
+          from backend.app.agent.history import TOOL_NAMES
+          access_policy.check_startup()
+          assert app and not TOOL_NAMES
+          PYTHON
 
   python-cross-platform:
     strategy:
