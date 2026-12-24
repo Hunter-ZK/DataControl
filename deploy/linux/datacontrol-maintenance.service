@@ -1,0 +1,30 @@
+[Unit]
+Description=Inspect DataControl scoped governance and queues without modifying records
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=datacontrol-portal
+Group=datacontrol-portal
+WorkingDirectory=/opt/datacontrol
+EnvironmentFile=/etc/datacontrol/portal-staging.env
+UMask=0077
+ExecStart=/opt/datacontrol/.venv/bin/python -B scripts/native_operations.py
+TimeoutStartSec=90
+# Another replica already owns the global inspection lock.
+SuccessExitStatus=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+InaccessiblePaths=-/opt/datacontrol/.local -/var/lib/datacontrol-agent -/etc/datacontrol

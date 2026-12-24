@@ -1,0 +1,12 @@
+[Unit]
+Description=Run DataControl read-only governance inspections every 15 minutes with jitter
+
+[Timer]
+OnCalendar=*-*-* *:00/15:00
+RandomizedDelaySec=120
+AccuracySec=15
+Persistent=true
+Unit=datacontrol-maintenance.service
+
+[Install]
+WantedBy=timers.target

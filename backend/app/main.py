@@ -24,6 +24,7 @@ from backend.app.api.sql_examples import admin_router as sql_examples_admin_rout
 from backend.app.api.assets import router as assets_router
 from backend.app.api.auth import router as auth_router, admin_auth_router, resolve_user
 from backend.app.core import access_policy, browser_security, scoped_boundary, portal_runtime
+from backend.app.core.native_observability import NativeObservability
 from backend.app.db.session import SessionLocal
 from backend.app.api.details import router as details_router
 from backend.app.api.naming_workbench import router as naming_router
@@ -115,6 +116,8 @@ async def access_boundary(request: Request, call_next):
     if path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     return response
+
+app.add_middleware(NativeObservability)
 
 app.include_router(scoped_guidance_router)
 app.include_router(scoped_reports_router)
