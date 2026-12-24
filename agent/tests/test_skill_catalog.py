@@ -28,6 +28,10 @@ def test_catalog_is_exact_and_profile_inventory_does_not_claim_usage():
     skills = [item for item in files if item["kind"] == "skill"]
     assert {item["path"] for item in skills} == {f"agent/.dsh/skills/{n}/SKILL.md" for n in SKILL_NAMES}
     assert all(item["exists"] and not item["activeForRequest"] for item in skills)
+    for item in files:
+        if item["kind"] == "active-runtime":
+            assert item["path"].startswith("DSH_HOME/profiles/")
+            assert item["id"] == item["label"] + ":" + item["path"]
 
 
 @pytest.mark.parametrize("invalid", [

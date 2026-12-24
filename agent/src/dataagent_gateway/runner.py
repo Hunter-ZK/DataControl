@@ -741,21 +741,23 @@ class HeadlessHarnessRunner:
         if skill_files_valid(self.agent_root):
             for name in sorted(SKILL_NAMES):
                 path = skill_root / name / "SKILL.md"
-                specs.append((str(path.relative_to(root)), "skill", "Skill: " + name, False))
+                specs.append((path.relative_to(root).as_posix(), "skill", "Skill: " + name, False))
 
         files: list[dict[str, Any]] = []
         for raw_path, kind, label, active in specs:
             path = Path(raw_path)
             if not path.is_absolute():
                 path = root / path
+            display_path = ("DSH_HOME/profiles/" + self.profile + "/" + path.name
+                            if kind == "active-runtime" else raw_path)
             try:
                 raw = path.read_bytes()
                 text = raw.decode("utf-8", errors="replace")
                 files.append({
-                    "id": label + ":" + raw_path,
+                    "id": label + ":" + display_path,
                     "label": label,
                     "kind": kind,
-                    "path": raw_path if not Path(raw_path).is_absolute() else "DSH_HOME/profiles/" + self.profile + "/" + path.name,
+                    "path": display_path,
                     "exists": True,
                     "activeForRequest": active and (kind != "active-runtime" or path.exists()),
                     "sha256": hashlib.sha256(raw).hexdigest(),
@@ -765,10 +767,10 @@ class HeadlessHarnessRunner:
                 })
             except OSError:
                 files.append({
-                    "id": label + ":" + raw_path,
+                    "id": label + ":" + display_path,
                     "label": label,
                     "kind": kind,
-                    "path": raw_path,
+                    "path": display_path,
                     "exists": False,
                     "activeForRequest": False,
                     "sha256": None,
