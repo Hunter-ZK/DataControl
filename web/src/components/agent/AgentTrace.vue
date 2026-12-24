@@ -10,9 +10,9 @@
     <div class="trace-flow">
       <div v-for="(step, index) in steps" :key="`${step.callId}-${index}`" class="trace-step" :class="step.status">
         <span class="trace-index">{{ index + 1 }}</span>
-        <span>{{ step.label }}</span>
+        <span>{{ step.label }} · {{ toolStatusLabel[step.status] }}</span>
         <CheckCircle2 v-if="step.status === 'done'" :size="14" />
-        <TriangleAlert v-else-if="step.status === 'error'" :size="14" />
+        <TriangleAlert v-else-if="step.status === 'error' || step.status === 'unknown'" :size="14" />
         <LoaderCircle v-else class="spin" :size="14" />
       </div>
     </div>
@@ -23,10 +23,10 @@
 import { computed } from 'vue'
 import { BrainCircuit, CheckCircle2, LoaderCircle, TriangleAlert } from 'lucide-vue-next'
 import type { AgentActivity } from '@/api/client'
-import { processSteps } from '@/components/agent/presentation'
+import { processSteps, toolStatusLabel } from '@/components/agent/presentation'
 
-const props = defineProps<{ events?: AgentActivity[] }>()
-const steps = computed(() => processSteps(props.events))
+const props = defineProps<{ events?: AgentActivity[]; running?: boolean }>()
+const steps = computed(() => processSteps(props.events, props.running))
 </script>
 
 <style scoped>
@@ -51,5 +51,6 @@ const steps = computed(() => processSteps(props.events))
 .trace-step{background:#fff;border-color:#e0e7f3;color:var(--dc-text-2);font-size:12px}
 .trace-step.done{background:#ebf8f2;border-color:#cce9dc;color:#087e66}
 .trace-step.error{background:#fff0f1;border-color:#f1d6da;color:#b33a44}
+.trace-step.unknown{background:#fff9ed;color:#85520a;border-color:#eed6aa}
 .trace-index{font-size:12px}
 </style>

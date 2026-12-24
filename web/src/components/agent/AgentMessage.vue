@@ -23,6 +23,7 @@
         <AgentClarification
           v-if="message.clarification"
           :clarification="message.clarification"
+          :busy="busy"
           :resolved="message.clarificationResolved"
           :selection="message.clarificationSelection"
           @clarify="emit('clarify', $event)"
@@ -59,11 +60,12 @@ import AgentTrace from '@/components/agent/AgentTrace.vue'
 import AgentTaskJourney from '@/components/agent/AgentTaskJourney.vue'
 import AgentValidationPanel from '@/components/agent/AgentValidationPanel.vue'
 import { sqlStatusText, validationState, validationTone } from '@/components/agent/presentation'
+import type { ClarificationInput } from './clarification'
 import type { AgentMessage } from '@/components/agent/types'
 
-const props = withDefaults(defineProps<{ message: AgentMessage; tier?: 'standard' | 'multi' }>(), { tier:'standard' })
+const props = withDefaults(defineProps<{ message: AgentMessage; busy?: boolean; tier?: 'standard' | 'multi' }>(), { tier:'standard' })
 const emit = defineEmits<{
-  clarify: [payload: { values: string[]; labels: string[]; custom?: string }]
+  clarify: [payload: ClarificationInput]
 }>()
 
 const hasSupportingDetails = computed(() => {

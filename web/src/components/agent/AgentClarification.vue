@@ -16,7 +16,7 @@
         type="button"
         class="option-card"
         :class="{ selected: selected.includes(option.value) }"
-        :disabled="resolved"
+        :disabled="busy || resolved" :aria-pressed="selected.includes(option.value)"
         @click="toggle(option.value)"
       >
         <span class="selector"><Check v-if="selected.includes(option.value)" :size="13" /></span>
@@ -29,13 +29,13 @@
     </div>
 
     <div v-if="clarification.allow_custom_input && !resolved" class="custom-row">
-      <input v-model="custom" placeholder="以上都不符合时，可补充业务口径或指标名称" @keydown.enter.prevent="confirmCustom" />
-      <button type="button" :disabled="!custom.trim()" @click="confirmCustom">使用补充说明</button>
+      <input v-model="custom" :disabled="busy" placeholder="以上都不符合时，可补充业务口径或指标名称" @keydown.enter.prevent="confirmCustom" />
+      <button type="button" :disabled="busy || !custom.trim()" @click="confirmCustom">使用补充说明</button>
     </div>
 
     <div v-if="!resolved && clarification.options.length" class="clarification-actions">
       <span>{{ clarification.selection_mode === 'multiple' ? '可多选' : '单选' }} · 选择后继续原问题，无需重新描述</span>
-      <button type="button" class="confirm" :disabled="selected.length === 0" @click="confirmSelection">确认并继续</button>
+      <button type="button" class="confirm" :disabled="busy || selected.length === 0" @click="confirmSelection">确认并继续</button>
     </div>
 
     <div v-if="resolved" class="resolved-row">
@@ -50,15 +50,17 @@
 import { computed, ref, watch } from 'vue'
 import { Check, CheckCircle2, CircleHelp, ShieldCheck } from 'lucide-vue-next'
 import type { AgentClarification } from '@/api/client'
+import type { ClarificationInput } from './clarification'
 
 const props = defineProps<{
   clarification: AgentClarification
+  busy?: boolean
   resolved?: boolean
   selection?: string[]
 }>()
 
 const emit = defineEmits<{
-  clarify: [payload: { values: string[]; labels: string[]; custom?: string }]
+  clarify: [payload: ClarificationInput]
 }>()
 
 const selected = ref<string[]>([...(props.selection || [])])
@@ -75,7 +77,7 @@ const selectedLabels = computed(() => selected.value.map((value) => {
 }))
 
 function toggle(value: string) {
-  if (props.resolved) return
+  if (props.busy || props.resolved) return
   if (props.clarification.selection_mode === 'multiple') {
     selected.value = selected.value.includes(value)
       ? selected.value.filter((item) => item !== value)
@@ -86,14 +88,14 @@ function toggle(value: string) {
 }
 
 function confirmSelection() {
-  if (!selected.value.length || props.resolved) return
-  emit('clarify', { values: [...selected.value], labels: selectedLabels.value })
+  if (!selected.value.length || props.busy || props.resolved) return
+  emit('clarify', { values: [...selected.value] })
 }
 
 function confirmCustom() {
   const value = custom.value.trim()
-  if (!value || props.resolved) return
-  emit('clarify', { values: [], labels: [], custom: value })
+  if (!value || props.busy || props.resolved) return
+  emit('clarify', { values: [], custom: value })
 }
 </script>
 

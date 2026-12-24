@@ -87,6 +87,15 @@ export function displaySql(item: AgentMessage) {
 
 export function activityLabel(event: AgentActivity) {
   const labels: Record<string, string> = {
+    search_assets: '检索资产',
+    get_asset: '读取资产',
+    find_references: '查找引用',
+    get_lineage_summary: '核对依赖',
+    revise_query: '修订 SQL',
+    check_naming: '检查命名',
+    generate_ddl: '生成建表草案',
+    generate_etl: '生成加工草案',
+    generate_dq_checks: '生成质量检查草案',
     plan_metric: '规划指标口径',
     build_task_context: '构建业务上下文',
     resolve_metric: '解析指标',
@@ -106,22 +115,77 @@ export function activityLabel(event: AgentActivity) {
   return labels[event.tool || ''] || event.tool || 'Agent3 工具'
 }
 
-export function processSteps(events?: AgentActivity[]): ProcessStep[] {
-  if (!events?.length) return []
-  const results = new Map<string, AgentActivity>()
+type Status = ProcessStep['status']
+
+export const toolStatusLabel: Record<Status, string> = {
+  done: '调用成功', error: '调用失败', running: '调用中', unknown: '结果未确认',
+}
+
+function resultStatus(status?: string): Status {
+  if (status === 'completed' || status === 'success') return 'done'
+  if (status === 'failed' || status === 'error') return 'error'
+  return 'unknown'
+}
+
+// A successful tool invocation says nothing about the business outcome (e.g.
+// validate_sql can run successfully and still reject the proposed query).
+export function processSteps(events: AgentActivity[] = [], running = false): ProcessStep[] {
+  const calls = new Map<string, ProcessStep>()
   for (const event of events) {
-    if (event.type === 'tool_result' && event.callId) results.set(event.callId, event)
+    const { callId, tool = '', type } = event
+    if (!callId || (type !== 'tool_call' && type !== 'tool_result')) continue
+    const prior = calls.get(callId)
+    const status = type === 'tool_call' ? 'running' : resultStatus(event.status)
+    if (!prior) {
+      // A result without its call can occur in truncated history.
+      calls.set(callId, {
+        callId, tool, label: activityLabel(event),
+        status: status === 'done' ? 'unknown' : status,
+      })
+    } else if (prior.status === 'error' || status === 'error') {
+      prior.status = 'error'
+    } else if (tool && tool !== prior.tool) {
+      prior.status = 'unknown'
+    } else if (type === 'tool_result' && prior.status !== 'unknown') {
+      prior.status = status
+    }
   }
-  return events
-    .filter((event) => event.type === 'tool_call' && event.callId)
-    .slice(-12)
-    .map((event) => {
-      const result = event.callId ? results.get(event.callId) : undefined
-      return {
-        callId: event.callId || '',
-        tool: event.tool || '',
-        label: activityLabel(event),
-        status: result ? (result.status === 'error' ? 'error' : 'done') : 'running',
-      }
-    })
+  const steps = [...calls.values()]
+  if (!running) for (const step of steps) {
+    if (step.status === 'running') step.status = 'unknown'
+  }
+  return steps
+}
+
+const groups = [
+  { id: 'discovery', title: '识别任务与数据依据', tools: ['search_assets', 'search_tables', 'get_asset', 'plan_metric', 'resolve_metric', 'get_semantic_model'] },
+  { id: 'context', title: '核对字段和依赖关系', tools: ['build_task_context', 'get_schema', 'find_references', 'get_lineage_summary', 'resolve_code_value', 'search_verified_sql'] },
+  { id: 'generation', title: '生成 SQL 或草案', tools: ['compile_query', 'revise_query', 'check_naming', 'generate_ddl', 'generate_etl', 'generate_dq_checks'] },
+  { id: 'validation', title: '静态分析与校验', tools: ['validate_sql', 'explain_sql', 'analyze_sql', 'compare_sql', 'diagnose_sql', 'review_sql'] },
+  { id: 'other', title: '其他工具', tools: [] },
+]
+
+export function journeyStages(steps: ProcessStep[], tier: 'standard' | 'multi') {
+  const byGroup = new Map<string, Status[]>()
+  for (const step of steps) {
+    const id = groups.find(group => group.tools.includes(step.tool))?.id ?? 'other'
+    const key = tier === 'standard' && id === 'context' ? 'discovery' : id
+    const statuses = byGroup.get(key) ?? []
+    statuses.push(step.status)
+    byGroup.set(key, statuses)
+  }
+  return groups.filter(group => (group.id !== 'context' || tier === 'multi')
+    && (group.id !== 'other' || byGroup.has('other'))).map(({ id, title }) => {
+    const calls = byGroup.get(id) ?? []
+    const state: Status | 'idle' = calls.includes('error') ? 'error'
+      : calls.includes('unknown') ? 'unknown'
+      : calls.includes('running') ? 'running'
+      : calls.length ? 'done' : 'idle'
+    const description = state === 'idle' ? '尚未收到相关调用记录'
+      : state === 'running' ? '正在等待工具返回'
+      : state === 'error' ? '存在失败记录，请检查调用详情'
+      : state === 'unknown' ? '缺少可确认的调用结果'
+      : `已收到 ${calls.length} 次成功调用记录`
+    return { id, title, state, description }
+  })
 }

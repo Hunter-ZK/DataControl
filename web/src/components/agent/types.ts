@@ -52,5 +52,5 @@ export type ProcessStep = {
   callId: string
   tool: string
   label: string
-  status: 'done' | 'error' | 'running'
+  status: 'done' | 'error' | 'running' | 'unknown'
 }

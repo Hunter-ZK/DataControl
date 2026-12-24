@@ -107,7 +107,8 @@
 
             <AgentMessageView
               v-for="(item, index) in messages"
-              :key="index"
+              :key="(activeConversationId || '') + ':' + index"
+              :busy="loading"
               :message="item"
               :tier="taskTier==='quick'?'standard':taskTier"
               @clarify="submitClarification(index, $event)"
@@ -185,8 +186,8 @@
             <template v-if="inspectorTab==='steps'">
               <AgentTaskJourney v-if="loading" :events="liveEvents" :tier="taskTier==='quick'?'standard':taskTier" :running="true"/>
               <AgentTaskJourney v-else-if="latestAnswer?.events?.length" :events="latestAnswer.events" :tier="taskTier==='quick'?'standard':taskTier" :running="false"/>
-              <AgentTrace v-if="loading && liveEvents.length" :events="liveEvents"/>
-              <AgentTrace v-else-if="latestAnswer?.events?.length" :events="latestAnswer.events"/>
+              <AgentTrace v-if="loading && liveEvents.length" :events="liveEvents" running/>
+              <AgentTrace v-else-if="!loading && latestAnswer?.events?.length" :events="latestAnswer.events"/>
               <p v-else class="inspector-empty">真实工具调用会在这里逐步显示，不展示模型隐藏推理。</p>
             </template>
           </div>
@@ -211,6 +212,7 @@ import AgentSqlCard from '@/components/agent/AgentSqlCard.vue'
 import AgentValidationPanel from '@/components/agent/AgentValidationPanel.vue'
 import AgentDeliverableWorkspace from '@/components/agent/AgentDeliverableWorkspace.vue'
 import BusinessTaskPanel from '@/components/agent/BusinessTaskPanel.vue'
+import { clarificationTurn, type ClarificationInput } from '@/components/agent/clarification'
 import type { AgentConversation, AgentMessage, ContextAsset } from '@/components/agent/types'
 import { useAgentConversations } from '@/composables/useAgentConversations'
 
@@ -488,7 +490,7 @@ function onAgentStreamEvent(update: AgentStreamEvent) {
   }
   if (update.type !== 'activity') return
   if (update.event.type !== 'tool_call' && update.event.type !== 'tool_result') return
-  liveEvents.value = [...liveEvents.value, update.event].slice(-40)
+  liveEvents.value = [...liveEvents.value, update.event].slice(-120)
   scrollBottom()
 }
 
@@ -585,11 +587,12 @@ async function runAgentTurn(displayText: string, prompt: string, createTitle?: s
     messages.value.push(assistantMessage(result))
     syncActive(messages.value, sessionId.value, contextAsset.value, modelMode.value)
     await scrollBottom()
+    return true
   } catch (error) {
     if (error instanceof AgentTurnCancelledError) {
       // A partially written dsh session must not be silently resumed.
       sessionId.value = null
-      messages.value.push({ role: 'assistant', text: '本轮任务已停止，未生成可采信的最终结果。Agent 会话上下文已重置，请重新发起需要的查询。' })
+      messages.value.push({ role: 'assistant', events: liveEvents.value, text: '本轮任务已停止，未生成可采信的最终结果。Agent 会话上下文已重置，请重新发起需要的查询。' })
       syncActive(messages.value, sessionId.value, contextAsset.value, modelMode.value)
     } else {
       console.error('DataAgent query failed', error)
@@ -610,7 +613,7 @@ async function runAgentTurn(displayText: string, prompt: string, createTitle?: s
             ? `本轮在服务端的实际状态为 ${serverStatus}；请在管理员工作台查看对应 Run 的错误信息。`
             : 'Agent 连接中断，尚未确认服务端最终结果；请在管理员工作台查看该运行记录。'
       }
-      messages.value.push({ role: 'assistant', text: explanation })
+      messages.value.push({ role: 'assistant', text: explanation, events: liveEvents.value })
       ElMessage.error('本轮请求未成功，请查看聊天中的具体原因。')
       await refreshStatus()
       syncActive(messages.value, sessionId.value, contextAsset.value, modelMode.value)
@@ -637,25 +640,20 @@ async function submit() {
   await runAgentTurn(userQuestion, prompt, userQuestion)
 }
 
-async function submitClarification(
-  messageIndex: number,
-  payload: { values: string[]; labels: string[]; custom?: string },
-) {
-  if (modelMode.value!=='deepseek'||loading.value || !status.value?.ready) return
-  const message = messages.value[messageIndex]
-  if (!message || message.role !== 'assistant' || !message.clarification || message.clarificationResolved) return
-
-  message.clarificationResolved = true
-  message.clarificationSelection = [...payload.values]
-  syncActive(messages.value, sessionId.value, contextAsset.value, modelMode.value)
-
-  const displayText = payload.custom
-    ? `补充口径：${payload.custom}`
-    : `选择口径：${payload.labels.join('、')}`
-  const technicalChoice = payload.custom
-    ? `用户对上一轮澄清补充了业务口径：“${payload.custom}”。请仅使用 DataControl 内部可信证据继续原问题；证据仍不足时继续结构化澄清，不要访问外部网络。`
-    : `用户已选择上一轮结构化澄清选项：${payload.labels.map((label, index) => `${label}（metric_id=${payload.values[index]}）`).join('；')}。请把所选 value 作为受治理指标 ID，继续上一问题的规划、生成和校验；不要再次要求用户重述原问题，也不要访问外部网络。`
-  await runAgentTurn(displayText, technicalChoice)
+async function submitClarification(index: number, payload: ClarificationInput) {
+  if (modelMode.value !== 'deepseek' || loading.value || !status.value?.ready) return
+  const turn = clarificationTurn(messages.value, index, payload, contextAsset.value?.assetId)
+  if (!turn) {
+    ElMessage.warning('请检查本轮选项与问题长度。如记录不完整，请重新提问。')
+    return
+  }
+  const source = messages.value[index]
+  source.clarificationSelection = [...payload.values]
+  const answered = await runAgentTurn(turn.display, turn.prompt)
+  if (answered && messages.value[index] === source) {
+    source.clarificationResolved = true
+    syncActive(messages.value, sessionId.value, contextAsset.value, modelMode.value)
+  }
 }
 
 async function refreshServerHistory() {

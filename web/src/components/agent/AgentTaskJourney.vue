@@ -3,9 +3,9 @@
     <div class="journey-title">
       <span class="journey-icon"><ListChecks :size="17"/></span>
       <div><b>{{ tier === 'multi' ? '多步任务进度' : '本轮处理进度' }}</b>
-        <p>按真实工具事件更新状态；尚未触发的阶段不代表已执行。</p>
+        <p>按用途归类工具调用。任务结论和校验结果请查看回答。</p>
       </div>
-      <span class="journey-count">{{ completed }} / {{ stages.length }}</span>
+      <span class="journey-count">{{ steps.length }} 次调用</span>
     </div>
     <ol class="journey-stages">
       <li v-for="(stage, index) in stages" :key="stage.id" :class="stage.state">
@@ -16,7 +16,7 @@
           <template v-else>{{index+1}}</template>
         </span>
         <span class="stage-main"><b>{{stage.title}}</b><small>{{stage.description}}</small></span>
-        <span class="stage-status">{{statusName(stage.state)}}</span>
+        <span class="stage-status">{{ stage.state === 'idle' ? '暂无记录' : toolStatusLabel[stage.state] }}</span>
       </li>
     </ol>
   </section>
@@ -26,49 +26,14 @@ import { computed } from 'vue'
 import { Check, ListChecks, LoaderCircle, X } from 'lucide-vue-next'
 import type { AgentActivity } from '@/api/client'
 
-type PhaseState = 'done' | 'running' | 'error' | 'idle'
+import { journeyStages, processSteps, toolStatusLabel } from './presentation'
 const props = withDefaults(defineProps<{
   events?: AgentActivity[]
   tier?: 'standard' | 'multi'
   running?: boolean
 }>(), { tier: 'standard', running: false })
-const definitions = [
-  { id: 'discovery', title: '识别任务与数据依据', tools: ['search_assets','search_tables','get_asset','plan_metric','resolve_metric','get_semantic_model','get_schema'] },
-  { id: 'context', title: '核对字段和依赖关系', tools: ['get_schema','get_asset','find_references','get_lineage_summary','resolve_code_value','search_verified_sql'] },
-  { id: 'generation', title: '生成受治理的 SQL 或草案', tools: ['compile_query','revise_query','check_naming','generate_ddl','generate_etl','generate_dq_checks'] },
-  { id: 'validation', title: '静态校验和结果说明', tools: ['validate_sql','explain_sql'] },
-] as const
-
-const activity = computed(() => {
-  const calls = new Map<string, { tool: string; state: PhaseState }>()
-  for (const event of props.events || []) {
-    if (!event.callId) continue
-    if (event.type === 'tool_call') calls.set(event.callId, {tool:event.tool || '', state:'running'})
-    if (event.type === 'tool_result' && calls.has(event.callId)) {
-      const call = calls.get(event.callId)!
-      call.state = event.status === 'error' ? 'error' : 'done'
-    }
-  }
-  return [...calls.values()]
-})
-const stages = computed(() => {
-  const available = props.tier === 'multi' ? definitions : definitions.filter(row => row.id !== 'context')
-  return available.map(row => {
-    const matches = activity.value.filter(call => (row.tools as readonly string[]).includes(call.tool))
-    const state: PhaseState = matches.some(x=>x.state==='error') ? 'error'
-      : matches.some(x=>x.state==='running') ? 'running'
-      : matches.length && matches.every(x=>x.state==='done') ? 'done' : 'idle'
-    const description = state === 'idle' ? '尚未触发此阶段的工具'
-      : state === 'running' ? '已开始调用工具，等待真实结果'
-      : state === 'error' ? '工具返回异常，需要检查'
-      : `已完成 ${matches.length} 次相关工具调用`
-    return { id:row.id,title:row.title,state,description }
-  })
-})
-const completed = computed(() => stages.value.filter(x=>x.state==='done').length)
-function statusName(s:PhaseState) {
-  return ({done:'已完成',running:'进行中',error:'异常',idle:props.running?'待触发':'未触发'} as Record<PhaseState,string>)[s]
-}
+const steps = computed(() => processSteps(props.events, props.running))
+const stages = computed(() => journeyStages(steps.value, props.tier))
 </script>
 <style scoped>
 .task-journey{padding:15px 16px;margin:14px 0;border:1px solid var(--dc-border);border-radius:11px;background:#fbfcff}
@@ -91,6 +56,7 @@ li.done .stage-main b,li.done .stage-status{color:#087e66}
 li.running .stage-number{background:#e9f1ff;color:#2563eb}
 li.running .stage-main b,li.running .stage-status{color:#2563eb}
 li.error .stage-number{background:#fee9e9;color:#cb3845}
+li.unknown .stage-status{color:#85520a}
 li.error .stage-status{color:#cb3845}
 .spin{animation:turn 1s linear infinite}
 @keyframes turn{to{transform:rotate(360deg)}}
@@ -107,6 +73,7 @@ li.error .stage-status{color:#cb3845}
 .journey-stages li:nth-child(even){background:#f7faff}
 .journey-stages li.done{background:#f0faf6;border-color:#ccece0}
 .journey-stages li.running{background:#edf4ff;border-color:#b5d4fa;box-shadow:inset 3px 0 #3478ea}
+.journey-stages li.unknown{background:#fff9ed;border-color:#eed6aa}
 .journey-stages li.error{background:#fff4f4;border-color:#f0cece}
 .journey-stages li+li:before{display:none}
 .stage-number{width:27px;height:27px}

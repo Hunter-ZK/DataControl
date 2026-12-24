@@ -44,3 +44,58 @@ test('long task outputs open in a separate real-results workspace', async ({ pag
   await workspace.getByRole('button',{name:'关闭成果工作区'}).click()
   await expect(workspace).toHaveCount(0)
 })
+
+test('clarification stays editable on failure and resolves only on a final server result', async ({ page }) => {
+  const fixture = {
+    id: 'chat-clarify', serverId: 'srv-clarify', title: '澄清测试', modelMode: 'deepseek',
+    taskTier: 'standard', createdAt: 1700000000000, updatedAt: 1700000000000,
+    messages: [
+      { role: 'user', text: '地区口径怎么选？' },
+      { role: 'assistant', text: '请确认', clarification: {
+        id: 'geography', question: '地区归属', selection_mode: 'single',
+        options: [{ id: 'c1', value: 'client', label: '客户所在地', description: '人工示例' }],
+      } },
+    ],
+  }
+  await page.addInitScript(row => {
+    localStorage.setItem('datacontrol_token', 'fixture-token')
+    localStorage.setItem('datacontrol_user', JSON.stringify({ id: 11, username: 'tester' }))
+    localStorage.setItem('datacontrol_agent_conversations_v1_user_11', JSON.stringify([row]))
+    localStorage.setItem('datacontrol_agent_active_conversation_v1_user_11', row.id)
+  }, fixture)
+  await page.route('**/api/v1/agent/status**', route => route.fulfill({ json: { code: 'OK', data: { ready: true } } }))
+  await page.route('**/api/v1/agent/conversations', route => route.fulfill({ json: { code: 'OK', data: [] } }))
+  const requests: string[] = []
+  await page.route('**/api/v1/agent/query/stream', route => {
+    requests.push(route.request().postDataJSON().question)
+    const event = requests.length === 1
+      ? { type: 'error', message: '合成失败', code: 'HARNESS_FAILURE', reason: 'failed' }
+      : { type: 'result', result: { answer: '合成回答', events: [
+          { type: 'tool_call', callId: 'one', tool: 'review_sql' },
+          { type: 'tool_result', callId: 'one', tool: 'review_sql', status: 'failed' },
+          { type: 'tool_call', callId: 'two', tool: 'get_schema' },
+          { type: 'tool_result', callId: 'two', tool: 'get_schema', status: 'unknown' },
+      ] } }
+    return route.fulfill({ contentType: 'application/x-ndjson', body: JSON.stringify(event) + '\n' })
+  })
+  await page.goto('/agent')
+  const option = page.getByRole('button', { name: /客户所在地/ })
+  const confirm = page.getByRole('button', { name: '确认并继续' })
+  await option.click()
+  await confirm.click()
+  await expect(page.getByText(/合成失败/)).toBeVisible()
+  await expect(option).toHaveAttribute('aria-pressed', 'true')
+  await expect(confirm).toBeEnabled()
+  await confirm.click()
+  await expect(page.getByText('合成回答')).toBeVisible()
+  await expect(confirm).toHaveCount(0)
+  expect(requests).toHaveLength(2)
+  expect(requests[1]).toBe(requests[0])
+  expect(requests[1]).toContain(fixture.messages[0].text)
+  expect(requests[1]).not.toContain('metric_id=')
+  await page.locator('.answer-progress summary').last().click()
+  const progress = page.locator('.answer-progress').last()
+  await expect(progress.getByText('调用失败')).toBeVisible()
+  await expect(progress.getByText('结果未确认')).toBeVisible()
+  await expect(progress.locator('li.done')).toHaveCount(0)
+})

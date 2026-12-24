@@ -23,14 +23,12 @@
           <Sparkles :size="30"/><h3>基于当前资产提问</h3>
           <p>将资产标识与类型作为可追溯上下文，利用现有 Agent3 工具检索证据。回答不会执行 SQL。</p>
         </div>
-        <AgentMessage v-for="(message,index) in messages" :key="index" :message="message"
+        <AgentMessage v-for="(message,index) in messages" :key="context?.requestId + ':' + index" :message="message" :busy="running"
           @clarify="clarify(index,$event)"/>
         <div v-if="running" class="drawer-activity">
           <span class="working-pulse"/><b>Agent 正在处理</b>
           <span v-if="events.length"> · 已收到 {{events.length}} 条工具事件</span>
-          <div v-for="(event,index) in events.slice(-5)" :key="index" class="event-row">
-            {{event.type==='tool_call'?'开始':'完成'}} · {{event.tool||event.phase||'内部工具'}} · {{event.status||'处理中'}}
-          </div>
+          <AgentTrace :events="events" running/>
         </div>
       </section>
       <div v-if="error" class="notice warning" role="alert">{{error}}</div>
@@ -54,6 +52,8 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowUpRight, PanelsTopLeft, Send, ShieldCheck, Sparkles, Square, X } from 'lucide-vue-next'
 import { ElMessage } from 'element-plus'
+import AgentTrace from '@/components/agent/AgentTrace.vue'
+import { clarificationTurn, type ClarificationInput, type ClarificationTurn } from '@/components/agent/clarification'
 import AgentMessage from '@/components/agent/AgentMessage.vue'
 import type { AgentMessage as Message } from '@/components/agent/types'
 import { assetAgentRequest, type AssetAgentContext } from '@/composables/assetAgentDrawer'
@@ -106,12 +106,14 @@ function assistant(result:AgentResult):Message {
     durationMs:result.durationMs,toolCallCount:result.toolCallCount}
 }
 async function scrollBottom(){await nextTick();scrollRegion.value?.scrollTo({top:scrollRegion.value.scrollHeight,behavior:'smooth'})}
-async function send(){
-  const msg=question.value.trim()
+function send(){ return runTurn() }
+async function runTurn(turn?:ClarificationTurn){
+  const msg=turn?.display ?? question.value.trim()
   if(!msg||running.value||!context.value||!authenticated.value||!status.value?.ready)return
   const c=context.value
   error.value=''
-  running.value=true;events.value=[];question.value=''
+  running.value=true;events.value=[]
+  if(!turn)question.value=''
   const first=messages.value.length===0
   try{
     if(!conversationId.value){
@@ -122,18 +124,19 @@ async function send(){
       conversationId.value=saved.id
     }
     messages.value.push({role:'user',text:msg})
-    const prompt=first
+    const prompt=turn?.prompt ?? (first
       ? '当前对象：'+c.assetType+'（asset_id='+c.assetId+'，technical_name='+c.technicalName+'，name='+c.name+'）。请先通过 Agent3 MCP 获取真实资产事实并说明依据，不使用外部网络；不执行 SQL。\n问题：'+msg
-      : msg
+      : msg)
     controller=new AbortController()
     runId=crypto.randomUUID()
     const result=await agentApi.stream(prompt,null,runId,(update:AgentStreamEvent)=>{
       if(update.type==='activity'&&(update.event.type==='tool_call'||update.event.type==='tool_result')){
-        events.value=[...events.value,update.event].slice(-30)
+        events.value=[...events.value,update.event].slice(-120)
         void scrollBottom()
       }
     },controller.signal,'deepseek',conversationId.value,msg,'standard',false)
     messages.value.push(assistant(result));await scrollBottom()
+    return true
   }catch(e){
     if(e instanceof AgentTurnCancelledError){
       messages.value.push({role:'assistant',text:'本轮已由服务端取消。后续问题将由服务端重新建立安全上下文。'})
@@ -142,11 +145,17 @@ async function send(){
     }
   }finally{running.value=false;runId=null;controller=null}
 }
-async function clarify(index:number,payload:{values:string[];labels:string[];custom?:string}){
-  const row=messages.value[index];if(!row||!row.clarification||running.value)return
-  row.clarificationResolved=true;row.clarificationSelection=payload.values
-  question.value=payload.custom?'补充口径：'+payload.custom:'选择口径：'+payload.labels.join('、')
-  await send()
+async function clarify(index: number, payload: ClarificationInput) {
+  if (running.value || !context.value || !authenticated.value || !status.value?.ready) return
+  const turn = clarificationTurn(messages.value, index, payload, context.value.assetId)
+  if (!turn) {
+    error.value = '请检查本轮选项与问题长度。如记录不完整，请重新提问。'
+    return
+  }
+  const source = messages.value[index]
+  source.clarificationSelection = [...payload.values]
+  const answered = await runTurn(turn)
+  if (answered && messages.value[index] === source) source.clarificationResolved = true
 }
 async function stop(){
   if(!runId||!running.value)return
