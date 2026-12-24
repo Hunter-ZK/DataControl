@@ -7,6 +7,8 @@ export function sanitizeArguments(args:Record<string,unknown>|undefined):Record<
 
 const catalog = JSON.parse(readFileSync(new URL('../../tool-catalog.json', import.meta.url), 'utf8')) as { tools: string[] }
 const allowedMcp = new Set(catalog.tools.filter(name => name !== 'submit_ddl').map(name => 'mcp__agent3__' + name))
+const scoped = JSON.parse(readFileSync(new URL("../../scoped-catalog.json", import.meta.url), "utf8")) as { tools: string[] }
+for (const tool of scoped.tools) allowedMcp.add("mcp__asset__" + tool)
 const allowedNative = new Set(['todo_write','goal','subagent','subagent_fork','workflow','skill','load_skill','skill_load','ask_user','plan','todo_read','subagent_list','subagent_result','subagent_cancel'])
 export function denyTool(exec: ToolExecutionLike): string | undefined {
   if (allowedMcp.has(exec.name) || allowedNative.has(exec.name)) return undefined

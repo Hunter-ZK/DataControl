@@ -1,0 +1,12 @@
+{
+  "tools": [
+    "resolve_report_item",
+    "read_evidence",
+    "compare_definitions",
+    "check_join_contract",
+    "trace_report_impact",
+    "read_reconciliation",
+    "inspect_knowledge_gaps",
+    "map_report_field"
+  ]
+}
