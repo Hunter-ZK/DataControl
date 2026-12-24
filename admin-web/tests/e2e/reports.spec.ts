@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 
-async function setup(page: Page, role: 'review'|'author'|'publish') {
+async function setup(page: Page, role: 'review'|'author'|'publish', sample: 'standard'|'historical'|'draft'='standard') {
   const userId = { author:1, review:2, publish:3 }[role]
   const item = {
     departmentId:'d', topic:'专题', itemId:'i', versionId:'v', version:2, revision:4, reportCode:'M01',
@@ -10,6 +10,8 @@ async function setup(page: Page, role: 'review'|'author'|'publish') {
     status:role==='review'?'PENDING_REVIEW':'PUBLISHED', changes:{ geography:['旧归属地','新归属地'] },
   }
   const ticket = { id:'ticket', name:'表项甲', period:'2026-11-30', reason:'核对制度', itemId:'i', versionId:'old', revision:1, status:'OPEN' }
+  if (sample==='historical') Object.assign(ticket,{period:'2026-09-30',versionId:item.versionId,version:2})
+  if (sample==='draft') Object.assign(item,{status:'REJECTED',handlerId:1,contributorIds:[1]})
   const posts: any[] = []
   await page.route('**/api/v1/**', route => {
     const req = route.request(), { pathname:path } = new URL(req.url())
@@ -19,12 +21,16 @@ async function setup(page: Page, role: 'review'|'author'|'publish') {
     if (path.endsWith('/knowledge/rules')) return ok([])
     if (path.endsWith('/knowledge/assets')) return ok([{id:'A',name:'合成表',tableName:'test.loan'}])
     if (path.endsWith('/reports/columns')) return ok([{columnName:'balance',cnName:'余额'}])
+    if (path.endsWith('/reports/assignees')) return ok([{id:7,name:'合成接收人'}])
     if (req.method()==='POST') {
       const body = req.postDataJSON()
       posts.push(body)
       if (path.endsWith('/versions')) Object.assign(item,body,{status:'DRAFT'})
       if (body.action==='approve') item.status='APPROVED'
       if (path.endsWith('/resolve')) ticket.status='RESOLVED'
+      if (path.endsWith('/transfer')) Object.assign(item,{handlerId:body.recipientId,revision:item.revision+1})
+      if (path.endsWith('/escalate')) Object.assign(ticket,{stage:'ESCALATED',revision:2})
+      if (path.endsWith('/explain')) Object.assign(ticket,{status:'RESOLVED',stage:'EXPLAINED',revision:2})
       return ok(item)
     }
     if (path.endsWith('/reports/versions')) return ok([item])
@@ -79,4 +85,48 @@ test('publisher resolves an issue using the published replacement for the same p
   await click('确认')
   await expect(page.getByText('已解决',{exact:true})).toBeVisible()
   expect(posts[0]).toEqual({versionId:'v',revision:1,resolution:'已经发布修订版本'})
+})
+
+test('September feedback can be explained without claiming a replacement version', async ({page}) => {
+  const {click,posts} = await setup(page,'publish','historical')
+  await click('纠错工单')
+  await click('查看工单')
+  await expect(page.getByRole('button',{name:'确认解决'})).toHaveCount(0)
+  const explain = page.getByRole('button',{name:'无需修订，说明结案'})
+  await expect(explain).toBeDisabled()
+  await page.getByLabel('核定理由').fill('九月仍适用原口径')
+  await page.getByLabel('适用条款').fill('第八条')
+  await page.getByLabel('复核意见').fill('复核了九月的有效条款')
+  await explain.click()
+  await click('确认')
+  await expect(page.getByText('说明结案',{exact:true})).toBeVisible()
+  expect(posts).toEqual([{revision:1,reason:'九月仍适用原口径',clause:'第八条',review:'复核了九月的有效条款'}])
+})
+
+test('reviewer routes a disputed period without closing the case', async ({page}) => {
+  const {click,posts} = await setup(page,'review','historical')
+  await click('纠错工单')
+  await click('查看工单')
+  await click('转交核定')
+  await page.getByLabel('接收人').selectOption('7')
+  await page.getByLabel('核定期限').fill('2030-02-28')
+  await page.getByLabel('交接理由').fill('请核对原来生效的统计制度')
+  await click('确认交接')
+  await click('确认')
+  await expect(page.getByText('已转核定',{exact:true})).toBeVisible()
+  expect(posts).toEqual([{revision:1,recipientId:7,reason:'请核对原来生效的统计制度',dueDate:'2030-02-28'}])
+})
+
+test('publisher assigns a returned draft without changing the original author', async ({page}) => {
+  const {click,posts} = await setup(page,'publish','draft')
+  await click('查看版本')
+  await click('转派经办人')
+  await page.getByLabel('接收人').selectOption('7')
+  await page.getByLabel('交接理由').fill('原经办人离岗，安排交接')
+  await click('确认交接')
+  await click('确认')
+  await expect(page.getByText('操作完成，已刷新列表。')).toBeVisible()
+  await click('查看版本')
+  await expect(page.getByText(/原编制人 1 · 经办人 7/)).toBeVisible()
+  expect(posts).toEqual([{revision:4,recipientId:7,reason:'原经办人离岗，安排交接'}])
 })

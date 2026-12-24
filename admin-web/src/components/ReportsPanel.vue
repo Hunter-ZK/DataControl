@@ -25,7 +25,7 @@
       <el-table-column prop="name" label="表项" min-width="150"/>
       <el-table-column prop="period" label="统计日" width="124"/>
       <el-table-column prop="reason" label="纠错说明" min-width="175" show-overflow-tooltip/>
-      <el-table-column label="状态" width="100"><template #default="{ row }">{{ row.status === 'OPEN' ? '待处理' : '已解决' }}</template></el-table-column>
+      <el-table-column label="状态" width="100"><template #default="{ row }">{{ stages[row.stage] || (row.status === 'OPEN' ? '待处理' : '已解决') }}</template></el-table-column>
       <el-table-column width="100" label="操作"><template #default="{row}">
         <el-button link type="primary" :disabled="busy" @click="openTicket(row)">查看工单</el-button>
       </template></el-table-column>
@@ -39,7 +39,7 @@
       <template v-if="row">
         <div class="bar">
           <el-tag>{{ statuses[row.status] }}</el-tag>
-          编制人 {{ row.authorId }} · 审核人 {{ row.reviewerId ?? '—' }} · 发布人 {{ row.publisherId ?? '—' }}
+          原编制人 {{ row.authorId }} · 经办人 {{ row.handlerId ?? row.authorId }} · 审核人 {{ row.reviewerId ?? '—' }} · 发布人 {{ row.publisherId ?? '—' }}
         </div>
         <ReportFacts :row="row"/>
         <small>表项 ID　{{ row.itemId }}　版本 ID　{{ row.versionId }}</small>
@@ -57,19 +57,20 @@
         </template>
         <details @toggle="history"><summary>审批记录</summary>
           <p v-for="decision in decisions" :key="decision.revision">
-            {{ new Date(decision.recordedAt).toLocaleString('zh-CN') }}　账户 {{ decision.actorId }}　{{ verbs[decision.action] || decision.action }}　{{ decision.note }}
+            {{ new Date(decision.recordedAt).toLocaleString('zh-CN') }}　账户 {{ decision.actorId }}　{{ verbs[decision.action] || decision.action }}<span v-if="decision.action === 'transfer'">　经办人 {{ decision.fromId }} → {{ decision.toId }}</span>　{{ decision.note }}
           </p>
         </details>
         <el-input v-if="reviewable || withdrawable" v-model="note" type="textarea" maxlength="2000" show-word-limit
           :placeholder="reviewable ? '审核意见（至少 5 字）' : '撤回原因（至少 5 字）'"/>
         <div class="bar">
+          <el-button v-if="transferable" :disabled="busy" @click="beginAssignment('transfer')">转派经办人</el-button>
           <el-button v-if="editable" :disabled="busy" @click="editor={base:row,edit:true}">编辑草稿</el-button>
           <el-button v-if="editable && row.status==='DRAFT'" type="primary" :disabled="busy" @click="transition('submit')">送审</el-button>
           <template v-if="reviewable">
             <el-button v-if="row.status==='PENDING_REVIEW'" type="primary" :disabled="busy || !hasNote" @click="transition('approve')">审核通过</el-button>
             <el-button :disabled="busy || !hasNote" @click="transition('reject')">退回</el-button>
           </template>
-          <el-button v-if="row.status==='APPROVED' && can('publish') && userId!==row.authorId && userId!==row.reviewerId"
+          <el-button v-if="row.status==='APPROVED' && can('publish') && independent && userId!==row.reviewerId"
             type="primary" :disabled="busy" @click="transition('publish')">发布</el-button>
           <el-button v-if="['PUBLISHED','WITHDRAWN'].includes(row.status) && can('author')" type="primary"
             :disabled="busy" @click="editor={base:row,edit:false}">编制新版本</el-button>
@@ -80,17 +81,59 @@
         <h3>{{ ticket.name }} · {{ ticket.period }}</h3>
         <p>纠错说明　{{ ticket.reason }}</p>
         <small>工单号 {{ ticket.id }} · 原版本 {{ ticket.versionId }}</small>
-        <p v-if="ticket.resolution">解决说明　{{ ticket.resolution }} · 修订版本 {{ ticket.resolvedVersionId }}</p>
-        <template v-if="ticket.status === 'OPEN' && can('publish')">
+        <div v-if="ticket.events?.length" class="case-history">
+          <h4>处理记录</h4>
+          <article v-for="event in ticket.events" :key="event.revision">
+            <strong>{{ stages[event.action] }}</strong> · 账户 {{ event.actorId }} · {{ new Date(event.recordedAt).toLocaleString('zh-CN') }}
+            <p>{{ event.note }}</p>
+            <p v-if="event.clause">适用条款　{{ event.clause }}</p>
+            <p v-if="event.review">复核意见　{{ event.review }}</p>
+            <small v-if="event.dueDate">转至账户 {{ event.recipientId }} · 核定期限 {{ event.dueDate }}</small>
+            <small v-if="event.resolvedVersionId">修订版本 {{ event.resolvedVersionId }}</small>
+          </article>
+        </div>
+        <p v-else-if="ticket.resolution">解决说明　{{ ticket.resolution }} <span v-if="ticket.resolvedVersionId"> · 修订版本 {{ ticket.resolvedVersionId }}</span></p>
+        <div v-if="dispatchable" class="bar">
+          <el-button :disabled="busy" @click="beginAssignment('escalate')">转交核定</el-button>
+          <small>转办后仍为未解决，仅被指定的核定人能结单。处理记录将通知原反馈人。</small>
+        </div>
+        <p v-if="ticket.status==='OPEN' && ticket.reporterId===userId">此反馈由本人提交，请交由其他授权人员处理。</p>
+        <template v-if="canDecide">
           <template v-if="candidate">
             <p>已找到覆盖该统计日的更新版本，请核对后再结单。</p>
             <ReportFacts :row="candidate"/>
             <el-input v-model="note" type="textarea" maxlength="2000" placeholder="解决说明（至少 5 字）"/>
             <el-button type="primary" :disabled="busy || !hasNote" @click="resolve">确认解决</el-button>
           </template>
-          <p v-else-if="!busy">尚未找到可用于解决此工单的修订版。请先完成当期口径修订、审核与发布。</p>
+          <template v-else-if="current && !busy && !purpose">
+            <h4>当期依据 · v{{ current.version }}</h4>
+            <ReportFacts :row="current"/>
+            <p>没有覆盖该统计日的新版本。确需更正时请转交核定，禁止直接改写历史。确认无需修订后可说明结案。</p>
+            <div class="case-form">
+              <label>核定理由<textarea v-model.trim="reason" maxlength="2000" placeholder="为何沿用当期口径（至少 5 字）"/></label>
+              <label>适用条款<textarea v-model.trim="clause" maxlength="2000" placeholder="文件名及对应条款（至少 2 字）"/></label>
+              <label>复核意见<textarea v-model.trim="review" maxlength="2000" placeholder="对照结论及反馈说明（至少 5 字）"/></label>
+              <el-button type="primary" :disabled="busy || reason.length<5 || clause.length<2 || review.length<5"
+                @click="explainCase">无需修订，说明结案</el-button>
+            </div>
+          </template>
         </template>
       </template>
+      <div v-if="purpose" class="case-form">
+        <h4>{{ purpose==='transfer' ? '转派草稿或退回稿' : '转交本部门核定人' }}</h4>
+        <p v-if="purpose==='transfer'">保留原始编制人和审批历史。转派后由新经办人修改或送审。</p>
+        <label>接收人<select v-model="recipient">
+          <option :value="null" disabled>请选择本部门接收人</option>
+          <option v-for="person in recipients" :key="person.id" :value="person.id">{{ person.name }} · 账户 {{ person.id }}</option>
+        </select></label>
+        <small v-if="!busy && !recipients.length">暂无其他符合条件的接收人，请先核对该部门的浏览和{{ purpose==='transfer' ? '编制' : '发布' }}权限。</small>
+        <label v-if="purpose==='escalate'">核定期限<input type="date" v-model="dueDate"></label>
+        <label>交接理由<textarea v-model.trim="dispatchNote" maxlength="2000" placeholder="填写交接原因（至少 5 字）"/></label>
+        <div class="bar">
+          <el-button type="primary" :disabled="busy || !recipient || dispatchNote.length<5 || (purpose==='escalate' && !dueDate)" @click="assignCase">确认交接</el-button>
+          <el-button :disabled="busy" @click="purpose=undefined">取消交接</el-button>
+        </div>
+      </div>
     </section>
     <ReportEditor v-if="editor" :department="department" v-bind="editor" @cancel="editor=undefined"
       @saved="saved" @unavailable="emit('unavailable')"/>
@@ -99,9 +142,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
-import { reportAdmin as api, isUnavailable, reportError, type AdminReport, type Report, type Issue, type Action, type Decision } from '@/api/scopedReports'
+import { reportAdmin as api, isUnavailable, reportError, type AdminReport, type Report, type Action } from '@/api/scopedReports'
 import ReportFacts from '@/components/reports/ReportFacts.vue'
 import ReportEditor from './ReportEditor.vue'
+import { assign, eligible, explain, type ManagedIssue, type Recipient, type RoutedReport,
+  type HandoverDecision, type Purpose } from '../reportGovernance'
 
 const props = defineProps<{ department: string; userId: number; actions: string[] }>()
 const emit = defineEmits<{ unavailable: [] }>()
@@ -109,12 +154,16 @@ const statuses: Record<string,string> = {
   DRAFT: '草稿', PENDING_REVIEW: '待审核', APPROVED: '待发布', REJECTED: '已退回',
   PUBLISHED: '已发布', SUPERSEDED: '已替代', WITHDRAWN: '已撤回',
 }
+const stages: Record<string,string> = {
+  OPEN:'待处理', ESCALATED:'已转核定', OBJECTED:'异议待复核', EXPLAINED:'说明结案', CORRECTED:'已更正',
+}
 const verbs: Record<string,string> = {
+  transfer:'转派',
   create:'创建', edit:'编辑', submit:'送审', approve:'审核通过', reject:'退回', publish:'发布', withdraw:'紧急撤回',
 }
 const labels: Record<string,string> = {
   topic:'专题', reportName:'报表名称', formVersion:'表样版本', position:'行列位置', name:'表项名称',
-  definition:'定义', geography:'归属口径', unit:'单位', grain:'粒度', aggregation:'聚合方式', filters:'过滤条件',
+  approvedAlias:'核准别名', definition:'定义', geography:'归属口径', unit:'单位', grain:'粒度', aggregation:'聚合方式', filters:'过滤条件',
   nullPolicy:'空值处理', joinContract:'关联约束', reconciliation:'勾稽关系', sourceTitle:'依据文件',
   sourceClause:'条款', datasetId:'来源表', columnName:'来源字段', validFrom:'起始日', validTo:'结束日',
   standardNo:'标准编号', codeTableNo:'码表编号', predecessorIds:'前序表项',
@@ -122,16 +171,33 @@ const labels: Record<string,string> = {
 const can = (action: string) => props.actions.includes(action)
 const issues = ref(false), busy = ref(false), error = ref(''), success = ref(''), note = ref('')
 const editor = ref<{base?: AdminReport; edit:boolean}>()
-const row = ref<AdminReport>(), versions = ref<AdminReport[]>([]), decisions = ref<Decision[]>([])
-const ticket = ref<Issue>(), tickets = ref<Issue[]>([]), candidate = ref<Report>()
+const row = ref<RoutedReport>(), versions = ref<RoutedReport[]>([]), decisions = ref<HandoverDecision[]>([])
+const ticket = ref<ManagedIssue>(), tickets = ref<ManagedIssue[]>([]), current = ref<Report>()
+const candidate = computed(() => current.value && ticket.value && current.value.versionId!==(ticket.value.reviewVersionId ?? ticket.value.versionId) &&
+  (!ticket.value.version || current.value.version>ticket.value.version) ? current.value : undefined)
+const purpose = ref<Purpose>(), recipient = ref<number|null>(null), recipients = ref<Recipient[]>([])
+const reason = ref(''), clause = ref(''), review = ref(''), dueDate = ref(''), dispatchNote = ref('')
+const latest = computed(() => ticket.value?.events?.slice(-1)[0])
+const dispatchable = computed(() => ticket.value?.status==='OPEN' && ticket.value.reporterId!==props.userId &&
+  (can('publish') || can('review')))
+const canDecide = computed(() => dispatchable.value && can('publish') &&
+  (latest.value?.action!=='ESCALATED' || latest.value.recipientId===props.userId))
+const independent = computed(() => row.value &&
+  !(row.value.contributorIds ?? [row.value.authorId]).includes(props.userId))
+const transferable = computed(() => row.value && ['DRAFT','REJECTED'].includes(row.value.status) &&
+  independent.value && can('publish'))
 const offset = ref(0), next = ref<number|null>(null), total = ref(0), details = ref<HTMLElement>()
 const hasNote = computed(() => note.value.trim().length >= 5)
-const editable = computed(() => row.value && ['DRAFT','REJECTED'].includes(row.value.status) && can('author') && row.value.authorId===props.userId)
-const reviewable = computed(() => row.value && ['PENDING_REVIEW','APPROVED'].includes(row.value.status) && row.value.authorId!==props.userId && can('review'))
+const editable = computed(() => row.value && ['DRAFT','REJECTED'].includes(row.value.status) && can('author') && (row.value.handlerId ?? row.value.authorId)===props.userId)
+const reviewable = computed(() => row.value && ['PENDING_REVIEW','APPROVED'].includes(row.value.status) && independent.value && can('review'))
 const withdrawable = computed(() => row.value && ['PUBLISHED','SUPERSEDED'].includes(row.value.status) && can('publish'))
 let epoch = 0
 function clear() {
-  row.value = ticket.value = candidate.value = undefined
+  row.value = ticket.value = current.value = undefined
+  reason.value = clause.value = review.value = dueDate.value = dispatchNote.value = ''
+  purpose.value = undefined
+  recipient.value = null
+  recipients.value = []
   error.value = note.value = ''
   decisions.value = []
 }
@@ -153,7 +219,7 @@ async function load(showIssues: boolean, start = 0, message = '') {
   try {
     const result = showIssues ? await api.issues(props.department,start) : await api.versions(props.department,start)
     if (id !== epoch) return
-    if (showIssues) tickets.value = result.data as Issue[]
+    if (showIssues) tickets.value = result.data as ManagedIssue[]
     else versions.value = result.data as AdminReport[]
     next.value = result.nextOffset
     total.value = result.total
@@ -161,7 +227,7 @@ async function load(showIssues: boolean, start = 0, message = '') {
     if (id === epoch) failure(cause)
   } finally { if (id === epoch) busy.value = false }
 }
-function inspect(item: AdminReport) {
+function inspect(item: RoutedReport) {
   ++epoch
   clear()
   row.value = item
@@ -175,16 +241,16 @@ async function history(event: Event) {
     if (id === epoch) decisions.value = values
   } catch (cause) { if (id === epoch) failure(cause) }
 }
-async function openTicket(item: Issue) {
+async function openTicket(item: ManagedIssue) {
   const id = ++epoch
   clear()
   ticket.value = item
   void nextTick(() => details.value?.focus())
-  if (item.status !== 'OPEN' || !can('publish')) return
+  if (!canDecide.value) return
   busy.value = true
   try {
-    const current = await api.detail(item.itemId,item.period)
-    if (id === epoch && current.versionId !== item.versionId) candidate.value = current
+    const result = await api.detail(item.itemId,item.period)
+    if (id === epoch) current.value = result
   } catch (cause) { if (id === epoch) failure(cause) }
   finally { if (id === epoch) busy.value = false }
 }
@@ -210,6 +276,39 @@ async function confirmChange(message: string, change: () => Promise<unknown>) {
       failure(cause)
     }
   } finally { if (id === epoch) busy.value = false }
+}
+async function beginAssignment(kind:Purpose) {
+  if (busy.value) return
+  const id = epoch
+  purpose.value = kind
+  recipients.value = []
+  recipient.value = null
+  dispatchNote.value = dueDate.value = ''
+  busy.value = true
+  try {
+    const entries = await eligible(props.department, kind)
+    if (id !== epoch) return
+    const skip = kind==='transfer'
+      ? [row.value?.handlerId ?? row.value?.authorId, row.value?.reviewerId]
+      : [ticket.value?.reporterId, latest.value?.recipientId]
+    recipients.value = entries.filter(entry => !skip.includes(entry.id))
+  } catch (cause) { if (id===epoch) failure(cause) }
+  finally { if (id===epoch) busy.value = false }
+}
+function assignCase() {
+  const kind=purpose.value, target=recipient.value, note=dispatchNote.value, date=dueDate.value
+  if (!target || !kind) return
+  const key=kind==='transfer' ? row.value?.versionId : ticket.value?.id
+  const revision=kind==='transfer' ? row.value?.revision : ticket.value?.revision
+  if (!key || !revision) return
+  void confirmChange(`确认交由账户 ${target} 处理${kind==='transfer' ? '当前稿件' : '此纠错工单'}？`,
+    () => assign(kind,key,revision,target,note,date))
+}
+function explainCase() {
+  const item=ticket.value, memo=reason.value, basis=clause.value, result=review.value
+  if (!item || !canDecide.value || current.value?.versionId!==(item.reviewVersionId ?? item.versionId)) return
+  void confirmChange(`确认无需修订 ${item.period} 的依据？将通知反馈人，未发布新版本。`,
+    () => explain(item.id,item.revision,memo,basis,result))
 }
 function transition(action: Action) {
   const current = row.value
@@ -244,4 +343,11 @@ th, td { border-bottom: 1px solid var(--dc-border); text-align: left; padding: 8
 th, td:last-child { background: var(--dc-surface-soft) }
 p { white-space: pre-wrap }
 .el-textarea { margin-bottom: 10px }
+.case-form,.case-history { margin:16px 0; padding:16px 20px; background:var(--dc-surface-soft); border-radius:12px }
+.case-form h4,.case-history h4 { margin:0 0 12px }
+.case-history article { border-top:1px solid var(--dc-border); padding:12px 0; font-size:14px }
+.case-history p { margin:6px 0; white-space:pre-wrap }
+.case-form label { display:grid; gap:6px; margin-bottom:12px; font-size:14px }
+.case-form :is(select,input,textarea) { border:1px solid var(--dc-border); padding:8px 12px; border-radius:8px; background:#fff; font:inherit; width:100%; max-width:650px }
+.case-form textarea { min-height:62px; resize:vertical }
 </style>

@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 HOST = "127.0.0.1"
 PORTS = (5173, 5174)
 ORIGIN = f"http://{HOST}:{PORTS[0]}"
-EDITION = "2026.12.24-1"
+EDITION = "2026.12.24-2"
 ROLES = {5173: ("reader", "basic", "analyst", "external"),
          5174: ("author", "reviewer", "publisher", "manager")}
 
@@ -39,7 +39,7 @@ def isolate():
                       DATACONTROL_SCOPED_WORK="1", DATACONTROL_SCOPED_GUIDANCE="1",
                       DATACONTROL_PORTAL_SERVICE_TOKEN="", DATACONTROL_GATEWAY_SERVICE_TOKEN="",
                       DATACONTROL_AUTH_SECRET=secrets.token_urlsafe(48),
-                      DATACONTROL_MODEL_PROVIDER="disabled", DATACONTROL_MODEL_NAME="none")
+                      DATACONTROL_DESKTOP_FIXTURE="1", DATACONTROL_MODEL_PROVIDER="disabled", DATACONTROL_MODEL_NAME="none")
 
 
 def build_tools():
@@ -98,6 +98,9 @@ def prepare(home, refresh=False):
     """Never import or modify a user-supplied DB. Promote by one pointer replacement."""
     pointer = home / "active.json"
     previous = read(pointer) if pointer.exists() else None
+    upgrade = bool(previous and not refresh and previous.get("edition") == "2026.12.24-1")
+    if previous and not refresh and previous.get("edition") not in {EDITION, "2026.12.24-1"}:
+        raise RuntimeError("样本版本不兼容，已保留旧目录。")
     fresh = refresh or previous is None or previous["edition"] != EDITION
     name = ("sample-" + secrets.token_hex(8)) if fresh else previous["name"]
     if not re.fullmatch(r"sample-[0-9a-f]{16}", name):
@@ -112,7 +115,33 @@ def prepare(home, refresh=False):
     os.environ.update(DATACONTROL_STATE_DIR=str(folder),
                       DATACONTROL_DATABASE_URL="sqlite:///" + dbfile.as_posix(),
                       DATACONTROL_SEARCH_DB=str(folder / "search.db"))
-    if fresh:
+    if upgrade:
+        # Stage the upgrade in an independent snapshot. Never migrate the old file in place.
+        import sqlite3
+        from contextlib import closing
+        if not re.fullmatch(r"sample-[0-9a-f]{16}", previous["name"]):
+            raise RuntimeError("旧样本名称无效。")
+        source = home / previous["name"]
+        old = source / "synthetic.db"
+        if source.is_symlink() or any(f.is_symlink() or not f.is_file() for f in (old, source / "sample.json")):
+            raise RuntimeError("旧样本不完整，已停止升级。")
+        sample = read(source / "sample.json")
+        with closing(sqlite3.connect(old.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(dbfile)) as dst:
+            if src.execute("SELECT version_num FROM alembic_version").fetchall() != [("20261224_0027",)]:
+                raise RuntimeError("旧版结构不匹配，已停止升级。")
+            src.backup(dst)
+        from alembic import command
+        from alembic.config import Config
+        config = Config()
+        config.set_main_option("script_location", "migrations")
+        command.upgrade(config, "head")
+        from backend.app.db.session import SessionLocal
+        from backend.app.demo_detail import enrich
+        with SessionLocal.begin() as db:
+            enrich(db)
+        save(folder / "sample.json", sample)
+        print("已升级样本副本，原目录保留在", source, flush=True)
+    elif fresh:
         print("正在建立独立样本，准备报送口径、权限与任务…", flush=True)
         from alembic import command
         from alembic.config import Config

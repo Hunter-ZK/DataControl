@@ -310,6 +310,9 @@ def seed_directory(db, password_hash: str) -> dict:
     db.flush()
     db.add_all(scope for _, scope in entries)
     db.add_all(links)
+    db.flush()
+    from backend.app.demo_detail import enrich
+    enrich(db)
     rules = sum(_rules(db, people, topic) for topic in TOPICS)
     db.flush()
     return {

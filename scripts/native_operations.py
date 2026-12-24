@@ -78,15 +78,45 @@ CHECKS = {
         LEFT JOIN decisions d ON d.version_id=v.id
         LEFT JOIN biz_report_decision last_event ON last_event.version_id=v.id AND last_event.revision=v.revision
         WHERE d.version_id IS NULL OR d.first_rev<>1 OR d.last_rev<>v.revision OR d.n<>v.revision
-            OR (v.status='DRAFT' AND last_event.action NOT IN ('create','edit'))
+            OR (v.status='DRAFT' AND last_event.action NOT IN ('create','edit','transfer'))
             OR (v.status='PENDING_REVIEW' AND last_event.action<>'submit')
             OR (v.status='APPROVED' AND last_event.action<>'approve')
-            OR (v.status='REJECTED' AND last_event.action<>'reject')
+            OR (v.status='REJECTED' AND last_event.action NOT IN ('reject','transfer'))
             OR (v.status='PUBLISHED' AND (last_event.action<>'publish' OR v.superseded_at IS NOT NULL
                                           OR v.withdrawn_at IS NOT NULL))
             OR (v.status='SUPERSEDED' AND (last_event.action<>'supersede' OR v.superseded_at IS NULL))
             OR (v.status='WITHDRAWN' AND (last_event.action NOT IN ('withdraw','supersede')
                                           OR v.withdrawn_at IS NULL))""",
+    "invalidHandover": """
+        SELECT COUNT(*) FROM (
+            SELECT d.version_id FROM biz_report_decision d
+            LEFT JOIN biz_report_transfer t ON t.version_id=d.version_id AND t.revision=d.revision
+            JOIN biz_report_version v ON v.id=d.version_id
+            WHERE d.action='transfer' AND (
+                t.version_id IS NULL OR length(trim(d.note))<5 OR d.actor_id IN (t.from_id, t.to_id)
+                OR t.from_id <> COALESCE((
+                    SELECT x.to_id FROM biz_report_transfer x
+                    WHERE x.version_id=t.version_id AND x.revision<t.revision
+                    ORDER BY x.revision DESC LIMIT 1
+                ), v.author_id)
+            )
+            UNION ALL
+            SELECT t.version_id FROM biz_report_transfer t
+            LEFT JOIN biz_report_decision d ON d.version_id=t.version_id AND d.revision=t.revision
+            WHERE d.version_id IS NULL OR d.action<>'transfer'
+        ) invalid_transfers""",
+    "invalidIssueHistory": """
+        SELECT COUNT(*) FROM biz_report_issue f
+        LEFT JOIN biz_report_issue_event e ON e.issue_id=f.id AND e.revision=f.revision
+        WHERE f.revision<1 OR (f.revision>1 AND e.issue_id IS NULL)
+            OR (f.status='RESOLVED' AND (e.action NOT IN ('CORRECTED','EXPLAINED')
+                 OR f.resolver_id IS NULL OR f.resolved_at IS NULL OR e.actor_id<>f.resolver_id
+                 OR e.recorded_at<>f.resolved_at OR e.note<>f.resolution
+                 OR (e.action='CORRECTED' AND (f.resolved_version_id IS NULL
+                                              OR e.replacement_id<>f.resolved_version_id))
+                 OR (e.action='EXPLAINED' AND f.resolved_version_id IS NOT NULL)))
+            OR (f.status='OPEN' AND (e.action IN ('CORRECTED','EXPLAINED')
+                 OR f.resolver_id IS NOT NULL OR f.resolved_at IS NOT NULL OR f.resolved_version_id IS NOT NULL))""",
     "invalidApprovals": """
         SELECT COUNT(*) FROM biz_report_version v
         WHERE v.status IN ('PUBLISHED','SUPERSEDED','WITHDRAWN') AND (
@@ -97,7 +127,14 @@ CHECKS = {
                 JOIN biz_report_decision a ON a.version_id=p.version_id AND a.revision=p.revision-2
                 WHERE p.version_id=v.id AND p.action='publish' AND p.actor_id=v.publisher_id
                     AND r.action='approve' AND r.actor_id=v.reviewer_id AND r.note=v.review_note
-                    AND a.action='submit' AND a.actor_id=v.author_id
+                    AND a.action='submit' AND a.actor_id=COALESCE((
+                        SELECT t.to_id FROM biz_report_transfer t
+                        WHERE t.version_id=v.id AND t.revision<a.revision ORDER BY t.revision DESC LIMIT 1
+                    ),v.author_id)
+                    AND NOT EXISTS (
+                        SELECT 1 FROM biz_report_transfer t
+                        WHERE t.version_id=v.id AND t.to_id IN (r.actor_id,p.actor_id)
+                    )
                     AND a.recorded_at<=r.recorded_at AND r.recorded_at<=p.recorded_at
                     AND p.recorded_at=v.published_at
             ))""",
@@ -111,9 +148,10 @@ CHECKS = {
             FROM biz_report_issue f JOIN biz_report_version v ON f.version_id=v.id
             JOIN biz_report_item i ON i.id=v.item_id
             UNION ALL
-            SELECT i.tenant_id, f.id, f.resolver_id, 'REPORT_ISSUE_RESOLVED'
-            FROM biz_report_issue f JOIN biz_report_version v ON f.version_id=v.id
-            JOIN biz_report_item i ON i.id=v.item_id WHERE f.status='RESOLVED'
+            SELECT i.tenant_id, f.id, e.actor_id, CASE WHEN e.action IN ('CORRECTED','EXPLAINED')
+                THEN 'REPORT_ISSUE_RESOLVED' ELSE 'REPORT_ISSUE_' || e.action END
+            FROM biz_report_issue_event e JOIN biz_report_issue f ON f.id=e.issue_id
+            JOIN biz_report_version v ON f.version_id=v.id JOIN biz_report_item i ON i.id=v.item_id
             UNION ALL
             SELECT tenant_id, id, publisher_id, 'SCOPED_RULE_PUBLISH' FROM biz_scoped_knowledge_rule
             WHERE status IN ('PUBLISHED','SUPERSEDED')

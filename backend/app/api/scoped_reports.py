@@ -14,11 +14,12 @@ from backend.app.api.assets import get_db
 from backend.app.api.auth import get_current_user
 from backend.app.api.organization import audit, commit
 from backend.app.api.scoped_knowledge import allowed_departments, check_action, check_asset, envelope, membership
-from backend.app.core import auth_sessions, report_service as service
+from backend.app.core import auth_sessions, report_governance as gov, report_service as service
 from backend.app.db.models import Column, Dataset, User
 from backend.app.db.organization_models import AssetScope
 from backend.app.db.report_models import (
-    ReportDecision as Decision, ReportIssue as Issue, ReportItem as Item, ReportVersion as Version,
+    ReportDecision as Decision, ReportIssue as Issue, ReportIssueEvent as Notice, ReportItem as Item,
+    ReportTransfer as Transfer, ReportVersion as Version,
 )
 
 router = APIRouter(prefix="/api/v1/scoped/reports", tags=["scoped-reports"])
@@ -54,6 +55,7 @@ class Draft(Input):
     itemCode: Code
     position: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=160)
+    approvedAlias: str = Field(default="", max_length=128)
     definition: str = Field(min_length=1, max_length=4000)
     geography: str = Field(min_length=1, max_length=160)
     unit: str = Field(min_length=1, max_length=64)
@@ -99,6 +101,24 @@ class Resolve(Input):
     versionId: ID
     revision: Revision
     resolution: str = Field(min_length=5, max_length=2000)
+
+
+class Objection(Input):
+    revision: Revision
+    reason: str = Field(min_length=5, max_length=2000)
+
+
+class Assignment(Objection):
+    recipientId: Revision
+
+
+class Escalation(Assignment):
+    dueDate: date
+
+
+class Explanation(Objection):
+    clause: str = Field(min_length=2, max_length=2000)
+    review: str = Field(min_length=5, max_length=2000)
 
 
 @router.get("/items")
@@ -168,6 +188,7 @@ def _admin_records(db, actor, pairs):
         from sqlalchemy import tuple_
         for item, old in db.execute(_versions(db, actor).where(tuple_(Item.id, Version.version).in_(needed))):
             previous[(item.id, old.version)] = service.snapshot(item, old)
+    chains = gov.handler_chains(db, [row for _, row in pairs])
     records = []
     for item, row in pairs:
         current = service.snapshot(item, row)
@@ -175,7 +196,8 @@ def _admin_records(db, actor, pairs):
         changes = {key: [old[key], current[key]] for key in service.FIELDS
                    if old and old[key] != current[key]}
         records.append({**current, "changes": changes, "predecessorIds": json.loads(row.predecessor_ids),
-                        "authorId": row.author_id, "reviewerId": row.reviewer_id,
+                        "authorId": row.author_id, "handlerId": chains[row.id][-1],
+                        "contributorIds": list(dict.fromkeys(chains[row.id])), "reviewerId": row.reviewer_id,
                         "publisherId": row.publisher_id, "reviewNote": row.review_note,
                         "withdrawalNote": row.withdrawal_note, "updatedAt": service.stamp(row.updated_at),
                         "withdrawnAt": service.stamp(row.withdrawn_at),
@@ -196,9 +218,12 @@ def versions(departmentId: str, actor: Actor, db: DB, offset: Offset = 0, limit:
 def decisions(key: str, actor: Actor, db: DB):
     item, row = _authorized(db, actor, key)
     _department(db, actor, item.department_id)
+    transfers = {t.revision: t for t in db.scalars(select(Transfer).where(Transfer.version_id == row.id))}
     rows = db.scalars(select(Decision).where(Decision.version_id == row.id).order_by(Decision.revision))
     return envelope([{"revision": d.revision, "actorId": d.actor_id, "action": d.action, "note": d.note,
-                      "recordedAt": service.stamp(d.recorded_at)} for d in rows])
+                      "recordedAt": service.stamp(d.recorded_at),
+                      **({"fromId": transfers[d.revision].from_id, "toId": transfers[d.revision].to_id}
+                         if d.revision in transfers else {})} for d in rows])
 
 
 @admin_router.get("/columns")
@@ -305,14 +330,63 @@ def _check_revision(row, revision):
         raise HTTPException(409, "记录已变更，请刷新后再提交")
 
 
+def _require_dispatcher(db, actor, member, department):
+    if department not in allowed_departments(db, actor):
+        raise HTTPException(404, "当前授权内未找到该部门")
+    from backend.app.core.scoped_permissions import allowed_in
+    if not any(allowed_in(db, actor.id, member.tenant_id, "knowledge:" + p, department)
+               for p in ("publish", "review")):
+        raise HTTPException(403, "须由本部门的审核或发布人员转办")
+
+
+@admin_router.get("/assignees")
+def assignees(departmentId: str, purpose: Literal["transfer", "escalate"], actor: Actor, db: DB):
+    member = _department(db, actor, departmentId)
+    if purpose == "transfer":
+        check_action(db, actor, member, departmentId, "publish")
+        permission = "knowledge:author"
+    else:
+        _require_dispatcher(db, actor, member, departmentId)
+        permission = "knowledge:publish"
+    eligible = gov.eligible(db, member.tenant_id, departmentId, permission).subquery()
+    rows = db.execute(select(eligible).where(eligible.c.id != actor.id).order_by(eligible.c.id))
+    return envelope([{"id": user_id, "name": name} for user_id, name in rows])
+
+
+def _check_recipient(db, actor, item, recipient, permission):
+    eligible = gov.eligible(db, item.tenant_id, item.department_id, permission).subquery()
+    if recipient == actor.id or not db.scalar(select(eligible.c.id).where(eligible.c.id == recipient)):
+        raise HTTPException(409, "接收人应为本部门另一名在岗且具备相应权限的人员")
+
+
+@admin_router.post("/versions/{key}/transfer")
+def transfer(key: str, body: Assignment, actor: Actor, db: DB):
+    member = membership(db, actor, write=True)
+    item, row = _authorized(db, actor, key)
+    check_action(db, actor, member, item.department_id, "publish")
+    _check_revision(row, body.revision)
+    chain = gov.handlers(db, row)
+    if row.status not in {"DRAFT", "REJECTED"} or actor.id in chain:
+        raise HTTPException(409, "仅独立发布人可以转派草稿或退回稿")
+    reviewed = db.scalar(select(Decision.actor_id).where(
+        Decision.version_id == key, Decision.actor_id == body.recipientId,
+        Decision.action.in_(("approve", "reject"))).limit(1))
+    if body.recipientId in {chain[-1], row.reviewer_id} or reviewed is not None:
+        raise HTTPException(409, "不能转给当前经办人或参与过该稿审核的人")
+    _check_recipient(db, actor, item, body.recipientId, "knowledge:author")
+    row.revision += 1
+    db.add(Transfer(version_id=key, revision=row.revision, from_id=chain[-1], to_id=body.recipientId))
+    return _save(db, actor, item, row, "transfer", body.reason)
+
+
 @admin_router.put("/versions/{key}")
 def edit(key: str, body: Edit, actor: Actor, db: DB):
     member = membership(db, actor, write=True)
     item, row = _authorized(db, actor, key)
     check_action(db, actor, member, item.department_id, "author")
     _check_revision(row, body.revision)
-    if row.status not in {"DRAFT", "REJECTED"} or actor.id != row.author_id:
-        raise HTTPException(409, "仅原编制人可修改草稿或退回稿")
+    if row.status not in {"DRAFT", "REJECTED"} or actor.id != gov.handlers(db, row)[-1]:
+        raise HTTPException(409, "仅当前经办人可修改草稿或退回稿")
     if (body.departmentId, body.reportCode, body.itemCode) != (item.department_id, item.report_code, item.item_code):
         raise HTTPException(409, "不得修改部门、报表编码和表项编码")
     _apply(db, actor, body, item, row)
@@ -323,7 +397,8 @@ def edit(key: str, body: Edit, actor: Actor, db: DB):
 
 
 def _publish(db, actor, item, row, at):
-    if row.status != "APPROVED" or row.reviewer_id is None or actor.id in {row.author_id, row.reviewer_id}:
+    if (row.status != "APPROVED" or row.reviewer_id is None or actor.id == row.reviewer_id
+            or {actor.id, row.reviewer_id}.intersection(gov.handlers(db, row))):
         raise HTTPException(409, "发布人必须独立于编制人和审核人，且该版已通过审核")
     dataset, col = _binding(db, item, row.dataset_id, row.column_name)
     if dataset.table_name != row.table_name or col.asset_id != row.column_id:
@@ -363,14 +438,14 @@ def transition(key: str, body: Transition, actor: Actor, db: DB):
         raise HTTPException(422, "审核、退回或撤回必须填写不少于五字的理由")
     at = auth_sessions.now()
     if body.action == "submit":
-        if row.status != "DRAFT" or actor.id != row.author_id:
-            raise HTTPException(409, "仅原编制人可以提交草稿")
+        if row.status != "DRAFT" or actor.id != gov.handlers(db, row)[-1]:
+            raise HTTPException(409, "仅当前经办人可以提交草稿")
         row.status = "PENDING_REVIEW"
     elif body.action in {"approve", "reject"}:
         # A changed field or a cell conflict can make a previously approved draft
         # unpublishable. Return it for editing without allowing direct amendments.
         can_return = body.action == "reject" and row.status == "APPROVED"
-        if (row.status != "PENDING_REVIEW" and not can_return) or actor.id == row.author_id:
+        if (row.status != "PENDING_REVIEW" and not can_return) or actor.id in gov.handlers(db, row):
             raise HTTPException(409, "需由独立审核人处理待审或未发布的核准版本")
         row.reviewer_id, row.review_note = actor.id, body.note
         row.status = "APPROVED" if body.action == "approve" else "REJECTED"
@@ -384,12 +459,16 @@ def transition(key: str, body: Transition, actor: Actor, db: DB):
     return _save(db, actor, item, row, body.action, body.note, at)
 
 
-def _issue(item, row, case):
+def _issue(item, row, case, events=(), admin=False):
+    stage = events[-1].action if events else ("CORRECTED" if case.status == "RESOLVED" else "OPEN")
+    reference = next((entry.replacement_id for entry in reversed(events) if entry.action == "CORRECTED"), row.id)
     return {"id": case.id, "itemId": item.id, "name": row.name, "versionId": row.id,
             "period": case.period.isoformat(), "status": case.status, "reason": case.reason,
             "revision": case.revision, "resolution": case.resolution,
             "createdAt": service.stamp(case.created_at), "resolvedAt": service.stamp(case.resolved_at),
-            "resolvedVersionId": case.resolved_version_id}
+            "resolvedVersionId": case.resolved_version_id, "stage": stage,
+            "events": [gov.event_data(event, admin) for event in events],
+            **({"reporterId": case.reporter_id, "version": row.version, "reviewVersionId": reference} if admin else {})}
 
 
 @router.post("/issues", status_code=201)
@@ -406,7 +485,7 @@ def feedback(body: Feedback, actor: Actor, db: DB):
     if case:
         if case.reason != body.reason:
             raise HTTPException(409, "同一版本、统计日下已有待处理反馈")
-        return envelope(_issue(item, row, case))
+        return envelope(_issue(item, row, case, gov.notices(db, [case.id])[case.id]))
     case = Issue(id=str(uuid4()), version_id=row.id, period=period, reason=body.reason,
                  reporter_id=actor.id, created_at=auth_sessions.now())
     db.add(case)
@@ -423,7 +502,11 @@ def _issue_list(db, actor, department, offset, limit):
         _department(db, actor, department)
         stmt = stmt.where(Item.department_id == department)
     stmt = stmt.order_by(Issue.created_at.desc(), Issue.id)
-    return _page(db, stmt, offset, limit, lambda rows: [_issue(r[0], r[1], r[2]) for r in rows])
+    def convert(rows):
+        history = gov.notices(db, [r[2].id for r in rows])
+        return [_issue(r[0], r[1], r[2], history[r[2].id], department is not None) for r in rows]
+
+    return _page(db, stmt, offset, limit, convert)
 
 
 @router.get("/issues")
@@ -436,22 +519,85 @@ def cases(departmentId: str, actor: Actor, db: DB, offset: Offset = 0, limit: Li
     return _issue_list(db, actor, departmentId, offset, limit)
 
 
-@admin_router.post("/issues/{key}/resolve")
-def close_case(key: str, body: Resolve, actor: Actor, db: DB):
+def _case(db, actor, key, revision, *, own=False, dispatch=False):
     member = membership(db, actor, write=True)
-    result = db.execute(_versions(db, actor).add_columns(Issue).join(Issue, Issue.version_id == Version.id)
-                        .where(Issue.id == key)).first()
+    stmt = _versions(db, actor).add_columns(Issue).join(Issue, Issue.version_id == Version.id).where(Issue.id == key)
+    if own:
+        stmt = stmt.where(Issue.reporter_id == actor.id)
+    result = db.execute(stmt).first()
     if not result:
         raise HTTPException(404, "找不到该反馈")
     item, old, case = result
-    check_action(db, actor, member, item.department_id, "publish")
-    _check_revision(case, body.revision)
-    current = service.resolve(db, actor, item.id, case.period)
-    if case.status != "OPEN" or current["versionId"] != body.versionId or current["version"] <= old.version:
-        raise HTTPException(409, "需以已覆盖反馈统计日的同一表项新发布版本结单")
-    case.status, case.resolution, case.resolved_version_id = "RESOLVED", body.resolution, body.versionId
-    case.resolved_at, case.resolver_id = auth_sessions.now(), actor.id
+    if not own:
+        if dispatch:
+            _require_dispatcher(db, actor, member, item.department_id)
+        else:
+            check_action(db, actor, member, item.department_id, "publish")
+        if actor.id == case.reporter_id:
+            raise HTTPException(409, "反馈人不能处理自己的工单")
+    _check_revision(case, revision)
+    if case.status != ("RESOLVED" if own else "OPEN"):
+        raise HTTPException(409, "工单状态已变更，请刷新")
+    current = db.get(Notice, (case.id, case.revision))
+    if current and current.action == "ESCALATED" and not dispatch and actor.id != current.recipient_id:
+        raise HTTPException(409, "请由指定接收人核定，或先办理转交")
+    return item, old, case
+
+
+def _record(db, actor, rows, action, note, *, recipient=None, deadline=None, clause=None, review=None, version=None):
+    item, old, case = rows
+    stamp = auth_sessions.now()
     case.revision += 1
-    audit(db, actor, "REPORT_ISSUE_RESOLVED", case.id, member.tenant_id)
+    closed = action in {"EXPLAINED", "CORRECTED"}
+    case.status = "RESOLVED" if closed else "OPEN"
+    case.resolution = note if closed else ""
+    case.resolved_version_id = version
+    case.resolved_at = stamp if closed else None
+    case.resolver_id = actor.id if closed else None
+    db.add(Notice(issue_id=case.id, revision=case.revision, action=action, actor_id=actor.id,
+                  recipient_id=recipient, due_date=deadline, note=note, clause=clause,
+                  review=review, replacement_id=version, recorded_at=stamp))
+    audit(db, actor, "REPORT_ISSUE_" + ("RESOLVED" if closed else action), case.id, item.tenant_id)
     commit(db)
-    return envelope(_issue(item, old, case))
+    return envelope(_issue(item, old, case, gov.notices(db, [case.id])[case.id], action != "OBJECTED"))
+
+
+@admin_router.post("/issues/{key}/resolve")
+def close_case(key: str, body: Resolve, actor: Actor, db: DB):
+    rows = _case(db, actor, key, body.revision)
+    item, old, case = rows
+    current = service.resolve(db, actor, item.id, case.period)
+    reference = db.scalar(select(gov.review_version()).where(Issue.id == case.id))
+    if current["versionId"] != body.versionId or current["version"] <= old.version or reference == body.versionId:
+        raise HTTPException(409, "需以已覆盖反馈统计日的同一表项新发布版本结单")
+    return _record(db, actor, rows, "CORRECTED", body.resolution, version=body.versionId)
+
+
+@admin_router.post("/issues/{key}/explain")
+def explain(key: str, body: Explanation, actor: Actor, db: DB):
+    rows = _case(db, actor, key, body.revision)
+    item, old, case = rows
+    current = service.resolve(db, actor, item.id, case.period)
+    reference = db.scalar(select(gov.review_version()).where(Issue.id == case.id))
+    if current["versionId"] != reference:
+        raise HTTPException(409, "统计日已有更新版本，请核对新版本后按更正结案")
+    return _record(db, actor, rows, "EXPLAINED", body.reason, clause=body.clause, review=body.review)
+
+
+@admin_router.post("/issues/{key}/escalate")
+def escalate(key: str, body: Escalation, actor: Actor, db: DB):
+    rows = _case(db, actor, key, body.revision, dispatch=True)
+    item, _, case = rows
+    if body.dueDate < auth_sessions.now().date():
+        raise HTTPException(422, "转办期限不能早于今天")
+    _check_recipient(db, actor, item, body.recipientId, "knowledge:publish")
+    prior = db.get(Notice, (key, case.revision))
+    if body.recipientId == case.reporter_id or (prior and body.recipientId == prior.recipient_id):
+        raise HTTPException(409, "接收人不能是反馈人或当前接收人")
+    return _record(db, actor, rows, "ESCALATED", body.reason, recipient=body.recipientId, deadline=body.dueDate)
+
+
+@router.post("/issues/{key}/object")
+def objection(key: str, body: Objection, actor: Actor, db: DB):
+    rows = _case(db, actor, key, body.revision, own=True)
+    return _record(db, actor, rows, "OBJECTED", body.reason)

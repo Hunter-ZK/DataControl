@@ -37,6 +37,7 @@ class ReportVersion(Base):
     form_version: Mapped[str] = mapped_column(String(64))
     position: Mapped[str] = mapped_column(String(64))
     name: Mapped[str] = mapped_column(String(160))
+    approved_alias: Mapped[str] = mapped_column(String(128), default="", server_default="")
     definition: Mapped[str] = mapped_column(Text)
     geography: Mapped[str] = mapped_column(String(160))
     unit: Mapped[str] = mapped_column(String(64))
@@ -113,4 +114,36 @@ class ReportIssue(Base):
         Index("uq_report_issue_open", "version_id", "reporter_id", "period", unique=True,
               sqlite_where=text("status = 'OPEN'"), postgresql_where=text("status = 'OPEN'")),
         Index("ix_report_issue_reporter", "reporter_id", "created_at"),
+    )
+
+
+class ReportTransfer(Base):
+    """Immutable handover chain, indexed to the revision's signed-in decision."""
+    __tablename__ = "biz_report_transfer"
+    version_id: Mapped[str] = mapped_column(ForeignKey("biz_report_version.id"), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    from_id: Mapped[int] = mapped_column(ForeignKey("sys_user.id"))
+    to_id: Mapped[int] = mapped_column(ForeignKey("sys_user.id"))
+    __table_args__ = (CheckConstraint("from_id <> to_id AND revision > 1"),)
+
+
+class ReportIssueEvent(Base):
+    """Reporter-visible notice kept alongside the existing open/resolved case."""
+    __tablename__ = "biz_report_issue_event"
+    issue_id: Mapped[str] = mapped_column(ForeignKey("biz_report_issue.id"), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    action: Mapped[str] = mapped_column(String(24))
+    actor_id: Mapped[int] = mapped_column(ForeignKey("sys_user.id"))
+    recipient_id: Mapped[int | None] = mapped_column(ForeignKey("sys_user.id"))
+    due_date: Mapped[date | None] = mapped_column(Date)
+    note: Mapped[str] = mapped_column(Text)
+    clause: Mapped[str | None] = mapped_column(Text)
+    review: Mapped[str | None] = mapped_column(Text)
+    replacement_id: Mapped[str | None] = mapped_column(ForeignKey("biz_report_version.id"))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime)
+    __table_args__ = (
+        CheckConstraint("action IN ('ESCALATED','OBJECTED','EXPLAINED','CORRECTED')"),
+        CheckConstraint("action <> 'ESCALATED' OR (recipient_id IS NOT NULL AND due_date IS NOT NULL)"),
+        CheckConstraint("action <> 'EXPLAINED' OR (clause IS NOT NULL AND review IS NOT NULL)"),
+        CheckConstraint("action <> 'CORRECTED' OR replacement_id IS NOT NULL"),
     )
