@@ -123,9 +123,10 @@ class Explanation(Objection):
 
 @router.get("/items")
 def items(period: date, actor: Actor, db: DB, q: str = Query("", max_length=160),
+          columnId: str | None = Query(None, max_length=40),
           datasetId: str | None = Query(None, max_length=32), topic: str | None = Query(None, max_length=128),
           offset: Offset = 0, limit: Limit = 50, asOf: datetime | None = None):
-    return service.search(db, actor, period, q, datasetId, topic, offset, limit, asOf)
+    return service.search(db, actor, period, q, datasetId, topic, offset, limit, asOf, column_id=columnId)
 
 
 @router.get("/items/{item_id}")

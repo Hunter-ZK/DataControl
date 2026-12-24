@@ -87,6 +87,7 @@ export interface Comparison {
 }
 
 export interface Lookup {
+  columnId?: string
   period: string
   q?: string
   asOf?: string

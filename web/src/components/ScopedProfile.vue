@@ -23,10 +23,18 @@
         </template>
       </section>
     </div>
+    <section class="dc-card grants saved"><h2>我的收藏</h2>
+      <p v-if="saveError">收藏暂时不可用。</p><p v-else-if="!saved.length">暂未收藏可见数据集。</p>
+      <article v-for="item in saved" :key="item.assetId"><el-button link type="primary" @click="emit('open',item.assetId)">{{item.bizName}} · {{item.tableName}}</el-button></article>
+    </section>
   </section>
 </template>
 <script setup lang="ts">
 import {computed,onMounted,ref} from 'vue'
+import type {ScopedDataset} from '@/api/client'
+const emit=defineEmits<{open:[id:string]}>()
+const saved=ref<ScopedDataset[]>([]), saveError=ref(false)
+onMounted(async()=>{try{saved.value=await scopedAssetApi.favorites()}catch{saveError.value=true}})
 import {Building2,UserRound,Users} from 'lucide-vue-next'
 import {authApi,scopedAssetApi} from '@/api/client'
 defineProps<{user:{displayName?:string;username?:string};desktop:boolean}>()
@@ -51,6 +59,7 @@ async function logout(){
 }
 </script>
 <style scoped>
+.saved{margin-top:18px;overflow-wrap:anywhere}
 .profile-grid{display:grid;grid-template-columns:minmax(240px,1fr) 3fr;gap:20px}
 .identity,.grants{padding:30px;border-radius:18px}
 .identity{text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px}

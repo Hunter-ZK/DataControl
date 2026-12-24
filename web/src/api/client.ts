@@ -773,9 +773,20 @@ export interface ScopedDataset {
   matchedFields?: { assetId: string; columnName: string; cnName: string | null }[]
 }
 interface ScopedPage { data: ScopedDataset[]; total?: number; nextOffset?: number | null }
-export interface ScopedDatasetDetail extends ScopedDataset {columns:{assetId:string;columnName:string;cnName:string|null;dataType:string;description:string|null}[]}
+export interface ScopedColumn {
+  assetId:string; columnName:string; cnName:string|null; dataType:string; description:string|null; ordinalNo:number
+  bizDefinition?:string; unit?:string; standardNo?:string; codeTableNo?:string; codeValues?:{value:string;name:string}[]
+}
+export interface ScopedFieldEnd {id:string;datasetId:string;table:string;column:string}
+export interface ScopedDatasetDetail extends ScopedDataset {
+  columns:ScopedColumn[];tags?:{code:string;name:string}[];changes?:Record<string,unknown>[];changesTruncated?:boolean
+  fieldLinks?:{source:ScopedFieldEnd;target:ScopedFieldEnd;evidence:string}[];fieldLinksTruncated?:boolean
+  favorited?:boolean; bizDefinition?:string; grain?:string
+}
 export interface ScopedLineage {source:string;sourceName:string;sourceTable:string;target:string;targetName:string;targetTable:string;evidence:string}
 export const scopedAssetApi = {
+  favorites:()=>get<ScopedDataset[]>('/scoped/favorites'),
+  favorite:async(id:string,enabled:boolean)=>(await http.put('/scoped/datasets/'+encodeURIComponent(id)+'/favorite',null,{params:{enabled}})).data.data.favorited as boolean,
   catalogs: async ()=>(await http.get<ScopedCatalogIndex>('/scoped/catalogs')).data,
   permissions:()=>get<{tenantId:string;grants:{departmentId:string|null;permission:string;implemented:boolean}[]}>('/scoped/permissions'),
   list: async (q: string, offset: number) => {

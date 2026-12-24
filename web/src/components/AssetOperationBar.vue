@@ -1,6 +1,6 @@
 <template>
   <div class="asset-ops">
-    <button class="asset-ask" @click="execute('ask')"><Sparkles :size="16"/>{{ askLabel }}</button>
+    <button v-if="!scoped || (access.available && !readOnly)" class="asset-ask" @click="execute('ask')"><Sparkles :size="16"/>{{ askLabel }}</button>
     <button v-for="item in quick" :key="item.id" class="asset-secondary" @click="execute(item.id)">
       <Heart v-if="item.id==='favorite'" :size="15" :fill="favorited?'currentColor':'none'"/>
       <Copy v-else :size="15"/>{{ item.id==='favorite' && favorited ? '已收藏' : item.label }}
@@ -25,8 +25,8 @@
       <p class="preview-hint">仅依据已登记元数据生成的草案，不执行 SQL。请在使用前确认方言、字段口径、时间条件及权限。</p>
       <pre class="preview-code">{{previewText}}</pre>
       <template #footer>
-        <el-button @click="copyText(previewText)">复制内容</el-button>
-        <el-button type="primary" @click="download(previewText,'datacontrol_asset_draft.sql','text/plain;charset=utf-8')">下载 SQL</el-button>
+        <el-button @click="deliverDraft(false)">复制内容</el-button>
+        <el-button type="primary" @click="deliverDraft(true)">下载 SQL</el-button>
       </template>
     </el-dialog>
   </div>
@@ -37,18 +37,24 @@ import { computed, onBeforeUnmount, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Copy, Download, Ellipsis, Heart, Search, Sparkles } from 'lucide-vue-next'
 import { ElMessage } from 'element-plus'
-import { activityApi } from '@/api/client'
+import { useCapabilities } from '@/api/portalCapabilities'
+import { activityApi, scopedAssetApi } from '@/api/client'
 import { activeAssetOperations, type AssetOperation } from '@/composables/assetOperations'
 import { openAssetAgent } from '@/composables/assetAgentDrawer'
 import { createCaseDraft, createDdlDraft, createSelectDraft, makeCsv, type ExportColumn } from '@/utils/assetExport'
 
 type Kind = 'TABLE' | 'COLUMN' | 'METRIC' | 'CODE_TABLE' | 'STANDARD' | 'WORD_ROOT' | 'STAT_SYSTEM'
 const props = withDefaults(defineProps<{
+  scoped?:boolean
+  readOnly?:boolean
+  validate?:()=>Promise<boolean>
   kind: Kind
   asset: Record<string, any>
   columns?: ExportColumn[]
   columnsComplete?: boolean
 }>(), { columns: () => [], columnsComplete: false })
+const emit=defineEmits<{operation:[op:string]}>()
+const {access}=useCapabilities()
 const router = useRouter()
 const route = useRoute()
 const owner = Symbol('asset-operations')
@@ -67,7 +73,14 @@ const code = computed(() => String(props.asset.tableName || props.asset.columnNa
   props.asset.codeTableNo || props.asset.standardNo || props.asset.root || props.asset.code || ''))
 const id = computed(() => String(props.asset.assetId || code.value))
 const label = computed(() => String(props.asset.bizName || props.asset.cnName || props.asset.name || props.asset.metricName || code.value))
-const actions = computed<AssetOperation[]>(() => {
+const actions=computed(()=>allActions.value.filter(x=>{
+  if(!props.scoped)return true
+  if(props.readOnly && ['favorite','ask','explain','select','sql','dictionary','ddl'].includes(x.id))return false
+  if(x.id==='sql')return false
+  if(x.group==='问 Agent')return access.value.available
+  return true
+}))
+const allActions = computed<AssetOperation[]>(() => {
   const common: AssetOperation[] = [{ id:'ask', label:askLabel.value, group:'问 Agent' }]
   const action = (id:string,label:string,group:AssetOperation['group']):AssetOperation => ({ id,label,group })
   switch (props.kind) {
@@ -106,6 +119,7 @@ watch(() => [props.kind,id.value], async () => {
   const epoch=++favoriteEpoch
   if (props.kind!=='TABLE') return
   try {
+    if(props.scoped){favorited.value=!!props.asset.favorited;return}
     const rows=await activityApi.favorites()
     if(epoch===favoriteEpoch)favorited.value=rows.some(x=>x.assetType==='TABLE'&&x.assetId===id.value)
   } catch { if(epoch===favoriteEpoch)favorited.value=false }
@@ -120,6 +134,11 @@ function download(content:string,name:string,mime:string) {
   a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove()
   window.setTimeout(()=>URL.revokeObjectURL(url),0)
 }
+async function deliverDraft(file:boolean){
+  if(props.scoped && !await props.validate?.()){previewOpen.value=false;return}
+  if(file)download(previewText.value,'datacontrol_asset_draft.sql','text/plain;charset=utf-8')
+  else await copyText(previewText.value)
+}
 function preview(title:string,content:string) {
   previewTitle.value=title;previewText.value=content;previewOpen.value=true
 }
@@ -131,14 +150,25 @@ async function toggleFavorite() {
   if(savingFavorite.value)return
   savingFavorite.value=true
   try {
+    if(props.scoped){
+      favorited.value=await scopedAssetApi.favorite(id.value,!favorited.value)
+      ElMessage.success(favorited.value?'已收藏':'已取消收藏')
+      return
+    }
     if(favorited.value)await activityApi.removeFavorite('TABLE',id.value)
     else await activityApi.addFavorite('TABLE',id.value)
     favorited.value=!favorited.value;ElMessage.success(favorited.value?'已收藏':'已取消收藏')
   }catch{ElMessage.error('收藏失败，请登录后重试')}
   finally{savingFavorite.value=false}
 }
-function execute(operation:string) {
+async function execute(operation:string) {
   try {
+    if(props.scoped){
+      if(!actions.value.some(x=>x.id===operation)||!props.validate||!await props.validate())return
+      if(['ask','explain','lineage','naming','sameName','parent'].includes(operation)){
+        emit('operation',operation);return
+      }
+    }
     if(['ask','explain','sql'].includes(operation)){ask(operation);return}
     if(operation==='copy'){void copyText(code.value);return}
     if(operation==='copyCn'){void copyText(String(props.asset.cnName||''));return}

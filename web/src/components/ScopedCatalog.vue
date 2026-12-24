@@ -1,5 +1,40 @@
 <template>
-  <div class="dc-page catalog-atlas" :class="{'atlas-search':searchView,'inspecting': !!activeId}">
+  <DatasetDetailView v-if="full && detail" :key="detail.assetId" :scoped="detail" :initial-field="initialField"
+    :validate="validate" :read-only="!!context?.asOf" @back="backToResults" @find="term=>emit('navigate','search',{q:term})"
+    :period="context?.period" @run="runId=>emit('navigate','agent',{runId})">
+    <template #context>
+      <div v-if="context?.period" class="source-context">
+        <span>报送统计日 <b>{{context.period}}</b><template v-if="context.asOf"> · 按 {{new Date(context.asOf).toLocaleString('zh-CN')}} 已知资料回看 · 只读</template></span>
+        <el-button v-if="context.originItemId" link type="primary" @click="backToReport">返回原表项</el-button>
+      </div>
+    </template>
+    <template #actions>
+      <section class="dc-card impact-box">
+        <span class="dc-eyebrow">REPORTS</span><h3>报送引用</h3>
+        <p>仅核对已授权、同一来源表的生效表项。</p>
+        <el-button type="primary" plain @click="impact">查看受影响的报送表项</el-button>
+        <el-button v-if="access.work && !context?.asOf" text @click="emit('navigate','agent',{datasetId:detail.assetId,period:context?.period})">起草字段定位草案</el-button>
+      </section>
+    </template>
+    <template #relations="{openField}">
+      <ScopedRelations :row="detail" :edges="lineage" :status="sectionState.lineage" @retry="loadSection('lineage')"
+        @open="(id,field)=>id===activeId && field ? openField(field) : openAsset(id,true,true,field)"/>
+    </template>
+    <template #rules>
+      <section class="published">
+        <h3>已发布业务规则</h3>
+        <p v-if="context?.asOf">当前为历史查证模式，请从原表项查看当时的条款。</p>
+        <p v-else-if="sectionState.rules==='error'">业务规则加载失败 <el-button link type="primary" @click="loadSection('rules')">重试业务规则</el-button></p>
+        <p v-else-if="sectionState.rules==='loading'">正在读取规则…</p>
+        <p v-else-if="!published.length">暂无已发布规则</p>
+        <details v-for="rule in published" v-else :key="rule.code" :open="published.length===1">
+          <summary>{{rule.name}} · v{{rule.version}}</summary><p>{{rule.content}}</p>
+        </details>
+      </section>
+    </template>
+  </DatasetDetailView>
+  <div v-else-if="full && opening" class="dc-empty" role="status">正在读取资产详情…</div>
+  <div v-else class="dc-page catalog-atlas" :class="{'atlas-search':searchView,'inspecting': !!activeId}">
     <div class="dc-container">
       <header class="dc-page-head">
         <div>
@@ -116,7 +151,8 @@
               <button v-if="catalog || layer || applied" @click="clearFilters">清除筛选</button>
             </div>
             <div v-else class="dataset-table" :class="{cards:searchView && !compact}">
-              <button v-for="row in rows" :key="row.assetId" class="dataset-row" :class="{selected:row.assetId===activeId}"
+              <div v-for="row in rows" :key="row.assetId" class="dataset-entry">
+              <button class="dataset-row" :class="{selected:row.assetId===activeId}"
                 :aria-label="row.bizName || row.tableName" :aria-pressed="row.assetId===activeId" @click="openAsset(row.assetId)">
                 <AssetIcon type="TABLE" :size="22"/>
                 <span class="dataset-info">
@@ -134,6 +170,8 @@
                 <span v-if="row.layerCode" class="layer-badge" :data-layer="row.layerCode">{{row.layerCode}}</span>
                 <ChevronRight :size="19" class="row-arrow"/>
               </button>
+              <button class="quick-look" :aria-label="'速览 '+(row.bizName || row.tableName)" @click="openAsset(row.assetId,true,false)">速览</button>
+              </div>
             </div>
             <footer v-if="rows.length" class="pager">
               <span>第 {{offset+1}}–{{offset+rows.length}} 张</span>
@@ -151,6 +189,7 @@
     <aside v-if="activeId" class="inspector" ref="inspector" aria-label="数据集详情" @keydown.esc="backToResults">
       <div class="inspector-head">
         <button class="return" @click="backToResults"><ArrowLeft :size="16"/>返回检索结果</button>
+        <button class="open-full" @click="openAsset(activeId)">打开完整详情 ↗</button>
         <button aria-label="关闭详情" @click="backToResults"><X :size="19"/></button>
       </div>
       <div v-if="opening" role="status" class="dc-empty">正在读取资产详情…</div>
@@ -164,7 +203,7 @@
           </div>
           <p v-if="detail.description">{{detail.description}}</p>
           <p v-if="context?.period">统计日 {{context.period}} {{context.asOf?'· 历史资料，只读':''}}</p>
-          <button class="impact" @click="emit('navigate','reports',{...context,datasetId:detail.assetId})">
+          <button class="impact" @click="impact">
             <Files :size="16"/>查看受影响的报送表项<ArrowUpRight :size="15"/>
           </button>
         </section>
@@ -194,7 +233,7 @@
           </p>
           <p v-else-if="!lineage.length" class="detail-empty">暂无可见直接关联</p>
           <button v-for="edge in lineage" v-else :key="edge.source+'-'+edge.target" class="linked"
-            @click="openAsset(edge.id)">
+            @click="openAsset(edge.id,true,false)">
             <span>{{edge.direction}}</span><span><b>{{edge.name}}</b><code class="dc-tech">{{edge.table}}</code></span>
             <small>{{edge.proof}}</small><ChevronRight :size="15"/>
           </button>
@@ -220,6 +259,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { isAxiosError } from 'axios'
 import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpenCheck, ChevronDown, ChevronRight,
   Columns3, Database, Files, FolderClosed, FolderTree, Layers3, Network, RotateCcw, Search, X } from 'lucide-vue-next'
+import DatasetDetailView from '@/views/DatasetDetailView.vue'
+import ScopedRelations from './ScopedRelations.vue'
+import { useCapabilities } from '@/api/portalCapabilities'
+import { ElMessage } from 'element-plus'
 import AssetIcon from '@/components/AssetIcon.vue'
 import { http, scopedAssetApi, scopedKnowledgeApi, type ScopedDataset, type ScopedCatalogIndex, type ScopedDatasetDetail,
   type ScopedLineage, type ScopedPublishedRule } from '@/api/client'
@@ -238,7 +281,7 @@ const props = defineProps<{
   context?:NavigationRequest
 }>()
 const emit = defineEmits<{
-  navigate:[page:'assets'|'search'|'reports', request:NavigationRequest]
+  navigate:[page:'assets'|'search'|'reports'|'agent', request:NavigationRequest]
   asset:[id:string]
   unavailable:[]
 }>()
@@ -266,6 +309,31 @@ const visiblePages=computed(()=>{
   const start=Math.max(1,Math.min(currentPage.value-2,pages-4))
   return Array.from({length:Math.min(pages,5)},(_,i)=>i+start)
 })
+const {access}=useCapabilities()
+const full=ref(false),initialField=ref<string>()
+function backToReport(){
+  emit('navigate','reports',{itemId:props.context?.originItemId,period:props.context?.period,asOf:props.context?.asOf})
+}
+function impact(){
+  const context=props.context||{}
+  emit('navigate','reports',{period:context.period,asOf:context.asOf,datasetId:activeId.value,
+    originItemId:context.datasetId===activeId.value?context.originItemId:undefined,
+    originVersionId:context.datasetId===activeId.value?context.originVersionId:undefined})
+}
+async function validate(){
+  const id=detailVersion, prior=detail.value
+  if(!prior)return false
+  try{
+    const latest=await scopedAssetApi.detail(prior.assetId)
+    if(id!==detailVersion)return false
+    if(latest.tableName===prior.tableName && JSON.stringify(latest.columns)===JSON.stringify(prior.columns))return true
+    ElMessage.warning('字段有更新，请核对新版后再操作。')
+    await openAsset(prior.assetId)
+  }catch(cause){
+    if(id===detailVersion&&!unavailable(cause))ElMessage.warning('暂时无法验证最新权限，已停止操作。')
+  }
+  return false
+}
 const activeId=ref(''), opening=ref(false), fieldTerm=ref('')
 const detail=ref<ScopedDatasetDetail|null>(null)
 const resultsPanel=ref<HTMLElement>(), detailTitle=ref<HTMLElement>(), inspector=ref<HTMLElement>()
@@ -290,6 +358,7 @@ const filteredColumns=computed(()=>{
 // Keep independently arriving search, catalog and inspector responses in their own generation.
 let pageVersion=0, catalogVersion=0, detailVersion=0
 function clearDetail(){
+  full.value=false
   ++detailVersion
   fieldTerm.value=activeId.value=''
   detail.value=null
@@ -403,11 +472,13 @@ async function loadSection(section:Section){
   }
 }
 
-async function openAsset(asset:string,notify=true){
+async function openAsset(asset:string,notify=true,complete=true,field?:string){
   clearDetail()
   const id=detailVersion
   if(!asset)return
   activeId.value=asset
+  full.value=complete
+  initialField.value=field
   opening.value=true
   error.value=''
   if(notify)emit('asset',asset)
@@ -417,9 +488,13 @@ async function openAsset(asset:string,notify=true){
     detail.value=row
     opening.value=false
     void loadSection('lineage')
-    void loadSection('rules')
+    if(!props.context?.asOf)void loadSection('rules')
     await nextTick()
     if(id===detailVersion){
+      if(complete){
+        document.querySelector('main')?.scrollTo({top:0})
+        window.scrollTo({top:0})
+      }
       inspector.value?.scrollTo({top:0})
       detailTitle.value?.focus({preventScroll:true})
     }
@@ -703,4 +778,17 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
   .field-list td code{font-size:11px}
   .pager>div{gap:4px}
 }
+.dataset-entry{position:relative}
+.dataset-entry .dataset-row{padding-right:74px}
+.cards .dataset-entry+.dataset-entry{margin-top:11px}
+.quick-look,.open-full{color:var(--dc-primary-strong);border:0;background:none;font-size:13px;font-weight:650}
+.quick-look{position:absolute;right:15px;top:50%;transform:translateY(-50%);padding:5px}
+.quick-look:hover{background:var(--dc-primary-soft);border-radius:6px}
+.source-context{margin:0 0 14px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;font-size:14px;color:var(--dc-text-2)}
+.impact-box{padding:18px}.impact-box h3,.published h3{font-size:16px;color:#274a7b;margin:6px 0 12px}
+.impact-box p,.published p{color:var(--dc-text-2);font-size:13px;line-height:1.75}
+.impact-box .el-button{width:100%;margin:5px 0;white-space:normal}
+.published{margin:16px 0 4px;padding-top:14px;border-top:1px solid var(--dc-border)}
+.published summary{cursor:pointer;color:var(--dc-primary-strong);font-size:14px}
+.published p{white-space:pre-wrap;overflow-wrap:anywhere}
 </style>

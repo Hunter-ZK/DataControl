@@ -114,7 +114,7 @@ def _authorized_versions(db, actor, day, recorded, departments, item_id=None):
                    func.trim(Version.source_title) != "", func.trim(Version.source_clause) != ""))
 
 
-def _page(db, actor, period, q, dataset_id, topic, offset, limit, as_of, department_ids, item_id):
+def _page(db, actor, period, q, dataset_id, topic, offset, limit, as_of, department_ids, item_id, column_id=None):
     if not 1 <= limit <= 100 or not 0 <= offset <= 2_000_000 or len(q) > 160:
         raise HTTPException(422, "检索条件超出范围")
     day, at = _day(period), _cutoff(as_of)
@@ -133,6 +133,8 @@ def _page(db, actor, period, q, dataset_id, topic, offset, limit, as_of, departm
         stmt = stmt.where(or_(canonical, *(field.icontains(q.strip(), autoescape=True) for field in fields)))
     if dataset_id:
         stmt = stmt.where(Version.dataset_id == dataset_id)
+    if column_id:
+        stmt = stmt.where(Version.column_id == column_id)
     if topic:
         stmt = stmt.where(Version.topic == topic)
     hits = stmt.add_columns(rank.label("match_rank")).cte("report_hits")
@@ -171,8 +173,8 @@ def _page(db, actor, period, q, dataset_id, topic, offset, limit, as_of, departm
 
 
 def search(db, actor, period, q="", dataset_id=None, topic=None, offset=0, limit=50, as_of=None,
-           department_ids=None):
-    return _page(db, actor, period, q, dataset_id, topic, offset, limit, as_of, department_ids, None)
+           department_ids=None, column_id=None):
+    return _page(db, actor, period, q, dataset_id, topic, offset, limit, as_of, department_ids, None, column_id)
 
 
 def resolve(db, actor, item_id, period, as_of=None, department_ids=None):
