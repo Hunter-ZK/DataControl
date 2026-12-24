@@ -97,6 +97,13 @@ async function main() {
     await expect(start.locator('.timeline')).toContainText('元数据登记')
     await tab('调度与运行')
     await expect(start.locator('.schedule-grid')).toContainText('07:00')
+    for(const label of ['预览建表 DDL 草案','生成全字段查询模板']) {
+      await start.getByRole('button',{name:'更多资产操作'}).click()
+      await start.getByText(label,{exact:true}).click()
+      await expect(start.locator('.preview-code:visible')).toContainText('green_balance')
+      await start.keyboard.press('Escape')
+      await expect(start.locator('.preview-code:visible')).toHaveCount(0)
+    }
     await start.getByRole('button',{name:'收藏',exact:true}).click()
     await expect(start.getByRole('button',{name:'已收藏',exact:true})).toBeVisible()
     await start.getByRole('button',{name:'更多资产操作'}).click()
@@ -139,7 +146,15 @@ async function main() {
         await page.getByRole('button',{name:'查询表项'}).click()
         await expect(page.getByText(/M01/).first()).toBeVisible()
         await expect(page.getByText(/Q01/).first()).toBeVisible()
-        await page.getByRole('button',{name:'Data Agent'}).click()
+        await page.getByLabel('统计日期').fill('2026-09-30')
+        await page.getByRole('button',{name:'查询表项'}).click()
+        await expect(page.getByText('M01 · LOAN · v1',{exact:true})).toBeVisible()
+        await page.getByRole('button',{name:'查看 M01 · LOAN'}).click()
+        await page.getByRole('button',{name:'提交纠错',exact:true}).click()
+        await page.getByLabel('纠错说明').fill('九月地区归属请再次核对')
+        await page.getByRole('button',{name:'提交工单'}).click()
+        await expect(page.getByText(/已登记纠错工单/)).toBeVisible()
+        await page.getByRole('button',{name:'Data Agent',exact:true}).click()
         await page.getByLabel('统计日期').fill('2026-11-30')
         if(process.env.DEMO_CAPTURE) await page.screenshot({path:process.env.DEMO_CAPTURE+'.agent.png'})
         await page.getByLabel('问题或表项名称').fill('绿色贷款余额的取数字段是什么？')
@@ -169,9 +184,64 @@ async function main() {
         await page.getByRole('button',{name:/^确\s*认$/}).click()
         await expect(v2).toContainText(role==='reviewer'?'待发布':'已发布')
       }
+      const click=async name=>page.getByRole('button',{name,exact:typeof name==='string'}).click({timeout:6000})
+      const confirm=async()=>{
+        await click(/^确\s*认$/)
+        await expect(page.getByText('操作完成，已刷新列表。')).toBeVisible()
+      }
+      if(role==='successor'||role==='supervisor')await click('报送口径')
+      if(role==='publisher'||role==='successor'){
+        const draft=page.getByRole('row').filter({hasText:'F01 · OUT · v1'})
+        await draft.getByRole('button',{name:'查看版本'}).click({timeout:6000})
+        if(role==='publisher'){
+          await click('转派经办人')
+          await page.getByLabel('接收人').selectOption({index:1},{timeout:6000})
+          await expect(page.locator('option:checked').filter({hasText:'接替编制员'})).toHaveCount(1)
+          await page.getByLabel('交接理由').fill('调岗后接替原经办人的工作')
+          await click('确认交接')
+          await confirm()
+        }else{
+          await expect(page.getByRole('button',{name:'编辑草稿'})).toBeEnabled()
+          await page.getByText('审批记录',{exact:true}).click()
+          await expect(page.getByText(/调岗后接替原经办人的工作/)).toBeVisible()
+        }
+      }
+      if(role==='publisher'||role==='supervisor'){
+        await click('纠错工单')
+        const row=page.getByRole('row').filter({hasText:'九月地区归属请再次核对'})
+        await row.getByRole('button',{name:'查看工单'}).click({timeout:6000})
+        if(role==='publisher'){
+          await click('转交核定')
+          await page.getByLabel('接收人').selectOption({index:1},{timeout:6000})
+          await expect(page.locator('option:checked').filter({hasText:'口径核定人'})).toHaveCount(1)
+          const deadline = new Date(Date.now() + 5*86400000)
+          await page.getByLabel('核定期限').fill(deadline.toISOString().slice(0,10))
+          await page.getByLabel('交接理由').fill('请查证九月使用的统计制度')
+          await click('确认交接')
+          await confirm()
+          await expect(row).toContainText('已转核定')
+        }else{
+          await expect(page.getByText('当期依据 · v1')).toBeVisible()
+          await page.getByLabel('核定理由').fill('九月仍然按机构所在地统计')
+          await page.getByLabel('适用条款').fill('合成指引第一条')
+          await page.getByLabel('复核意见').fill('已对照历史月报版本')
+          await click('无需修订，说明结案')
+          await confirm()
+          await expect(row).toContainText('说明结案')
+        }
+      }
       console.log('Admin',role,heading)
       await page.close()
     }
+    const reader=await open('reader')
+    const ticket=reader.locator('.tickets article').filter({hasText:'九月地区归属请再次核对'})
+    await expect(ticket).toContainText('已对照历史月报版本')
+    await ticket.locator('summary').click()
+    await ticket.getByPlaceholder('说明仍有疑问的地方，至少 5 个字').fill('请再核查统计范围是否有变')
+    await ticket.getByRole('button',{name:'提交异议'}).click()
+    await expect(ticket).toContainText('异议复核中')
+    await reader.close()
+    console.log('Transfer, dated escalation, explanation and objection OK')
     expect(errors).toEqual([])
   } finally {
     await browser.close()
