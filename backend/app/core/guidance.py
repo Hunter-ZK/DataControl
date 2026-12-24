@@ -1,0 +1,255 @@
+"""Evidence-only answers. The caller supplies a session, never identity or data rows."""
+from datetime import date, timedelta
+import hashlib
+import json
+import os
+import re
+from typing import Literal
+from uuid import UUID, uuid4
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+
+from backend.app.core import access_policy, auth_sessions, report_service, scoped_permissions as policy
+from backend.app.db.application_models import AuditLog
+from backend.app.db.guidance_models import GuidanceRun
+
+TOOLS = {
+    "lookup": ("resolve_report_item", "查找适用表项"),
+    "source": ("read_evidence", "核对制度出处"),
+    "compare": ("compare_definitions", "比较统计口径"),
+    "join": ("check_join_contract", "核对关联约束"),
+    "impact": ("trace_report_impact", "核对同源表项"),
+    "reconcile": ("read_reconciliation", "核对勾稽关系"),
+    "gaps": ("inspect_knowledge_gaps", "识别依据缺口"),
+    "mapping": ("map_report_field", "核对取数字段"),
+}
+FIELDS = ("itemId", "versionId", "version", "reportCode", "reportName", "itemCode",
+          "name", "definition", "geography", "unit", "grain", "aggregation", "filters",
+          "nullPolicy", "datasetId", "tableName", "columnName", "sourceTitle", "sourceClause",
+          "joinContract", "reconciliation", "validFrom", "validTo", "citation", "publishedAt")
+
+
+class Ask(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    requestKey: UUID
+    period: date
+    rightPeriod: date | None = None
+    intent: Literal["auto", "lookup", "source", "compare", "join", "impact", "reconcile",
+                    "gaps", "mapping"] = "auto"
+    itemId: str | None = Field(default=None, min_length=1, max_length=36)
+    rightId: str | None = Field(default=None, min_length=1, max_length=36)
+    query: str = Field(default="", max_length=128)
+    question: str = Field(default="", max_length=500)
+
+
+class Decision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    requestKey: UUID
+    revision: int = Field(ge=1)
+    itemId: str = Field(min_length=1, max_length=36)
+
+
+def scope(db, actor):
+    if (not access_policy.scoped_pilot() or access_policy.ENV not in {"test", "development", "staging"}
+            or os.getenv("DATACONTROL_SCOPED_GUIDANCE") != "1"):
+        raise HTTPException(404, "指引服务未启用")
+    if actor.role != "SCOPED" or auth_sessions.live_user(db, getattr(actor, "_auth_session_digest", None)) is not actor:
+        raise HTTPException(401, "登录已失效")
+    member = policy.active_membership(db, actor.id)
+    available = (policy.departments_for(db, actor.id, "asset:read")
+                 & policy.departments_for(db, actor.id, "agent:use"))
+    if not member or member.must_change_password or not available:
+        raise HTTPException(403, "需要同一部门的资产读取与智能指引权限")
+    return member.tenant_id, available
+
+
+def plan(body):
+    question = body.question
+    if re.search(r"实际值|查余额|给出.*金额|是多少|有多少|跑数|运行SQL|执行|生产库|明细数据|客户名单", question, re.I):
+        raise HTTPException(422, "只提供已发布元数据、口径与取数依据，无法提供实际数值或执行查询。")
+    if body.rightId or body.rightPeriod:
+        return "compare"
+    if body.intent != "auto":
+        return body.intent
+    for terms, action in [
+        ("差异|比较|对比|一致|可比|不同", "compare"), ("关联|连接|join", "join"),
+        ("勾稽|校验|平衡", "reconcile"), ("影响|下游|引用了", "impact"),
+        ("缺失|完整性|缺口", "gaps"), ("表名|哪个表|查表|字段|取数", "mapping"),
+        ("条款|出处|制度|依据", "source")
+    ]:
+        if re.search(terms, question, re.I):
+            return action
+    return "lookup"
+
+
+def _pick(db, actor, period, item_id, departments):
+    row = report_service.resolve(db, actor, item_id, period, department_ids=departments)
+    if row["departmentId"] not in departments:
+        raise HTTPException(404, "无可用表项")
+    return row
+
+
+def _references(db, actor, body, departments, intent):
+    if body.itemId:
+        left = _pick(db, actor, body.period, body.itemId, departments)
+        rows = [left]
+        if intent == "compare":
+            if not body.rightId and not body.rightPeriod:
+                raise HTTPException(422, "请指定比较表项或另一个统计日期。")
+            rows.append(_pick(db, actor, body.rightPeriod or body.period, body.rightId or body.itemId, departments))
+    else:
+        if body.rightId or body.rightPeriod:
+            raise HTTPException(422, "请先指定基准表项。")
+        term = body.query or re.sub(
+            r"请问|请帮我|帮我|查询|查一下|如何|哪里|是什么|怎么|哪个表|来自|口径|有什么|地区归属|字段|取数|"
+            r"对比|比较|差异|出处|依据|勾稽|关联|影响|[？?。！!，,、\s]", "", body.question).strip("的")
+        if not term or len(term) > 128:
+            raise HTTPException(422, "请给出具体的表项名称、报表编码或字段名。")
+        page = report_service.search(db, actor, body.period, q=term, limit=12, department_ids=departments)
+        rows = page["data"]
+        if not rows:
+            raise HTTPException(404, "所选日期和权限范围内没有可引用的已发布依据，请核对检索词或反馈缺口。")
+        if page["total"] > 12:
+            raise HTTPException(422, "超过 12 个候选，请补充报表或表项编码缩小范围。")
+        if intent == "compare" and len(rows) != 2:
+            raise HTTPException(422, "比较需要两个明确的表项，请指定基准和对照。")
+    if any(row["departmentId"] not in departments for row in rows):
+        raise HTTPException(404, "无可用表项")
+    return [{"item": row["itemId"], "version": row["versionId"]} for row in rows]
+
+
+def owned(db, actor, key):
+    tenant, departments = scope(db, actor)
+    run = db.scalar(select(GuidanceRun).where(
+        GuidanceRun.id == key, GuidanceRun.user_id == actor.id, GuidanceRun.tenant_id == tenant,
+        GuidanceRun.expires_at > auth_sessions.now()).execution_options(populate_existing=True))
+    if not run:
+        raise HTTPException(404, "指引已过期或不可见")
+    return run, departments
+
+
+def recheck(db, actor, run, departments):
+    rows = []
+    for i, ref in enumerate(json.loads(run.references_json)):
+        if run.selected and ref["item"] != run.selected:
+            continue
+        period = run.right_period if i and run.intent == "compare" else run.period
+        try:
+            row = _pick(db, actor, period, ref["item"], departments)
+        except HTTPException as exc:
+            if exc.status_code not in (404, 409, 410):
+                raise
+            raise HTTPException(409, "依据或授权已变化，请重新查询。") from None
+        if row["versionId"] != ref["version"]:
+            raise HTTPException(409, "适用版本已变化，原答案已失效。")
+        rows.append(row)
+    if not rows:
+        raise HTTPException(409, "原选择失效")
+    return rows
+
+
+def render(db, actor, key):
+    run, departments = owned(db, actor, key)
+    rows = recheck(db, actor, run, departments)
+    left = rows[0]
+    intent = run.intent
+    answer = dict(id=run.id, revision=run.revision, intent=intent, period=run.period.isoformat(),
+                  rightPeriod=run.right_period.isoformat(), tool=TOOLS[intent][0], label=TOOLS[intent][1],
+                  state="ready", evidence=[], choices=[], dimensions=[], notes=[], related=[],
+                  expiresAt=run.expires_at.isoformat() + "Z", sqlExecuted=False)
+    if len(rows) > 1 and intent != "compare":
+        answer.update(state="clarify", summary="找到多个适用表项，请先确认报表和适用范围。",
+                      choices=[{k: r[k] for k in ("itemId", "reportCode", "itemCode", "reportName",
+                                                  "geography", "name", "version")} for r in rows])
+        return answer
+    if intent == "compare":
+        pair = report_service.compare(db, actor, left["itemId"], rows[1]["itemId"],
+                                      run.period, run.right_period, department_ids=departments)
+        if [pair[k]["versionId"] for k in ("left", "right")] != [r["versionId"] for r in rows]:
+            raise HTTPException(409, "依据已更新，请重新比较。")
+        answer["dimensions"] = pair["dimensions"]
+        answer["comparable"] = pair["comparable"]
+        changes = [d["label"] for d in pair["dimensions"] if d["status"] != "same"]
+        summary = "两项在已核对的维度上可比。" if pair["comparable"] else "两项不能直接合并或替代。"
+        if changes:
+            answer["notes"].append("差异或待核维度包括" + "、".join(changes))
+    elif intent == "source":
+        summary = left["sourceTitle"] + " · " + left["sourceClause"]
+    elif intent == "join":
+        summary = left["joinContract"] or "缺少核准的关联条件，停止推荐。"
+        answer["notes"].append("检查关联键、方向、粒度及一对多放大风险。血缘本身不能授权关联。")
+    elif intent == "reconcile":
+        summary = left["reconciliation"] or "尚未发布勾稽条件，需业务人员补充。"
+        answer["notes"].append("仅列示规则，未核验任何实际报送值。")
+    elif intent == "impact":
+        page = report_service.search(db, actor, run.period, dataset_id=left["datasetId"], limit=50,
+                                     department_ids=departments)
+        answer["related"] = [{k: row[k] for k in ("itemId", "reportCode", "position", "name", "columnName")}
+                             for row in page["data"] if row["departmentId"] in departments]
+        summary = f"当前授权内共 {page['total']} 项引用同一张表，含当前项，最多展示 50 项。"
+    elif intent == "mapping":
+        summary = f"按{left['grain']}使用 {left['tableName']}.{left['columnName']}，地区按{left['geography']}。"
+        answer["notes"] = [left["aggregation"], left["filters"] or "未注明过滤条件，请先复核。"]
+    elif intent == "gaps":
+        missing = [label for key, label in (("sourceClause", "制度条款"), ("joinContract", "关联条件"),
+                   ("reconciliation", "勾稽规则"), ("nullPolicy", "空值规则"), ("filters", "过滤条件"))
+                   if not left.get(key)]
+        summary = "待补充或确认不适用的内容包括" + "、".join(missing) if missing else "已配置被检查的五类信息。"
+    else:
+        summary = f"{left['name']}按{left['geography']}归属，统计粒度为{left['grain']}，单位为{left['unit']}。"
+        answer["notes"] = [left["definition"], left["aggregation"]]
+    answer["summary"] = summary
+    answer["evidence"] = [{k: row.get(k) for k in FIELDS} for row in rows]
+    return answer
+
+
+def ask(db, actor, body):
+    tenant, departments = scope(db, actor)
+    fingerprint = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
+    request_key = str(body.requestKey)
+    stmt = select(GuidanceRun).where(GuidanceRun.user_id == actor.id, GuidanceRun.request_key == request_key)
+    run = db.scalar(stmt)
+    if not run:
+        intent = plan(body)
+        refs = _references(db, actor, body, departments, intent)
+        now = auth_sessions.now()
+        run = GuidanceRun(id=str(uuid4()), tenant_id=tenant, user_id=actor.id, intent=intent,
+                          period=body.period, right_period=body.rightPeriod or body.period,
+                          request_key=request_key, fingerprint=fingerprint, references_json=json.dumps(refs),
+                          created_at=now, expires_at=now + timedelta(hours=24))
+        db.add(run)
+        db.add(AuditLog(user_id=actor.id, action="GUIDANCE_ASK", target_type="GUIDANCE", target_id=run.id))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            run = db.scalar(stmt)
+    if not run or run.fingerprint != fingerprint or run.tenant_id != tenant:
+        raise HTTPException(409, "请求标识已复用，请重新发起。")
+    return render(db, actor, run.id)
+
+
+def decide(db, actor, key, body):
+    run, departments = owned(db, actor, key)
+    if run.decision_key == str(body.requestKey) and run.selected == body.itemId:
+        return render(db, actor, key)
+    rows = recheck(db, actor, run, departments)
+    if (run.intent == "compare" or run.selected or run.revision != body.revision or len(rows) < 2
+            or body.itemId not in {r["itemId"] for r in rows}):
+        raise HTTPException(409, "候选或版本不匹配，请刷新。")
+    count = db.execute(update(GuidanceRun).where(GuidanceRun.id == run.id,
+                        GuidanceRun.user_id == actor.id, GuidanceRun.revision == body.revision,
+                        GuidanceRun.selected.is_(None)).values(
+                        selected=body.itemId, decision_key=str(body.requestKey), revision=body.revision + 1))
+    if count.rowcount != 1:
+        db.rollback()
+        current, _ = owned(db, actor, key)
+        if current.decision_key == str(body.requestKey) and current.selected == body.itemId:
+            return render(db, actor, key)
+        raise HTTPException(409, "该选择已被处理。")
+    db.add(AuditLog(user_id=actor.id, action="GUIDANCE_DECISION", target_type="GUIDANCE", target_id=key))
+    db.commit()
+    return render(db, actor, key)
