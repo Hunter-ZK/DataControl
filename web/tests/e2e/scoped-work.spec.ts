@@ -62,14 +62,47 @@ test('choose a table, clarify fields, review a draft, clear it on revocation', a
   await page.keyboard.press('Escape')
   await click('提交修订')
   await expect(page.getByText('演练表依据')).toBeVisible({timeout:8000})
-  await click('确认已复核')
-  await expect(page.locator('.work .dc-chip')).toHaveText('已复核')
+  await expect(page.getByRole('region',{name:'取数缺项'})).toContainText('度量、日期、单位、过滤、去重、汇总与空值')
+  await click('确认字段定位已复核')
+  await expect(page.locator('.work .dc-chip')).toHaveText('字段定位已复核')
   expect(inputs.map(x => [x.action,x.version,x.fields])).toEqual([
     [undefined,undefined,[]], ['revise',1,['amount']], ['approve',4,undefined],
   ])
   expect(new Set(inputs.map(x=>x.requestKey)).size).toEqual(3)
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{
+    value:{writeText:async(s:string)=>{document.body.dataset.copied=s}},
+  }))
+  await click('复制核对结果')
+  await expect(page.locator('body')).toHaveAttribute('data-copied',/字段定位已复核 · 未执行 SQL[\s\S]*度量、日期、单位、过滤/)
   revoked=true
   await click('刷新')
   await expect(page.getByText(/需要同一部门/)).toBeVisible()
   await expect(page.getByText('演练表依据')).toHaveCount(0)
+})
+
+test('stale task can be cancelled without restoring its fields or evidence', async ({page})=>{
+  const row={id:'old',status:'stale',version:4,kind:'extraction',question:'原任务依据已变化',fields:[],
+    canCancel:true,events:[],updatedAt:'2026-09-30T12:00:00Z',error:'依据变化',result:null}
+  await page.route('**/api/v1/**',route=>{
+    const req=route.request()
+    const path=new URL(req.url()).pathname
+    const ok=(data:unknown)=>route.fulfill({json:{code:'OK',data}})
+    if(path.endsWith('/auth/me'))return ok({role:'SCOPED',scopedPilot:true,mustChangePassword:false})
+    if(path.endsWith('/guidance/status'))return ok({work:true,available:false})
+    if(path.endsWith('/work'))return ok([row])
+    if(path.endsWith('/work/old/decisions')){
+      expect(req.postDataJSON()).toMatchObject({action:'cancel',version:4})
+      Object.assign(row,{canCancel:false,status:'cancelled',version:5,error:null})
+      return ok(row)
+    }
+    if(path.endsWith('/work/old'))return ok(row)
+    return ok([])
+  })
+  await page.goto('/scoped/agent')
+  await page.getByRole('button',{name:/原任务依据已变化/}).click()
+  const cancel=page.getByRole('button',{name:'取消任务'})
+  await cancel.click()
+  await expect(page.locator('.work .dc-chip')).toHaveText('已取消')
+  await expect(cancel).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'复制核对结果'})).toHaveCount(0)
 })

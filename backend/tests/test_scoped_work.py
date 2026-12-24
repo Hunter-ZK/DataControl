@@ -301,3 +301,77 @@ def test_isolated_worker_processes_resume_persisted_jobs(setup):
         row = ok(client.get(URL + "/" + key_id))
         assert [event["status"] for event in row["events"]] == ["queued", "running", "awaiting_review"]
         assert row["attempt"] == 1 and row["result"]["sqlExecuted"] is False
+
+
+def test_eight_withdrawn_reviews_free_quota_and_allow_idempotent_cancel(setup):
+    client, peer, _, factory = setup
+    with factory() as db:
+        item = seed_report_demo(db, "t", "d", "target", "region", "customer_id", 1, 2, 3)["monthly"]
+        db.commit()
+    for _ in range(8):
+        job = ok(client.post(URL, json=body(itemId=item, period="2026-09-30", fields=["region"])))
+        assert work.run_once(factory) == "awaiting_review"
+    assert client.post(URL, json=body()).status_code == 429
+    with factory() as db:
+        version = db.scalar(select(ReportVersion).where(ReportVersion.item_id == item, ReportVersion.version == 1))
+        version.status, version.withdrawn_at = "WITHDRAWN", auth_sessions.now()
+        db.commit()
+    assert all(t["status"] == "stale" for t in ok(client.get(URL)))
+    # No worker sweep runs between the withdrawal and admission.
+    assert ok(client.post(URL, json=body()))["status"] == "queued"
+    with factory() as db:
+        assert db.scalar(select(func.count()).select_from(WorkItem).where(WorkItem.status == "stale")) == 8
+    task = ok(client.get(URL + "/" + job["id"]))
+    assert task["canCancel"] and not task["result"] and not task["fields"]
+    assert change(peer, task, "cancel").status_code == 404
+    cancelled = ok(change(client, task, "cancel"))
+    assert cancelled["status"] == "cancelled" and not cancelled["canCancel"]
+    assert ok(change(client, task, "cancel")) == cancelled
+    assert not cancelled["result"] and not cancelled["fields"]
+    assert change(client, cancelled, "retry").status_code == 409
+
+
+def test_sweep_under_changed_grants_fences_leases_without_touching_other_owners(setup, monkeypatch):
+    client, peer, _, factory = setup
+    first = ok(client.post(URL, json=body()))
+    with factory() as db:
+        lease = work.claim(db)
+        assert lease.task_id == first["id"]
+        db.delete(db.get(RoleBinding, "AGENT1"))
+        db.commit()
+    assert client.get(URL).status_code == 403
+    monkeypatch.setattr(work, "MAX_TENANT", 1)
+    second = ok(peer.post(URL, json=body()))
+    assert second["status"] == "queued"
+    with factory() as db:
+        assert db.get(WorkItem, first["id"]).status == "stale"
+        with pytest.raises(HTTPException) as rejected:
+            work.finish(db, lease, work_analysis.analyze(lease.plan, lease.source))
+        assert rejected.value.status_code == 409
+    assert work.run_once(factory) == "awaiting_review"
+    with factory() as db:
+        assert work.sweep(db) == 0
+        db.get(Column, "field0").cn_name = "新地区"
+        db.commit()
+        assert work.sweep(db) == 1
+        assert work.sweep(db) == 0
+    assert not ok(peer.get(URL + "/" + second["id"]))["result"]
+
+
+def test_field_review_has_seven_explicit_gaps_even_after_approval(setup):
+    client, _, _, factory = setup
+    with factory() as db:
+        item = seed_report_demo(db, "t", "d", "target", "region", "customer_id", 1, 2, 3)["monthly"]
+        db.commit()
+    job = ok(client.post(URL, json=body(fields=["region"], itemId=item, period="2026-09-30")))
+    assert work.run_once(factory) == "awaiting_review"
+    review = ok(client.get(URL + "/" + job["id"]))
+    final = ok(change(client, review, "approve"))
+    assert "字段定位已复核" in final["events"][-1]["message"]
+    for row in [review, final]:
+        result = row["result"]
+        assert result["sqlExecuted"] is False and result["reviewScope"] == "fields_only"
+        checks = result["reviewChecklist"]
+        assert [c["label"] for c in checks] == ["度量", "日期", "单位", "过滤", "去重", "汇总", "空值"]
+        assert all(c["gap"] for c in checks) and checks[1]["reference"] == "2026-09-30"
+        assert checks[2]["reference"] == "万元"

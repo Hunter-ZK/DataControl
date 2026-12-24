@@ -79,7 +79,9 @@
               <h3 :class="{focus: answer.focus==='summary'}">{{answer.summary}}</h3>
               <div v-if="answer.state==='clarify'" class="clarify">
                 <button v-for="choice in answer.choices" :key="choice.itemId" :disabled="busy" @click="choose(choice.itemId)">
-                  <FileText :size="17"/>{{choice.reportCode}} · {{choice.reportName}} · {{choice.geography}} · v{{choice.version}}
+                  <FileText :size="17"/><span>{{choice.reportCode}} · {{choice.reportName}} · {{choice.geography}} · v{{choice.version}}
+                    <small>{{choice.name}} · {{choice.position}} · {{applicable(choice)}}</small>
+                  </span>
                   <ArrowUpRight :size="16"/>
                 </button>
               </div>
@@ -99,13 +101,14 @@
                 <div :class="{focus:answer.focus==='evidence'}">
                   <section v-for="(e,i) in answer.evidence" :key="i" class="evidence">
                     <strong><FileCheck2 :size="17"/>{{e.reportCode}} · {{e.itemCode}} · {{e.name}} · v{{e.version}}</strong>
+                    <p>{{applicable(e)}}</p>
                     <p>{{e.sourceTitle}}　{{e.sourceClause}}</p>
                     <p class="mapping">{{e.tableName}}.{{e.columnName}} · {{e.geography}} · {{e.unit}}</p>
                     <small>{{e.citation}}</small>
                     <div class="actions">
                       <button :disabled="busy" @click="bind(e,i)"><MessageSquarePlus :size="15"/>继续核对这一项</button>
                       <button v-if="status.work && WorkPanel && binding" class="primary" :disabled="busy" @click="work=true">
-                        <PanelsTopLeft :size="15"/>起草取数方案
+                        <PanelsTopLeft :size="15"/>起草字段定位草案
                       </button>
                     </div>
                   </section>
@@ -250,10 +253,22 @@ async function ask(){
   })
   if(!answer.value)submitted.value=''
 }
+function applicable(row:Report){
+  return '口径适用期 ' + row.validFrom + (row.validTo ? ' 至 ' + row.validTo + ' 前' : ' 起')
+}
 function choose(itemId:string){
   const row=answer.value!
-  return update(async()=> (await http.post(root+'/'+row.id+'/decisions',
-    {requestKey:crypto.randomUUID(),revision:row.revision,itemId})).data.data)
+  const data={requestKey:crypto.randomUUID(),revision:row.revision,itemId}
+  const decide=async()=> (await http.post(root+'/'+row.id+'/decisions',data)).data.data
+  return update(async()=>{
+    try {return await decide()}
+    catch(e){
+      // The decision may already be committed. Repeat exactly once with the same
+      // key and version. A different selection or revoked evidence still fails.
+      if(!isAxiosError(e) || (e.response && ![502,503,504].includes(e.response.status))) throw e
+      return decide()
+    }
+  })
 }
 function replay(id:string){
   reset()
@@ -358,6 +373,7 @@ nav [aria-pressed=true]{background:white;border-color:#c4d6f3;color:var(--dc-pri
 .clarify{display:grid;gap:9px}
 .clarify button{justify-content:flex-start;text-align:left}
 .clarify button svg:last-child{margin-left:auto}
+.clarify small{display:block;margin-top:4px;color:#526b8c;font-weight:500}
 .clarify button,.actions button:not(.primary){border:1px solid #c7daf5;padding:9px 12px}
 .dc-table{min-width:475px}
 .dc-table td,.dc-table th{font-size:13px;padding:9px 12px}

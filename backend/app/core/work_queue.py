@@ -113,7 +113,7 @@ def _asset(db, uid, identity, dataset_id, dept=None):
 
 
 def _source(db, uid, identity, dataset_id, dept, plan, cache=None):
-    key = (dataset_id, dept, plan.get("itemId"), plan.get("period"))
+    key = (uid, identity[0], dataset_id, dept, plan.get("itemId"), plan.get("period"))
     if cache is not None and key in cache:
         return cache[key]
     tid = identity[0]
@@ -198,14 +198,39 @@ def _move(db, row, status, message, *, decision=None, live=False, **changes):
     _emit(db, row, message, decision)
 
 
+def _release_stale(db, candidates, *, cutoff=None):
+    """Run only under the writer lock. Stale leases lose their fence atomically.
+
+    Validate with the task owner's live scope, not the actor submitting a new
+    task. Cache metadata only within one transition and one tenant/owner.
+    """
+    released = 0
+    cache = {}
+    for row in db.scalars(candidates.order_by(Work.id).limit(MAX_GLOBAL)
+                          .execution_options(populate_existing=True)).all():
+        expired = (cutoff is not None and row.status in ("awaiting_review", "awaiting_input")
+                   and row.updated_at < cutoff)
+        if expired or _worker_snapshot(db, row, cache=cache) is None:
+            message = "已等待七天，继续时须复核当前依据。" if expired else CHANGED
+            _move(db, row, "stale", message, error=CHANGED)
+            released += 1
+    return released
+
+
 def _admit(db, uid, tid, except_id=None):
-    active = select(func.count()).select_from(Work).where(Work.status.in_(ACTIVE))
+    active = select(Work).where(Work.status.in_(ACTIVE))
     if except_id:
         active = active.where(Work.id != except_id)
-    if (db.scalar(active.where(Work.user_id == uid)) >= MAX_USER or
-            db.scalar(active.where(Work.tenant_id == tid)) >= MAX_TENANT or db.scalar(active) >= MAX_GLOBAL):
-        raise HTTPException(429, "待处理任务已达上限，请先处理或取消已有任务。",
-                            headers={"Retry-After": "30"})
+    # Keep the common path to three counts. Only a saturated bucket pays for
+    # immediate revalidation, even when the periodic worker is offline.
+    for bucket, cap in ((active.where(Work.user_id == uid), MAX_USER),
+                        (active.where(Work.tenant_id == tid), MAX_TENANT), (active, MAX_GLOBAL)):
+        count = bucket.with_only_columns(func.count(Work.id))
+        if db.scalar(count) >= cap:
+            _release_stale(db, bucket)
+            if db.scalar(count) >= cap:
+                raise HTTPException(429, "待处理任务已达上限，请先处理或取消已有任务。",
+                                    headers={"Retry-After": "30"})
 
 
 def _validated(plan, source):
@@ -235,10 +260,13 @@ def _artifact(db, row):
 
 
 def _view(db, row, identity, *, detail=True, after=0, cache=None):
-    stale = row.status == "stale" or _snapshot(db, row, identity, cache) is None
+    hidden = row.status == "stale" or (row.status == "cancelled" and row.error == CHANGED)
+    source = None if hidden else _snapshot(db, row, identity, cache)
+    stale = source is None
     status = "stale" if stale and row.status != "cancelled" else row.status
     data = {"id": row.id, "kind": row.kind, "datasetId": row.dataset_id,
             "question": row.question if not stale else "原任务依据已变化", "status": status,
+            "canCancel": row.status in ACTIVE or row.status == "stale",
             "version": row.version, "revision": row.revision, "attempt": row.attempt,
             "updatedAt": row.updated_at.isoformat() + "Z"}
     if detail:
@@ -247,10 +275,12 @@ def _view(db, row, identity, *, detail=True, after=0, cache=None):
         plan = {} if stale else json.loads(row.plan)
         data.update(fields=plan.get("fields", []), itemId=plan.get("itemId"), period=plan.get("period"),
                     sqlBefore=plan.get("sqlBefore"), sqlAfter=plan.get("sqlAfter"),
-                    error=CHANGED if stale else row.error,
+                    error=None if status == "cancelled" else CHANGED if stale else row.error,
                     events=[{"seq": e.seq, "status": e.status, "message": e.message,
                              "at": e.at.isoformat() + "Z"} for e in events],
                     result=_artifact(db, row) if status in {"awaiting_review", "completed"} else None)
+        if data["result"] and row.kind == "extraction":
+            data["result"].update(reviewScope="fields_only", reviewChecklist=work_analysis.review_scope(source))
     return data
 
 
@@ -317,16 +347,22 @@ def decide(db, user, task_id, body):
         value = _view(db, row, identity)
         db.commit()
         return value
+    if body["action"] == "cancel" and row.status == "cancelled" and row.version in (
+            body["version"], body["version"] + 1):
+        value = _view(db, row, identity)
+        db.commit()
+        return value
     if row.version != body["version"]:
         raise HTTPException(409, "任务已变化，请刷新后再操作。")
     action = body["action"]
     current = _snapshot(db, row, identity)
     stale = row.status == "stale" or current is None
-    if action == "cancel" and row.status in ACTIVE:
-        _move(db, row, "cancelled", "本人取消了任务。", decision=body)
+    if action == "cancel" and (row.status in ACTIVE or row.status == "stale"):
+        _move(db, row, "cancelled", "本人取消了任务。", decision=body, error=CHANGED if stale else None)
     elif action == "approve" and row.status == "awaiting_review" and not stale:
         _artifact(db, row)
-        _move(db, row, "completed", "已完成本人复核，未发布或执行。", decision=body)
+        message = "字段定位已复核" if row.kind == "extraction" else "SQL 结构差异已复核"
+        _move(db, row, "completed", message + "，未发布或执行。", decision=body)
     elif (row.status != "cancelled" and
           ((action == "retry" and (stale or row.status == "failed")) or
            (action == "revise" and (stale or row.status in {"awaiting_input", "awaiting_review", "failed"})))):
@@ -354,12 +390,12 @@ def decide(db, user, task_id, body):
     return value
 
 
-def _worker_snapshot(db, row):
+def _worker_snapshot(db, row, *, cache=None):
     try:
         identity = _identity(db, row.user_id, tenant=row.tenant_id, lock=True)
         if row.department_id not in identity[1]:
             return None
-        return _snapshot(db, row, identity)
+        return _snapshot(db, row, identity, cache)
     except HTTPException as exc:
         if exc.status_code in (403, 404):
             return None
@@ -378,8 +414,10 @@ def claim(db, *, lease_seconds=LEASE_SECONDS):
     _serialize_writers(db)
     stamp = _now(db)
     if db.scalar(_live_count(stamp)) >= MAX_RUNNING:
-        db.rollback()
-        return None
+        _release_stale(db, select(Work).where(Work.status == "running", Work.lease_until > stamp))
+        if db.scalar(_live_count(stamp)) >= MAX_RUNNING:
+            db.commit()
+            return None
     other = aliased(Work)
     owner_running = (select(func.count()).select_from(other)
                      .where(other.status == "running", other.lease_until > stamp,
@@ -454,12 +492,9 @@ def sweep(db):
     """Release idle review quotas without deleting decisions or submitted work."""
     _serialize_writers(db)
     cutoff = _now(db) - timedelta(days=7)
-    rows = db.scalars(select(Work).where(Work.status.in_(("awaiting_review", "awaiting_input")),
-                                        Work.updated_at < cutoff).order_by(Work.id).limit(20)).all()
-    for row in rows:
-        _move(db, row, "stale", "已等待七天，继续时须复核当前依据。", error=CHANGED)
+    released = _release_stale(db, select(Work).where(Work.status.in_(ACTIVE)), cutoff=cutoff)
     db.commit()
-    return len(rows)
+    return released
 
 
 def run_once(factory):

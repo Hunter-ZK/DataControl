@@ -9,6 +9,7 @@ export interface WorkSummary {
   question: string
   kind: WorkKind
   status: WorkState
+  canCancel?: boolean
   updatedAt: string
   revision: number
   version: number
@@ -24,6 +25,8 @@ export interface WorkDetail extends WorkSummary {
   events: { seq: number; status: WorkState; at: string; message: string }[]
   result: null | {
     summary: string
+    reviewScope?: "fields_only"
+    reviewChecklist?: {label: string; gap: string; reference: string}[]
     sqlExecuted: false
     evidence: string[]
     steps: string[]

@@ -111,7 +111,7 @@ def validate(plan, source):
                 raise PlanError("两段 SQL 均须包含表项的实现字段。")
     else:
         if plan.get("sqlBefore") or plan.get("sqlAfter"):
-            raise PlanError("取数方案只接受字段选择。")
+            raise PlanError("字段定位只接受字段选择。")
         allowed = {c["field"] for c in source["columns"]}
         if len(set(fields)) != len(fields) or not set(fields).issubset(allowed):
             raise PlanError("字段重复或与授权字典不一致。")
@@ -123,6 +123,25 @@ def _quoted(name):
     if not re.fullmatch(r"[\w$]+", name):
         raise PlanError("字段名或表名格式超出本阶段支持范围。")
     return exp.to_identifier(name, quoted=True).sql(dialect="hive")
+
+
+def review_scope(source):
+    """A field projection never binds the business conditions of an extraction.
+
+    Compute after checking the live source, including for pre-upgrade artifacts.
+    Report hints describe the published contract, not a verified implementation.
+    """
+    report = source.get("report", {})
+    items = (
+        ("度量", "尚未绑定度量表达式", ""),
+        ("日期", "未设置统计日筛选", report.get("period")),
+        ("单位", "未核对换算规则", report.get("unit")),
+        ("过滤", "未应用筛选条件", report.get("filters")),
+        ("去重", "未指定业务主键与去重顺序", ""),
+        ("汇总", "未设置分组和聚合", report.get("aggregation")),
+        ("空值", "未设置缺报与空值规则", report.get("nullPolicy")),
+    )
+    return [{"label": label, "gap": gap, "reference": reference or ""} for label, gap, reference in items]
 
 
 def analyze(plan, source):
@@ -158,13 +177,13 @@ def analyze(plan, source):
         sql = ("SELECT " + ", ".join(_quoted(f) for f in fields)
                + " FROM " + ".".join(_quoted(p) for p in source["table"].split(".")))
         _review(sql, source)
-        result["summary"] = f"已核对 {len(fields)} 个字段。以下为单表投影草案，尚未确定过滤和汇总条件。"
+        result["summary"] = f"已定位 {len(fields)} 个字段。单表投影仅用于字段核对，尚不具备取数条件。"
         result["sql"] = sql
         result["steps"] = [
             "确认本期使用的表、制度依据和统计粒度。",
             "逐项核对字段映射、类型、单位、空值及代码含义。",
-            "本草案不自动推断时间范围、关联条件或去重规则。提交复核前须逐项确认。",
-            "如需变更字段，选择修订并重新生成。确认草案仅记录本人复核，不发布或执行。",
+            "时间范围、关联条件和去重规则尚未应用，需另行确定。",
+            "如需变更字段，选择修订并重新生成。仅记录本人对字段定位的复核，不发布或执行。",
         ]
     if source.get("report"):
         result["steps"] += [

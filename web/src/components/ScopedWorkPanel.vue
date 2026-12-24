@@ -20,7 +20,7 @@
           :aria-current="entry.id===task?.id ? 'true' : undefined" @click="open(entry.id)">
           <strong :title="entry.question"><component :is="entry.kind==='sql_diff' ? Code2 : FileText" :size="16"/>
             <span>{{entry.question}}</span></strong>
-          <span class="job-status" :data-state="entry.status"><i/>{{ states[entry.status] }}<time :datetime="entry.updatedAt">{{ shortDate(entry.updatedAt) }}</time></span>
+          <span class="job-status" :data-state="entry.status"><i/>{{ stateLabel(entry.kind,entry.status) }}<time :datetime="entry.updatedAt">{{ shortDate(entry.updatedAt) }}</time></span>
         </button>
         <footer v-if="offset || items.length>10">
           <el-button size="small" :disabled="busy || !offset" @click="history(offset-10)">上一页</el-button>
@@ -32,7 +32,7 @@
           <span class="dc-eyebrow">DELIVERABLE WORKSPACE</span>
           <header>
             <h3>{{ task.question }}</h3>
-            <span class="dc-chip" role="status" :data-state="task.status">{{ states[task.status] }}</span>
+            <span class="dc-chip" role="status" :data-state="task.status">{{ stateLabel(task.kind,task.status) }}</span>
           </header>
           <div class="work-meta">
             <span><component :is="task.kind==='sql_diff' ? Code2 : FileText" :size="15"/>{{ kinds[task.kind] }}</span>
@@ -43,8 +43,21 @@
           <p v-if="task.error" class="warning">{{ task.error }}</p>
           <p v-if="active" role="status">执行器会在后台领取任务，进度自动更新。离开后可从历史任务继续。</p>
           <template v-if="task.result && !editing">
-            <h4><FileCheck2 :size="17"/>核对结论</h4>
+            <header>
+              <h4><FileCheck2 :size="17"/>核对结论</h4>
+              <el-button link type="primary" :disabled="busy" @click="copyResult">复制核对结果</el-button>
+            </header>
+            <small v-if="copyNotice" role="status">{{copyNotice}}</small>
             <p class="summary">{{ task.result.summary }}</p>
+            <section v-if="task.kind==='extraction'" class="review-scope" aria-label="取数缺项">
+              <strong>仅复核字段定位 · 以下条件均待核对</strong>
+              <dl v-if="task.result.reviewChecklist?.length">
+                <div v-for="item in task.result.reviewChecklist" :key="item.label">
+                  <dt>{{item.label}}</dt><dd>{{item.gap}}<small v-if="item.reference">口径参考 · {{item.reference}}</small></dd>
+                </div>
+              </dl>
+              <p v-else>度量、日期、单位、过滤、去重、汇总与空值规则均未落实。</p>
+            </section>
             <div v-if="task.result.sql" class="sql-card">
               <header><strong><Code2 :size="17"/>SQL 草案</strong><small>仅供复核 · 未执行</small></header>
               <pre>{{ task.result.sql }}</pre>
@@ -127,21 +140,21 @@
           <footer>
             <template v-if="!editing">
               <el-button v-if="task.status==='awaiting_review'" type="primary" :disabled="busy"
-                @click="save('approve')">确认已复核</el-button>
+                @click="save('approve')">{{ task.kind==='extraction' ? '确认字段定位已复核' : '确认 SQL 结构差异已复核' }}</el-button>
               <el-button v-if="['failed','awaiting_review','stale','awaiting_input'].includes(task.status)"
                 :disabled="busy" @click="edit">修订输入</el-button>
               <el-button v-if="['failed','stale'].includes(task.status)" :disabled="busy" @click="save('retry')">
                 按最新依据重试
               </el-button>
             </template>
-            <el-button v-if="active || ['awaiting_review','awaiting_input'].includes(task.status)"
+            <el-button v-if="task.canCancel ?? (active || ['awaiting_review','awaiting_input'].includes(task.status))"
               type="danger" plain :disabled="busy" @click="save('cancel')">取消任务</el-button>
           </footer>
           <h4><History :size="17"/>任务记录</h4>
           <ol class="timeline">
             <li v-for="event in task.events" :key="event.seq" :data-state="event.status">
               <time :datetime="event.at">{{ format(event.at) }}</time>
-              <b>{{ states[event.status] }}</b>{{ event.message }}
+              <b>{{ stateLabel(task.kind,event.status) }}</b>{{ event.message }}
             </li>
           </ol>
         </template>
@@ -159,11 +172,16 @@ import { scopedAssetApi, type ScopedDatasetDetail, type ScopedDataset } from '@/
 import { workApi, type WorkAction, type WorkDetail, type WorkSummary, type WorkKind, type WorkState } from '@/api/scopedWork'
 
 const props = defineProps<{ datasetId?: string; columnName?: string; itemId?: string; period?: string }>()
-const kinds: Record<WorkKind, string> = { extraction: '取数方案', sql_diff: 'SQL 差异诊断' }
+const kinds: Record<WorkKind, string> = { extraction: '字段定位', sql_diff: 'SQL 差异诊断' }
 const states: Record<WorkState, string> = {
   queued: '排队中', running: '核对中', awaiting_input: '待补充', awaiting_review: '待本人复核',
   completed: '已复核', failed: '失败', cancelled: '已取消', stale: '需重新核对',
 }
+function stateLabel(kind:WorkKind,status:WorkState){
+  if(status==='completed')return kind==='extraction' ? '字段定位已复核' : 'SQL 结构差异已复核'
+  return states[status]
+}
+const copyNotice=ref('')
 const items = ref<WorkSummary[]>([])
 const task = ref<WorkDetail>()
 const asset = ref<ScopedDatasetDetail>()
@@ -195,6 +213,7 @@ let previous: { body: string; key: string } | undefined
 
 function reset() {
   ++query
+  copyNotice.value=''
   task.value = asset.value = undefined
   options.value = []
   fields.value = []
@@ -318,10 +337,11 @@ function createView() {
     if (ticket!==generation) return
     linked.value = !!(props.itemId && props.period)
     if (props.columnName) fields.value = [props.columnName]
-    if (linked.value) question.value = props.period + ' ' + (asset.value?.bizName || '表项') + '取数方案'
+    if (linked.value) question.value = props.period + ' ' + (asset.value?.bizName || '表项') + '字段定位'
   })
 }
 function show(row: WorkDetail) {
+  copyNotice.value=''
   task.value = row
   editing.value = false
   linked.value = false
@@ -359,6 +379,38 @@ function key(body: unknown) {
   const content = JSON.stringify(body)
   if (!previous || previous.body!==content) previous = { body: content, key: crypto.randomUUID() }
   return previous.key
+}
+function copyResult(){
+  const prior=task.value
+  if(!prior?.result)return
+  return run(async ticket=>{
+    // Never copy a cached proposal. Recheck its live permissions, version and evidence first.
+    const current=await workApi.detail(prior.id)
+    if(ticket!==generation)return
+    show(current)
+    if(!current.result || current.version!==prior.version || current.status!==prior.status){
+      error.value='记录或依据已变化，未复制。请重新核对。'
+      return
+    }
+    const result=current.result
+    const lines=[kinds[current.kind]+' · '+stateLabel(current.kind,current.status)+' · 未执行 SQL',
+      result.summary, ...result.mappings.map(f=>f.field+' · '+f.name)]
+    if(current.kind==='extraction'){
+      lines.push('仅核对字段定位，不具备取数条件。')
+      if(result.reviewChecklist?.length) lines.push(...result.reviewChecklist.map(c=>c.label+' · '+c.gap+
+        (c.reference?' · 口径参考 '+c.reference:'')))
+      else lines.push('度量、日期、单位、过滤、去重、汇总与空值规则均未落实。')
+    }
+    for(const d of result.differences)lines.push(d.stage+' · '+d.before+' → '+d.after)
+    if(result.sql)lines.push('单表投影草案 · 未执行',result.sql)
+    lines.push(...result.evidence)
+    try{
+      await navigator.clipboard.writeText(lines.join('\n'))
+      if(ticket===generation)copyNotice.value='已复制带复核范围的结果。'
+    }catch{
+      if(ticket===generation)copyNotice.value='浏览器未允许复制，请手动选择核对内容。'
+    }
+  })
 }
 function save(action?: WorkAction) {
   return run(async ticket => {
@@ -445,6 +497,12 @@ form :deep(.el-input__wrapper),form :deep(.el-select__wrapper),form :deep(.el-te
 form :deep(.el-textarea__inner){padding:12px 15px;font-family:var(--dc-mono)}
 footer :deep(.el-button){border-radius:8px;padding:0 16px;min-height:36px}
 label{display:block;margin:19px 0 7px;font-size:14px;font-weight:650}
+.review-scope{margin-top:12px;padding:12px 16px;color:#744705;background:#fff8e9;border-radius:10px;font-size:13px}
+.review-scope dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px 15px;margin:10px 0 0}
+.review-scope dl div{display:flex;gap:9px}
+.review-scope dt{font-weight:650;flex:none}
+.review-scope dd,.review-scope small{margin:0}
+.review-scope small{font-size:12px}
 .sql-card{margin-top:16px;background:#152d51;color:#ebf5ff;border-radius:11px;overflow:hidden}
 .sql-card header{padding:9px 15px;background:#203e68;font-size:13px}
 .sql-card small{margin:0;color:#c3d8fa}
