@@ -17,6 +17,13 @@ export type Section = keyof typeof sections
 export interface NavigationRequest extends WorkspaceRequest {
   catalog?: string
   assetId?: string
+  fieldId?: string
+  detailTab?: string
+  returnTo?: 'results'|'table'|'profile'|'reports'|'home'
+  listOffset?: number
+  listLayer?: string
+  listCompact?: boolean
+  listFocus?: string
   runId?: string
 }
 

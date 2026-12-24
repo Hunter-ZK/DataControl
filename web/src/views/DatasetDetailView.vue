@@ -1,6 +1,6 @@
 <template>
   <div class="dc-page"><div class="dc-container">
-    <button class="dc-back" @click="scoped ? emit('back') : router.back()"><ArrowLeft :size="16"/>{{scoped?'返回检索结果':'返回资产列表'}}</button>
+    <button class="dc-back" @click="scoped ? emit('back') : router.back()"><ArrowLeft :size="16"/>{{scoped?(backLabel||'返回检索结果'):'返回资产列表'}}</button>
     <slot name="context"/>
     <section v-if="data" class="detail-head dc-card">
       <div class="head-main"><div class="head-tags"><AssetIcon type="TABLE" :size="18"/><span class="dc-chip">{{data.layerCode}}</span><span class="status"><CircleCheck v-if="data.status==='ONLINE'" :size="13"/><Clock3 v-else :size="13"/>{{data.status==='ONLINE'?'在用':data.status}}</span></div><h1>{{data.bizName}}</h1><code class="dc-tech">{{data.tableName}}</code><p>{{data.catalogCode}} · {{data.assetId}}</p></div>
@@ -42,8 +42,8 @@
     </div>
     <ScopedTableAssistant v-if="scoped && consulting && access.available && !readOnly" :row="scoped" :field="askField" :period="period"
       @close="consulting=false" @run="id=>emit('run',id)" @unavailable="consulting=false;validate?.()"/>
-    <el-drawer v-if="scoped" v-model="columnOpen" :size="'min(550px,96vw)'" append-to-body title="字段详情">
-      <section v-if="column" class="field-profile">
+    <el-drawer v-if="scoped" v-model="columnOpen" @close="columnOpen=false" :size="'min(550px,96vw)'" append-to-body title="字段详情">
+      <section v-if="column && columnOpen" class="field-profile">
         <span class="dc-eyebrow">{{scoped.tableName}}</span>
         <h2>{{column.cnName||column.columnName}}</h2><code>{{column.columnName}}</code>
         <p>{{column.bizDefinition||column.description||'暂无业务定义。'}}</p>
@@ -127,8 +127,8 @@ function moveTab(event:KeyboardEvent,index:number){
   void nextTick(()=>document.getElementById('asset-tab-'+tab.value)?.focus())
 }
 const consulting=ref(false),askField=ref<ScopedColumn>()
-const props=defineProps<{period?:string;scoped?:ScopedDatasetDetail;readOnly?:boolean;validate?:()=>Promise<boolean>;initialField?:string}>()
-const emit=defineEmits<{back:[];run:[id:string];find:[term:string]}>()
+const props=defineProps<{period?:string;scoped?:ScopedDatasetDetail;readOnly?:boolean;validate?:()=>Promise<boolean>;initialField?:string;initialTab?:string;backLabel?:string}>()
+const emit=defineEmits<{back:[];run:[id:string];find:[term:string];state:[tab:string,fieldId?:string]}>()
 const column=ref<ScopedColumn>(),columnOpen=ref(false),naming=ref(false)
 const columnEdges=computed(()=>(props.scoped?.fieldLinks||[]).filter(e=>e.source.id===column.value?.assetId||e.target.id===column.value?.assetId))
 const focusField=ref<string>()
@@ -158,7 +158,7 @@ function namingResult(c:ScopedColumn){
   if(columns.value.filter(x=>x.columnName.toLowerCase()===c.columnName.toLowerCase()).length>1)labels.push('大小写归一后重名')
   return labels.join(' · ')||'通过'
 }
-const route=useRoute(); const router=useRouter(); const data=ref<any|null>(null); const columns=ref<any[]>([]); const tags=ref<any[]>([]); const sqlRows=ref<any[]>([]); const changes=ref<any[]>([]); const tab=ref<string>(validTab(route.query.tab)); const columnKeyword=ref('')
+const route=useRoute(); const router=useRouter(); const data=ref<any|null>(null); const columns=ref<any[]>([]); const tags=ref<any[]>([]); const sqlRows=ref<any[]>([]); const changes=ref<any[]>([]); const tab=ref<string>(validTab(props.scoped?props.initialTab:route.query.tab)); const columnKeyword=ref('')
 const columnsLoaded=ref(false)
 const exportColumns=ref<any[]>([])
 const exportError=ref('')
@@ -203,6 +203,9 @@ async function openPreview(kind:'STANDARD'|'CODE_TABLE',code:string){
 }
 const filteredColumns=computed(()=>{const k=columnKeyword.value.trim().toLowerCase();return k?columns.value.filter(x=>`${x.columnName} ${x.cnName||''} ${x.bizDefinition||''}`.toLowerCase().includes(k)):columns.value})
 function formatTime(v?:string){return v?String(v).replace('T',' ').slice(0,16):'—'}
+watch([tab,columnOpen,column],()=>{
+  if(props.scoped)emit('state',tab.value,columnOpen.value?column.value?.assetId:undefined)
+})
 watch(()=>route.params.id,async(value)=>{
   if(props.scoped){
     const row=props.scoped
@@ -230,7 +233,7 @@ watch(()=>route.params.id,async(value)=>{
     activityApi.recordView(id),
   ])
 },{immediate:true})
-watch(()=>route.query.tab,(value)=>{tab.value=validTab(value)})
+watch(()=>route.query.tab,(value)=>{if(!props.scoped)tab.value=validTab(value)})
 </script>
 
 <style scoped>

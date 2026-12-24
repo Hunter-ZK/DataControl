@@ -15,7 +15,8 @@
     </template>
     <ScopedCatalog v-else-if="page==='assets' || page==='search'" :key="navId" :mode="page"
       :context="request" :initial-query="request.q" :initial-asset="request.assetId" :initial-catalog="request.catalog"
-      @asset="rememberAsset" @navigate="navigate" @unavailable="forget"/>
+      @remember="rememberList" @detail-state="rememberTab" @leave-detail="returnFromDetail"
+      @navigate="navigate" @unavailable="forget"/>
     <template v-else-if="page==='agent'">
       <AgentPanel v-if="AgentPanel" :key="navId" :item-id="request.itemId" :as-of="request.period"
         :run-id="request.runId" :dataset-id="request.datasetId" :context="request" :initial-query="request.q"/>
@@ -67,17 +68,47 @@ const page = computed<Section>(()=>{
   const key=String(route.params.section || '')
   return Object.prototype.hasOwnProperty.call(sections,key) ? key as Section : 'home'
 })
-// Only the navigation key is placed in history. Do not put questions or evidence in URLs.
-const views = new Map<number, NavigationRequest>()
+// Search terms, results, user questions and evidence never enter URLs or history.
+// Persist identifiers only for the active session user. Re-fetch each detail after navigation.
+const views = new Map<string, NavigationRequest>()
 const request=ref<NavigationRequest>({})
-let serial=0
-const navId=ref(0)
+const navId=ref('')
+const newKey=()=>crypto.getRandomValues(new Uint32Array(3)).join('-')
+function rememberList(context:NavigationRequest){
+  views.set(navId.value,{...context})
+}
+function locators(v:NavigationRequest){
+  if(!v.assetId||!user.value?.id)return null
+  return {owner:user.value.id,assetId:v.assetId,detailTab:v.detailTab,fieldId:v.fieldId,
+    period:v.period,asOf:v.asOf,originItemId:v.originItemId,originVersionId:v.originVersionId,
+    datasetId:v.datasetId,returnTo:v.returnTo}
+}
+function rememberTab(tab:string,fieldId?:string){
+  if(!request.value.assetId||window.history.state?.dcNav!==navId.value)return
+  const next={...request.value,detailTab:tab,fieldId}
+  views.set(navId.value,next)
+  window.history.replaceState({...window.history.state,dcDetail:locators(next)},'')
+}
 function forget(){
   views.clear()
+  window.history.replaceState({...window.history.state,dcDetail:null},'')
   request.value={}
 }
-function rememberAsset(assetId:string) {
-  if(navId.value)views.set(navId.value,{...request.value,assetId})
+function returnFromDetail(){
+  if(request.value.returnTo && String(window.history.state?.back||'').startsWith('/scoped')){
+    router.back()
+  }else void navigate(page.value)
+}
+function restoreView(){
+  const state=window.history.state||{}
+  const key=state.dcNav || newKey()
+  if(!state.dcNav)window.history.replaceState({...state,dcNav:key},'')
+  navId.value=key
+  const saved=state.dcDetail
+  const restore=(page.value==='assets'||page.value==='search')&&user.value?.id
+    &&saved?.owner===user.value.id&&typeof saved.assetId==='string'&&saved.assetId.length<=40
+  request.value=views.get(key) || (restore?{...saved}:{})
+  document.title=(request.value.assetId?'数据集详情':sections[page.value].label)+' · DataControl'
 }
 async function navigate(next:Section, context:NavigationRequest={}){
   notice.value=''
@@ -88,17 +119,19 @@ async function navigate(next:Section, context:NavigationRequest={}){
       return
     }
   }
-  const id=++serial
+  const id=newKey()
+  if(context.assetId) {
+    const returnTo=request.value.assetId?'table':page.value==='profile'?'profile':
+      request.value.originItemId||context.originItemId?'reports':page.value==='home'?'home':'results'
+    context={...context,returnTo}
+  }
   views.set(id,{...context})
   if(views.size>64)views.delete(views.keys().next().value!)
-  await router.push({name:'scoped',params:{section:next==='home'?'':next},state:{dcNav:id},force:true})
+  await router.push({name:'scoped',params:{section:next==='home'?'':next},state:{dcNav:id,dcDetail:locators(context)},force:true})
 }
 watch(router.currentRoute, to=>{
   if(to.name!=='scoped')return
-  const key=window.history.state?.dcNav
-  navId.value=Number(key)||0
-  request.value=views.get(key) || {}
-  document.title=sections[page.value].label+' · DataControl'
+  restoreView()
 },{immediate:true})
 function changed(){
   forget()
@@ -115,7 +148,7 @@ function onAccountChange(e:StorageEvent){
 }
 onMounted(async()=>{
   window.addEventListener('storage',onAccountChange)
-  try { user.value=await authApi.me() }
+  try { user.value=await authApi.me(); restoreView() }
   catch { void router.replace('/login') }
 })
 onBeforeUnmount(()=>window.removeEventListener('storage',onAccountChange))

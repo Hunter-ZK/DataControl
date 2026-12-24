@@ -1,6 +1,7 @@
 <template>
   <DatasetDetailView v-if="full && detail" :key="detail.assetId" :scoped="detail" :initial-field="initialField"
-    :validate="validate" :read-only="!!context?.asOf" @back="backToResults" @find="term=>emit('navigate','search',{q:term})"
+    :validate="validate" :read-only="!!context?.asOf" @back="emit('leaveDetail')" :initial-tab="context?.detailTab" :back-label="backLabel"
+    @state="(tab,field)=>emit('detailState',tab,field)" @find="term=>emit('navigate','search',{q:term})"
     :period="context?.period" @run="runId=>emit('navigate','agent',{runId})">
     <template #context>
       <div v-if="context?.period" class="source-context">
@@ -155,7 +156,7 @@
             </div>
             <div v-else class="dataset-table" :class="{cards:searchView && !compact}">
               <div v-for="row in rows" :key="row.assetId" class="dataset-entry">
-              <button class="dataset-row" :class="{selected:row.assetId===activeId}"
+              <button class="dataset-row" :data-asset="row.assetId" :class="{selected:row.assetId===activeId}"
                 :aria-label="row.bizName || row.tableName" :aria-pressed="row.assetId===activeId" @click="openAsset(row.assetId)">
                 <AssetIcon type="TABLE" :size="22"/>
                 <span class="dataset-info">
@@ -163,16 +164,17 @@
                   <code v-if="row.bizName">{{row.tableName}}</code>
                   <small v-if="catalogLabel(row)">{{catalogLabel(row)}}</small>
                   <span v-if="searchView && !compact && row.description" class="definition">{{row.description}}</span>
-                  <span v-if="applied && row.matchedFields?.length" class="matches">
-                    <span v-for="field in row.matchedFields" :key="field.assetId">
-                      <Columns3 :size="13"/><code>{{field.columnName}}</code><span v-if="field.cnName">{{field.cnName}}</span>
-                    </span>
-                  </span>
-                  <small v-else-if="applied && row.matchReason==='table'">匹配表名或业务名称</small>
+                  <small v-if="applied && !row.matchedFields?.length && row.matchReason==='table'">匹配表名或业务名称</small>
                 </span>
                 <span v-if="row.layerCode" class="layer-badge" :data-layer="row.layerCode">{{row.layerCode}}</span>
                 <ChevronRight :size="19" class="row-arrow"/>
               </button>
+              <div v-if="applied && row.matchedFields?.length" class="matches">
+                <button v-for="field in row.matchedFields" :key="field.assetId"
+                  :aria-label="'查看字段 '+field.columnName" @click="openAsset(row.assetId,true,true,field.assetId)">
+                  <Columns3 :size="13"/><code>{{field.columnName}}</code><span v-if="field.cnName">{{field.cnName}}</span>
+                </button>
+              </div>
               <button class="quick-look" :aria-label="'速览 '+(row.bizName || row.tableName)" @click="openAsset(row.assetId,true,false)">速览</button>
               </div>
             </div>
@@ -287,9 +289,13 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   navigate:[page:'assets'|'search'|'reports'|'agent', request:NavigationRequest]
-  asset:[id:string]
+  remember:[context:NavigationRequest]
+  detailState:[tab:string,field?:string]
+  leaveDetail:[]
   unavailable:[]
 }>()
+const backLabel=computed(()=>({profile:'返回个人中心',home:'返回首页',table:'返回上一张表',
+  reports:'返回报送查询',results:'返回检索结果'})[props.context?.returnTo||'results'])
 const searchView = computed(()=>props.mode==='search')
 const catalogs = ref<Catalog[]>([]), layers = ref<Layer[]>([])
 const catalog = ref(''), layer = ref(''), treeKeyword = ref('')
@@ -333,7 +339,7 @@ async function validate(){
     if(id!==detailVersion)return false
     if(latest.tableName===prior.tableName && JSON.stringify(latest.columns)===JSON.stringify(prior.columns))return true
     ElMessage.warning('字段有更新，请核对新版后再操作。')
-    await openAsset(prior.assetId)
+    await openAsset(prior.assetId,false)
   }catch(cause){
     if(id===detailVersion&&!unavailable(cause))ElMessage.warning('暂时无法验证最新权限，已停止操作。')
   }
@@ -390,7 +396,7 @@ function unavailable(cause:unknown){
   q.value=applied.value=treeKeyword.value=catalog.value=layer.value=''
   loadingCatalogs.value=busy.value=false
   error.value='访问权限或资产状态已变化，请刷新页面确认当前授权。'
-  if(status===401 || status===403) emit('unavailable')
+  if(status===401 || status===403 || props.initialAsset) emit('unavailable')
   return true
 }
 async function loadCatalogs(){
@@ -411,7 +417,7 @@ async function loadCatalogs(){
 
 async function load(start:number,focus=false){
   const id=++pageVersion
-  if(activeId.value){clearDetail();emit('asset','')}
+  if(activeId.value)clearDetail()
   clearRows()
   busy.value=true
   error.value=''
@@ -425,8 +431,15 @@ async function load(start:number,focus=false){
     total.value=data.total
     nextOffset.value=data.nextOffset===undefined && data.data.length===pageSize ? start+pageSize : data.nextOffset??null
     if(start && !rows.value.length){void load(0,focus);return}
-    if(focus)await nextTick()
-    if(focus && id===pageVersion)focusResults()
+    busy.value=false
+    if(focus || restoreFocus){
+      await nextTick()
+      if(id!==pageVersion)return
+      const target=restoreFocus && resultsPanel.value?.querySelector<HTMLElement>('[data-asset="'+CSS.escape(restoreFocus)+'"]')
+      restoreFocus=''
+      if(target){target.focus({preventScroll:true});target.scrollIntoView({block:'nearest'})}
+      else if(focus)focusResults()
+    }
   }catch(cause){
     if(id===pageVersion && !unavailable(cause))error.value='检索失败，请重新检索。'
   }finally{if(id===pageVersion)busy.value=false}
@@ -455,7 +468,6 @@ function focusResults(){
 }
 function backToResults(){
   clearDetail()
-  emit('asset','')
   void nextTick(focusResults)
 }
 
@@ -482,6 +494,13 @@ async function loadSection(section:Section,append=false){
 }
 
 async function openAsset(asset:string,notify=true,complete=true,field?:string){
+  if(asset && notify && complete){
+    if(!full.value)emit('remember',{q:applied.value,catalog:catalog.value,listLayer:layer.value,
+      listCompact:compact.value,listOffset:offset.value,listFocus:asset})
+    const {asOf,period,originItemId,originVersionId,datasetId}=props.context||{}
+    emit('navigate',props.mode,{assetId:asset,fieldId:field,asOf,period,originItemId,originVersionId,datasetId})
+    return
+  }
   clearDetail()
   const id=detailVersion
   if(!asset)return
@@ -490,7 +509,6 @@ async function openAsset(asset:string,notify=true,complete=true,field?:string){
   initialField.value=field
   opening.value=true
   error.value=''
-  if(notify)emit('asset',asset)
   try{
     const row=await scopedAssetApi.detail(asset)
     if(id!==detailVersion)return
@@ -510,19 +528,25 @@ async function openAsset(asset:string,notify=true,complete=true,field?:string){
   }catch(cause){
     if(id!==detailVersion || unavailable(cause))return
     clearDetail()
-    emit('asset','')
     error.value='详情读取失败，请重新选择该表。'
   }
 }
+let restoreFocus=''
 function restart(){
   clearDetail()
   q.value=applied.value=(props.initialQuery||'').trim().slice(0,128)
   catalog.value=props.initialCatalog||''
-  layer.value=treeKeyword.value=''
+  layer.value=props.context?.listLayer||''
+  compact.value=props.context?.listCompact||false
+  treeKeyword.value=''
   expanded.value=mobileOpen.value=false
+  if(props.initialAsset){
+    void openAsset(props.initialAsset,false,true,props.context?.fieldId)
+    return
+  }
+  restoreFocus=props.context?.listFocus||''
   void loadCatalogs()
-  void load(0)
-  if(props.initialAsset)void openAsset(props.initialAsset,false)
+  void load(props.context?.listOffset||0)
 }
 watch(()=>[props.mode,props.initialQuery,props.initialCatalog] as const, (values,old)=>{
   if(values.some((v,i)=>(v||'')!==(old[i]||'')))restart()
@@ -662,10 +686,12 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
 .dataset-row.selected{background:#dfedff;box-shadow:inset 4px 0 0 var(--dc-primary)}
 .dataset-info b{width:fit-content;word-break:break-word}
 .dataset-info small{color:#637b99}
-.dataset-info .matches{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
-.matches>span{display:inline-flex;gap:6px;align-items:center;padding:4px 7px;border:1px solid #cfdef4;border-radius:6px;background:#f8fbff;max-width:100%;color:#476287;font-size:12px;overflow-wrap:anywhere}
+.matches{display:flex;flex-wrap:wrap;gap:6px;padding:0 70px 12px 48px}
+.matches button:hover,.matches button:focus-visible{background:#e8f2ff;border-color:#6897ee}
+@media(max-width:700px){.matches{padding:0 8px 12px}}
+.matches>button{cursor:pointer;display:inline-flex;gap:6px;align-items:center;padding:4px 7px;border:1px solid #cfdef4;border-radius:6px;background:#f8fbff;max-width:100%;color:#476287;font-size:12px;overflow-wrap:anywhere}
 .matches svg{flex:none;color:#3574cd}
-.dataset-info .matches code{color:#1a57a6;min-width:0}
+.matches code{color:#1a57a6;min-width:0}
 .dataset-info .definition{padding:8px 12px;border-radius:7px;background:#f4f8ff;margin-top:6px;font-size:13px;color:#506580;line-height:1.65;overflow-wrap:anywhere}
 .layer-badge{flex:none}
 .layer-badge[data-layer="DWS"]{background:#ede8ff;color:#6841b2}
@@ -779,7 +805,7 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
   .search-box>button{height:38px;padding:0 11px}
   .search-box>button svg{display:none}
   .search-actions,.section-bar{flex-wrap:wrap}
-  .dataset-info .matches code{white-space:normal}
+  .matches code{white-space:normal}
   .asset-detail{padding:11px;gap:10px}
   .asset-detail section{padding:13px}
   .title-block h2{font-size:18px}
