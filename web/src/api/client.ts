@@ -754,12 +754,30 @@ export const organizationApi = {
   unbind:(id:string,bindingId:string)=>remove(orgPath(id)+'/bindings/'+encodeURIComponent(bindingId)),
   assign:(id:string,body:{datasetId:string;departmentId:string})=>post(orgPath(id)+'/asset-scopes',body),
 }
-export interface ScopedDataset {assetId:string;tableName:string;bizName:string;description:string|null;layerCode:string;status:string}
+export interface ScopedDataset {
+  assetId: string
+  tableName: string
+  bizName: string
+  description: string | null
+  layerCode: string
+  status: string
+  matchReason?: 'table' | 'column' | 'both' | null
+  matchedFields?: { assetId: string; columnName: string; cnName: string | null }[]
+}
+interface ScopedPage { data: ScopedDataset[]; total?: number; nextOffset?: number | null }
 export interface ScopedDatasetDetail extends ScopedDataset {columns:{assetId:string;columnName:string;cnName:string|null;dataType:string;description:string|null}[]}
 export interface ScopedLineage {source:string;sourceName:string;sourceTable:string;target:string;targetName:string;targetTable:string;evidence:string}
 export const scopedAssetApi = {
   permissions:()=>get<{tenantId:string;grants:{departmentId:string|null;permission:string;implemented:boolean}[]}>('/scoped/permissions'),
-  list:(q:string,offset:number)=>get<ScopedDataset[]>('/scoped/datasets',{params:{q,offset,limit:50}}),
+  list: async (q: string, offset: number) => {
+    const { data } = await http.get<ScopedPage>('/scoped/datasets', { params: { q, offset, limit: 50 } })
+    // Older Portal responses do not include pagination metadata. An explicit
+    // null from the new endpoint always closes the last page, even at 50 rows.
+    return {
+      rows: data.data, total: data.total,
+      nextOffset: data.nextOffset === undefined ? (data.data.length === 50 ? offset + 50 : null) : data.nextOffset,
+    }
+  },
   detail:(id:string)=>get<ScopedDatasetDetail>('/scoped/datasets/'+encodeURIComponent(id)),
   lineage:(id:string)=>get<ScopedLineage[]>('/scoped/datasets/'+encodeURIComponent(id)+'/lineage'),
 }

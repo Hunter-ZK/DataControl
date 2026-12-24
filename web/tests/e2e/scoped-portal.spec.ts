@@ -13,3 +13,65 @@ test('scoped portal shows only the returned authorized assets',async({page})=>{
   await expect(page.getByText('授权目标表',{exact:true})).toBeVisible()
   await expect(page.getByText('已发布合成规则 · v1',{exact:true})).toBeVisible()
 })
+
+test('scoped field search uses authorized totals, server pagination and isolated detail retries', async ({ page }) => {
+  await page.route('**/api/v1/auth/me', route => route.fulfill({ json: {
+    code: 'OK', data: { role: 'SCOPED', mustChangePassword: false, scopedPilot: true },
+  } }))
+  await page.route('**/api/v1/scoped/permissions', route => route.fulfill({ json: {
+    code: 'OK', data: { tenantId: 'a', grants: [] },
+  } }))
+  const row = { assetId: 'A1', tableName: 'synthetic.a1', bizName: '区域映射', layerCode: 'ODS' }
+  const field = { assetId: 'C1', columnName: 'region_code', cnName: '地区代码' }
+  const searches: string[] = []
+  await page.route('**/api/v1/scoped/datasets?**', route => {
+    const params = new URL(route.request().url()).searchParams
+    const q = params.get('q')
+    const offset = Number(params.get('offset'))
+    searches.push(q + '/' + offset)
+    const match = q === '地区代码'
+    const data = match ? Array.from({length:50}, (_, i) => ({
+      ...row, assetId: 'A' + (i + offset + 1), bizName: row.bizName + (i + offset + 1),
+      matchReason: 'column', matchedFields: [field],
+    })) : []
+    return route.fulfill({json:{ code:'OK', data, total: match ? 100 : 0, nextOffset: match && offset === 0 ? 50 : null }})
+  })
+  await page.route('**/api/v1/scoped/datasets/A1', route => route.fulfill({
+    json: { code: 'OK', data: { ...row, description: '主详情已就绪', columns: [field] } },
+  }))
+  await page.route('**/api/v1/scoped/datasets/A1/rules', route => route.fulfill({
+    json: { code: 'OK', data: [{ code: 'R1', name: '合成业务规则', version: 2, content: '人工样例' }] },
+  }))
+  let attempts = 0
+  await page.route('**/api/v1/scoped/datasets/A1/lineage', route => {
+    attempts++
+    if (attempts === 1) return route.fulfill({ status: 503 })
+    if (attempts === 2) return route.fulfill({ json: { code: 'OK', data: [] } })
+    return route.fulfill({ status: 403 })
+  })
+  await page.goto('/scoped')
+  await expect(page.getByText('当前范围内未找到匹配项')).toBeVisible()
+  const input = page.getByPlaceholder('检索表名、字段名或中文名称')
+  await input.fill('地区代码')
+  await input.press('Enter')
+  await expect(page.getByText(/匹配 100 张授权表/)).toBeVisible()
+  await expect(page.getByText('region_code', { exact: true }).first()).toBeVisible()
+  await input.fill('另一个词')
+  const next = page.getByRole('button', { name: '下一页' })
+  await next.click()
+  await expect(page.getByText('区域映射51', { exact: true })).toBeVisible()
+  expect(searches.at(-1)).toBe('地区代码/50')
+  await expect(next).toBeDisabled()
+  await page.getByRole('button', { name: '上一页' }).click()
+  const first = page.getByText('区域映射1', { exact: true })
+  await first.click()
+  await expect(page.getByText('主详情已就绪')).toBeVisible()
+  await expect(page.getByText('合成业务规则 · v2')).toBeVisible()
+  await page.getByRole('button', { name: '重试关联表' }).click()
+  await expect(page.getByText('暂无可见直接关联')).toBeVisible()
+  await first.click()
+  await expect(page.getByText(/访问权限或资产状态已变化/)).toBeVisible()
+  await expect(page.getByText('主详情已就绪')).toHaveCount(0)
+  await expect(page.getByText('合成业务规则 · v2')).toHaveCount(0)
+  await expect(first).toHaveCount(0)
+})

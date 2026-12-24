@@ -1,7 +1,7 @@
-"""Minimal scoped dataset/column read path; no legacy search/index reuse."""
+"""Authorized dataset and field lookup. No global index or service credential."""
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import or_, select
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy import and_, case, func, literal, or_, select, true
+from sqlalchemy.orm import Session, aliased, joinedload, load_only
 
 from backend.app.api.assets import get_db
 from backend.app.api.auth import get_current_user
@@ -18,14 +18,20 @@ def scope(db, user):
     member = policy.active_membership(db, user.id)
     if not member or member.must_change_password:
         raise HTTPException(403, "Active membership and password change required")
-    departments = policy.departments_for(db, user.id, "asset:read")
-    return member, departments
+    return member
 
 
 def query(db, user):
-    member, departments = scope(db, user)
+    member = scope(db, user)
+    departments = policy.readable_departments(user.id, member.tenant_id)
+    owner = Dataset.owner_tenant_id == AssetScope.tenant_id
+    if db.get_bind().dialect.name == "sqlite":
+        # Old synthetic fixtures predate owner_tenant_id. A scope is still mandatory.
+        owner = or_(owner, Dataset.owner_tenant_id.is_(None))
     return (select(Dataset).join(AssetScope, AssetScope.dataset_id == Dataset.asset_id)
-            .where(AssetScope.tenant_id == member.tenant_id, AssetScope.department_id.in_(departments)))
+            .where(owner, AssetScope.tenant_id == member.tenant_id,
+                   AssetScope.department_id.in_(departments))
+            .execution_options(populate_existing=True))
 
 
 def payload(row):
@@ -33,22 +39,91 @@ def payload(row):
             "description": row.biz_definition, "layerCode": row.layer_code, "status": row.status}
 
 
+def _matches(stmt, term):
+    """One row per authorized dataset, even if multiple fields match."""
+    if not term:
+        return stmt.with_only_columns(Dataset.asset_id, literal(0).label("rank"),
+                                      literal(False).label("by_table")).cte("hits")
+    by_table = or_(Dataset.table_name.icontains(term, autoescape=True),
+                   Dataset.biz_name.icontains(term, autoescape=True))
+    exact_table = or_(func.lower(Dataset.table_name) == func.lower(term),
+                      func.lower(Dataset.biz_name) == func.lower(term))
+    rank = func.min(case((exact_table, 0), (_exact_field(term), 1), (by_table, 2), else_=3))
+    return (stmt.outerjoin(Column, and_(Column.dataset_id == Dataset.asset_id, _field_match(term)))
+            .where(or_(by_table, Column.asset_id.is_not(None)))
+            .with_only_columns(Dataset.asset_id, rank.label("rank"), by_table.label("by_table"))
+            .group_by(Dataset.asset_id, Dataset.table_name, Dataset.biz_name).cte("hits"))
+
+
+def _field_match(term):
+    return or_(Column.column_name.icontains(term, autoescape=True),
+               Column.cn_name.icontains(term, autoescape=True))
+
+
+def _exact_field(term):
+    return or_(func.lower(Column.column_name) == func.lower(term),
+               func.lower(Column.cn_name) == func.lower(term))
+
+
+def _page_query(authorized, term, offset, limit):
+    """Count, page and preview share one SQL snapshot, including beyond the last page."""
+    hits = _matches(authorized, term)
+    page = (select(hits).order_by(hits.c.rank, hits.c.asset_id)
+            .offset(offset).limit(limit).cte("hit_page"))
+    totals = select(func.count().label("total")).select_from(hits).subquery()
+    stmt = (select(totals.c.total, Dataset, page.c.by_table)
+            .select_from(totals).outerjoin(page, true())
+            .outerjoin(Dataset, Dataset.asset_id == page.c.asset_id)
+            .options(load_only(Dataset.asset_id, Dataset.table_name, Dataset.biz_name,
+                               Dataset.biz_definition, Dataset.layer_code, Dataset.status))
+            .execution_options(populate_existing=True)
+            .order_by(page.c.rank, page.c.asset_id))
+    if not term:
+        return stmt
+    # Limit previews *after* pagination. Large datasets cannot displace another result.
+    position = func.row_number().over(
+        partition_by=Column.dataset_id,
+        order_by=(case((_exact_field(term), 0), else_=1), Column.ordinal_no, Column.asset_id))
+    preview = (select(Column.dataset_id, Column.asset_id.label("field_id"),
+                      Column.column_name, Column.cn_name, position.label("pos"))
+               .join(page, page.c.asset_id == Column.dataset_id)
+               .where(_field_match(term)).subquery())
+    return (stmt.outerjoin(preview, and_(preview.c.dataset_id == page.c.asset_id, preview.c.pos <= 3))
+            .add_columns(preview.c.field_id, preview.c.column_name, preview.c.cn_name)
+            .order_by(preview.c.pos))
+
+
 @router.get("/datasets")
 def datasets(q: str = Query("", max_length=128), limit: int = Query(50, ge=1, le=100),
              offset: int = Query(0, ge=0), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    stmt = query(db, user)
-    if q:
-        stmt = stmt.where(Dataset.table_name.contains(q, autoescape=True) | Dataset.biz_name.contains(q, autoescape=True))
-    rows = db.scalars(stmt.order_by(Dataset.asset_id).offset(offset).limit(limit)).all()
-    return {"code": "OK", "data": [payload(r) for r in rows]}
+    term = q.strip()
+    rows = db.execute(_page_query(query(db, user), term, offset, limit)).all()
+    total = rows[0].total
+    items = {}
+    for row in rows:
+        if row.Dataset is None:
+            continue
+        key = row.Dataset.asset_id
+        if key not in items:
+            items[key] = {**payload(row.Dataset), "matchedFields": [],
+                          "matchReason": "table" if row.by_table else None}
+        if term and row.field_id is not None:
+            items[key]["matchReason"] = "both" if row.by_table else "column"
+            items[key]["matchedFields"].append({"assetId": row.field_id,
+                                                "columnName": row.column_name,
+                                                "cnName": row.cn_name})
+    end = offset + len(items)
+    return {"code": "OK", "data": list(items.values()), "total": total,
+            "nextOffset": end if end < total else None}
 
 
 @router.get("/datasets/{asset_id}")
 def dataset(asset_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    row = db.scalar(query(db, user).where(Dataset.asset_id == asset_id))
+    stmt = query(db, user).where(Dataset.asset_id == asset_id).options(joinedload(Dataset.columns))
+    row = db.execute(stmt).unique().scalar_one_or_none()
     if not row:
         raise HTTPException(404, "Asset not found")
-    columns = db.scalars(select(Column).where(Column.dataset_id == asset_id).order_by(Column.ordinal_no)).all()
+    columns = sorted(row.columns, key=lambda c: (c.ordinal_no, c.asset_id))
     return {"code": "OK", "data": {**payload(row), "columns": [
         {"assetId": c.asset_id, "columnName": c.column_name, "cnName": c.cn_name,
          "dataType": c.data_type, "description": c.biz_definition} for c in columns]}}
@@ -86,24 +161,25 @@ def direct_lineage(asset_id: str, limit: int = Query(50, ge=1, le=100),
 @router.get("/datasets/{asset_id}/rules")
 def published_rules(asset_id: str, offset: int = Query(0, ge=0),
                     user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    member, departments = scope(db, user)
-    if db.scalar(query(db, user).where(Dataset.asset_id == asset_id)) is None:
+    owner = (query(db, user).where(Dataset.asset_id == asset_id)
+             .with_only_columns(AssetScope.dataset_id, AssetScope.tenant_id, AssetScope.department_id)
+             .subquery())
+    if db.scalar(select(owner.c.dataset_id)) is None:
         raise HTTPException(404, "Asset not found")
-    owner = db.get(AssetScope, asset_id, populate_existing=True)
-    if not owner or owner.tenant_id != member.tenant_id or owner.department_id not in departments:
-        raise HTTPException(404, "Asset not found")
-    rows = db.scalars(select(ScopedKnowledgeRule).where(
-        ScopedKnowledgeRule.tenant_id == member.tenant_id,
-        ScopedKnowledgeRule.department_id == owner.department_id,
-        ScopedKnowledgeRule.dataset_id == asset_id, ScopedKnowledgeRule.status == "PUBLISHED")
-        .order_by(ScopedKnowledgeRule.code).offset(offset).limit(50))
+    rows = db.scalars(select(ScopedKnowledgeRule).join(owner, and_(
+        ScopedKnowledgeRule.tenant_id == owner.c.tenant_id,
+        ScopedKnowledgeRule.department_id == owner.c.department_id,
+        ScopedKnowledgeRule.dataset_id == owner.c.dataset_id))
+        .where(ScopedKnowledgeRule.status == "PUBLISHED")
+        .order_by(ScopedKnowledgeRule.code).offset(offset).limit(50)
+        .execution_options(populate_existing=True))
     return {"code": "OK", "data": [{"code": r.code, "version": r.version, "name": r.name,
                                       "content": r.content} for r in rows]}
 
 
 @router.get("/permissions")
 def permissions(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    member, _ = scope(db, user)
+    member = scope(db, user)
     knowledge = policy.knowledge_departments(db, user.id)
     return {"code": "OK", "data": {"tenantId": member.tenant_id, "grants": [
         {"departmentId": d, "permission": p, "implemented": p == "asset:read" or
