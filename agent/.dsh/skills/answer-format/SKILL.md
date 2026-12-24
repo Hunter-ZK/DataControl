@@ -1,3 +1,8 @@
+---
+name: answer-format
+description: 向用户交付查询、解释或开发草案时，按结论、已核实依据、验证状态与待办组织回答。
+---
+
 # answer-format
 
 ## Trigger

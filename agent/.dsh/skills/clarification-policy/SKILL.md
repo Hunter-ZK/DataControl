@@ -1,3 +1,8 @@
+---
+name: clarification-policy
+description: 指标、统计期、维度或码值存在多种解释时，请用户根据有依据的选项作出选择。
+---
+
 # clarification-policy
 ## Trigger
 Activate when a governed metric, code value, time period or dimension is ambiguous or missing.

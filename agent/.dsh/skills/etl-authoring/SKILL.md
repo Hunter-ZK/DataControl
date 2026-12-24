@@ -1,3 +1,8 @@
+---
+name: etl-authoring
+description: 编制数据加工、字段转换与分区写入逻辑草案，核对映射和依赖，不执行作业。
+---
+
 # etl-authoring
 ## Trigger
 User requests a warehouse transformation, partition overwrite, or derived metric SQL.

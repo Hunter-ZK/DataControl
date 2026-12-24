@@ -105,4 +105,6 @@ try {
     }
   }
 } finally { Pop-Location }
+& node (Join-Path $agentRoot "dsh\check-skills.mjs")
+if ($LASTEXITCODE -ne 0) { throw "DataAgent skill preflight failed." }
 Write-Host "DataAgent dsh profiles ready: dataagent + restricted dataagent-headless ($env:DSH_HOME)"

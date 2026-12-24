@@ -1,3 +1,8 @@
+---
+name: asset-discovery
+description: 按业务用语、表名、字段或短码查找资产，区分搜索候选与已核实用途。
+---
+
 # asset-discovery
 ## Trigger
 User asks to find tables, fields, metrics, code tables, word roots, standards or statistical systems.

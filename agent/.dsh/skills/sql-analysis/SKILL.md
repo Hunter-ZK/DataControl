@@ -1,3 +1,8 @@
+---
+name: sql-analysis
+description: 审查复杂 SQL、字段血缘和两版代码差异，区分可证实的逻辑差异与未验证的实际成因。
+---
+
 # sql-analysis
 
 Trigger: complex SQL, CTE, nested scope, column lineage, query discrepancy.

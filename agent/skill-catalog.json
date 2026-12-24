@@ -1,0 +1,18 @@
+{
+  "skills": [
+    "answer-format",
+    "asset-discovery",
+    "asset-explain",
+    "clarification-policy",
+    "data-extraction-workflow",
+    "dq-testing",
+    "dw-ddl-standard",
+    "dw-naming",
+    "etl-authoring",
+    "metric-discipline",
+    "query-workflow",
+    "sql-analysis",
+    "sql-revision",
+    "task-planning"
+  ]
+}

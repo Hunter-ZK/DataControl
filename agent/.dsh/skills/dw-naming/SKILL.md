@@ -1,3 +1,8 @@
+---
+name: dw-naming
+description: 依据现行命名规范和元数据核对数仓分层、表名与字段名。
+---
+
 # dw-naming
 
 - Reuse authoritative metadata names; do not silently rename existing fields.

@@ -1,3 +1,8 @@
+---
+name: task-planning
+description: 将多步骤开发或分析工作拆分为有明确输入、产物、检查和待确认条件的步骤。
+---
+
 # task-planning
 
 ## Trigger

@@ -1,3 +1,8 @@
+---
+name: sql-revision
+description: 根据追问修改已核实查询的时间、维度、过滤或比较方式，重新编译并独立验证。
+---
+
 # sql-revision
 ## Trigger
 User says "改成同比", "只看广东", "换维度", or requests a follow-up to a governed SQL query.

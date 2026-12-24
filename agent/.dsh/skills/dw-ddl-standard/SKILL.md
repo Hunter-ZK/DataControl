@@ -1,3 +1,8 @@
+---
+name: dw-ddl-standard
+description: 依据已核实的字段、类型、粒度与分区信息编制或复核建表草案，不执行 DDL。
+---
+
 # dw-ddl-standard
 
 - DDL is draft-only; never execute it or suggest production access through DataControl.

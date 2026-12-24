@@ -79,4 +79,5 @@ setup_profile() {
 setup_profile dataagent web "$WEB_PATCH"
 setup_profile dataagent-headless headless "$HEADLESS_PATCH"
 setup_profile dataagent-headless-multi headless "$MULTI_PATCH"
+node "$DSH_DIR/check-skills.mjs"
 echo "DataAgent dsh profiles ready: web + standard + multi ($DSH_HOME)"

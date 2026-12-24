@@ -1,3 +1,8 @@
+---
+name: metric-discipline
+description: 核对指标、余额、比率、增长与排名的定义、计算范围、计量粒度和可加性。
+---
+
 # metric-discipline
 
 Use this skill whenever a request contains a business metric, balance, amount, count, rate, ratio, growth, ranking, or KPI.

@@ -1,3 +1,8 @@
+---
+name: dq-testing
+description: 设计数据质量与勾稽检查，提供检查语句、预期和边界，不报告未经验证的实际结果。
+---
+
 # dq-testing
 ## Trigger
 User requests data validation, reconciliation checks or test cases for a warehouse dataset.

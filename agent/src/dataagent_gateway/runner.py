@@ -14,6 +14,7 @@ from typing import Any, Callable
 import httpx
 
 from dataagent_gateway import access_policy
+from dataagent_gateway.skill_catalog import SKILL_NAMES, skill_files_valid
 from dataagent_gateway.resource_limits import child_environment, bounded_read, MAX_TRACE_BYTES, MAX_STDERR_BYTES, OutputLimitExceeded
 from dataagent_gateway.local_provider import (
     LocalModelError, discover_local_model, expected_overlay, profile_name,
@@ -84,6 +85,12 @@ def _debug_event_summary(event: dict[str, Any]) -> dict[str, Any]:
     if event_type == "tool_call":
         suffix = _tool_suffix(str(event.get("tool") or ""))
         summary["tool"] = suffix if suffix in MCP_TOOL_SUFFIXES or suffix in _SAFE_NATIVE_TOOLS else "harness_tool"
+        if event.get("tool") == "skill":
+            args = event.get("input")
+            name = args.get("name") if isinstance(args, dict) else None
+            if isinstance(name, str) and name in SKILL_NAMES:
+                summary["tool"] = "skill"
+                summary["skillName"] = name
     elif event_type == "tool_result":
         status = event.get("status")
         summary["status"] = status if isinstance(status, str) and status in {"completed", "error", "failed", "success"} else "unknown"
@@ -671,7 +678,8 @@ class HeadlessHarnessRunner:
         # Neither public-test nor local llama.cpp requires a DeepSeek API key.
         key_ready = self.free_test or self.local_model or api_key_present
         mcp_reachable = await self._mcp_reachable()
-        ready = dsh_installed and profile_ready and key_ready and mcp_reachable and (
+        skills_valid = await asyncio.to_thread(skill_files_valid, self.agent_root)
+        ready = dsh_installed and profile_ready and skills_valid and key_ready and mcp_reachable and (
             not self.local_model or local is not None
         )
         blockers: list[str] = []
@@ -684,6 +692,8 @@ class HeadlessHarnessRunner:
                 "Free model test profile missing; run the optional scripts/setup-free-model-test installer"
                 if self.free_test else "DataAgent profile is missing/outdated: rerun setup-agent"
             )
+        if not skills_valid:
+            blockers.append("DataAgent skill files are invalid or incomplete; restore the bundled files and rerun setup-agent")
         if local_error:
             blockers.append(local_error)
         if not key_ready:
@@ -693,6 +703,7 @@ class HeadlessHarnessRunner:
         return {
             "ready": ready, "dshInstalled": dsh_installed,
             "profileReady": profile_ready, "apiKeyPresent": api_key_present,
+            "skillFilesValid": skills_valid,
             "apiKeyRequired": not (self.free_test or self.local_model), "mcpReachable": mcp_reachable,
             "profile": self.profile, "modelMode": self.model_mode,
             "provider": provider, "model": model,
@@ -727,9 +738,10 @@ class HeadlessHarnessRunner:
         ):
             specs.append((str(path), "active-runtime", label, True))
         skill_root = root / "agent" / ".dsh" / "skills"
-        if skill_root.exists():
-            for path in sorted(skill_root.glob("*/SKILL.md")):
-                specs.append((str(path), "skill", "Skill: " + path.parent.name, True))
+        if skill_files_valid(self.agent_root):
+            for name in sorted(SKILL_NAMES):
+                path = skill_root / name / "SKILL.md"
+                specs.append((str(path.relative_to(root)), "skill", "Skill: " + name, False))
 
         files: list[dict[str, Any]] = []
         for raw_path, kind, label, active in specs:
@@ -785,6 +797,7 @@ class HeadlessHarnessRunner:
             "hiddenReasoningCaptured": False,
             "files": files,
             "limitations": [
+                "技能文件仅表示本地清单校验通过。实际调用需查看同次运行的 skill 事件及对应返回状态。",
                 "仅展示 Harness 实际输出的 JSONL 事件；未由 Harness 输出的底层 HTTP 请求体、Token 用量等不会被伪造。",
                 "隐藏思维链不采集；可审计的工具调用、工具结果、状态、最终答复与配置原文会尽可能保留。",
                 "源配置与实际加载的 DSH_HOME Profile 分开显示，文件哈希用于识别版本差异。",

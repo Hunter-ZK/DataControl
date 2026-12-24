@@ -1,3 +1,8 @@
+---
+name: asset-explain
+description: 解释指定资产的含义、字段、来源、引用和依赖，标明未登记的关系。
+---
+
 # asset-explain
 ## Trigger
 User asks what an asset means, where it comes from, or which objects reference it.

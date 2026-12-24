@@ -1,3 +1,8 @@
+---
+name: data-extraction-workflow
+description: 多阶段统计取数需求，先核定范围，再设计字段映射与粒度，确认后交付只读 SQL 草案。
+---
+
 # data-extraction-workflow
 
 ## Trigger
