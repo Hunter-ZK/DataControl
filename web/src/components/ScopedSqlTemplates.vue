@@ -8,7 +8,7 @@
       </div>
       <p class="description">{{ active.hint }}</p>
 
-      <details class="picker">
+      <details class="picker" @toggle="picker=($event.target as HTMLDetailsElement).open">
         <summary>
           <ListChecks :size="16"/>选择字段
           <span>已选 {{ selection.length }} / {{ row.columns.length }}</span>
@@ -19,7 +19,7 @@
           <button type="button" :disabled="busy || !visible.length" @click="pick(true)">{{ filter ? '选中匹配项' : '全选' }}</button>
           <button type="button" :disabled="busy || !visible.length" @click="pick(false)">{{ filter ? '移除匹配项' : '清空' }}</button>
         </div>
-        <div class="fields">
+        <div v-if="picker" class="fields">
           <label v-for="col in visible" :key="col.assetId">
             <input type="checkbox" v-model="selection" :value="col.assetId" :disabled="busy"/>
             <span><code>{{ col.columnName }}</code>{{ col.cnName }}</span>
@@ -50,6 +50,7 @@ import type { ScopedDatasetDetail } from '@/api/client'
 import { scopedSqlDraft, type ScopedDraftKind } from '@/utils/scopedSqlDraft'
 
 const props = defineProps<{row: ScopedDatasetDetail; readOnly?: boolean; validate?: () => Promise<boolean>}>()
+const picker = ref(false)
 const templates = [
   { kind: 'fields', name: '字段查询', hint: '按字段在表中的顺序生成查询草案。可选取本次核对所需的字段。' },
   { kind: 'missing', name: '空值检查', hint: '逐列统计 NULL 数量。没有记录时返回 NULL，空字符串和数字 0 均按非空处理。' },

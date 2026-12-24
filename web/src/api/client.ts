@@ -784,6 +784,11 @@ export interface ScopedDatasetDetail extends ScopedDataset {
   favorited?:boolean; bizDefinition?:string; grain?:string
 }
 export interface ScopedLineage {source:string;sourceName:string;sourceTable:string;target:string;targetName:string;targetTable:string;evidence:string}
+async function assetSection<T>(id:string,section:'lineage'|'rules',offset:number) {
+  const {data}=await http.get<{data:T[];nextOffset?:number|null}>(
+    '/scoped/datasets/'+encodeURIComponent(id)+'/'+section,offset?{params:{offset}}:undefined)
+  return {rows:data.data,nextOffset:data.nextOffset??null}
+}
 export const scopedAssetApi = {
   favorites:()=>get<ScopedDataset[]>('/scoped/favorites'),
   favorite:async(id:string,enabled:boolean)=>(await http.put('/scoped/datasets/'+encodeURIComponent(id)+'/favorite',null,{params:{enabled}})).data.data.favorited as boolean,
@@ -799,7 +804,7 @@ export const scopedAssetApi = {
     }
   },
   detail:(id:string)=>get<ScopedDatasetDetail>('/scoped/datasets/'+encodeURIComponent(id)),
-  lineage:(id:string)=>get<ScopedLineage[]>('/scoped/datasets/'+encodeURIComponent(id)+'/lineage'),
+  lineage:(id:string,offset=0)=>assetSection<ScopedLineage>(id,'lineage',offset),
 }
 
 
@@ -818,6 +823,6 @@ export const scopedKnowledgeApi = {
   create:(body:{departmentId:string;datasetId:string;code:string;name:string;content:string})=>post<ScopedKnowledgeRule>(knowledgeBase+'/rules',body),
   edit:async(id:string,body:{revision:number;name:string;content:string})=>(await http.put<{data:ScopedKnowledgeRule}>(knowledgeBase+'/rules/'+encodeURIComponent(id),body)).data.data,
   transition:(id:string,revision:number,action:string,note:string)=>post<ScopedKnowledgeRule>(knowledgeBase+'/rules/'+encodeURIComponent(id)+'/transition',{revision,action,note}),
-  published:(id:string)=>get<ScopedPublishedRule[]>('/scoped/datasets/'+encodeURIComponent(id)+'/rules'),
+  published:(id:string,offset=0)=>assetSection<ScopedPublishedRule>(id,'rules',offset),
 }
 export { http }

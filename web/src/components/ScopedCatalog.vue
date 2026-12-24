@@ -16,20 +16,23 @@
         <el-button v-if="access.work && !context?.asOf" text @click="emit('navigate','agent',{datasetId:detail.assetId,period:context?.period})">起草字段定位草案</el-button>
       </section>
     </template>
-    <template #relations="{openField}">
+    <template #relations="{openField,focusField,clearFocus}">
       <ScopedRelations :row="detail" :edges="lineage" :status="sectionState.lineage" @retry="loadSection('lineage')"
-        @open="(id,field)=>id===activeId && field ? openField(field) : openAsset(id,true,true,field)"/>
+        :more="more.lineage!==null" :focus-field="focusField" @clear-focus="clearFocus()"
+        @more="loadSection('lineage',true)" @open="(id,field)=>id===activeId && field ? openField(field) : openAsset(id,true,true,field)"/>
     </template>
     <template #rules>
       <section class="published">
         <h3>已发布业务规则</h3>
         <p v-if="context?.asOf">当前为历史查证模式，请从原表项查看当时的条款。</p>
-        <p v-else-if="sectionState.rules==='error'">业务规则加载失败 <el-button link type="primary" @click="loadSection('rules')">重试业务规则</el-button></p>
+        <p v-else-if="sectionState.rules==='error' && !published.length">业务规则加载失败 <el-button link type="primary" @click="loadSection('rules')">重试业务规则</el-button></p>
         <p v-else-if="sectionState.rules==='loading'">正在读取规则…</p>
         <p v-else-if="!published.length">暂无已发布规则</p>
         <details v-for="rule in published" v-else :key="rule.code" :open="published.length===1">
           <summary>{{rule.name}} · v{{rule.version}}</summary><p>{{rule.content}}</p>
         </details>
+        <el-button v-if="more.rules!==null" link type="primary" :loading="sectionState.rules==='loading-more'"
+          @click="loadSection('rules',true)">{{sectionState.rules==='error'?'加载失败，重试后续规则':'加载更多规则'}}</el-button>
       </section>
     </template>
   </DatasetDetailView>
@@ -227,6 +230,7 @@
         </section>
         <section class="detail-block dc-card">
           <div class="section-bar"><h3><Network :size="17"/>直接关联表</h3><span>仅展示获授权的直接血缘</span></div>
+          <p v-if="more.lineage!==null">速览仅显示部分内容，可打开完整详情继续加载。</p>
           <p v-if="sectionState.lineage==='loading'" role="status">正在读取关联表…</p>
           <p v-else-if="sectionState.lineage==='error'" role="alert">
             关联表加载失败 <button @click="loadSection('lineage')">重试关联表</button>
@@ -240,6 +244,7 @@
         </section>
         <section class="detail-block dc-card">
           <div class="section-bar"><h3><BookOpenCheck :size="17"/>已发布业务规则</h3></div>
+          <p v-if="more.rules!==null">速览仅显示部分内容，可打开完整详情继续加载。</p>
           <p v-if="sectionState.rules==='loading'" role="status">正在读取规则…</p>
           <p v-else-if="sectionState.rules==='error'" role="alert">
             业务规则加载失败 <button @click="loadSection('rules')">重试业务规则</button>
@@ -338,7 +343,8 @@ const activeId=ref(''), opening=ref(false), fieldTerm=ref('')
 const detail=ref<ScopedDatasetDetail|null>(null)
 const resultsPanel=ref<HTMLElement>(), detailTitle=ref<HTMLElement>(), inspector=ref<HTMLElement>()
 const links=ref<ScopedLineage[]>([]), published=ref<ScopedPublishedRule[]>([])
-const sectionState=reactive<Record<Section,'loading'|'error'|'ready'>>({lineage:'loading',rules:'loading'})
+const more=reactive<Record<Section,number|null>>({lineage:null,rules:null})
+const sectionState=reactive<Record<Section,'loading'|'loading-more'|'error'|'ready'>>({lineage:'loading',rules:'loading'})
 const lineage=computed(()=>links.value.map(edge=>{
   const source=edge.source!==activeId.value
   return {...edge, direction:source?'上游':'下游', id:source?edge.source:edge.target,
@@ -364,6 +370,7 @@ function clearDetail(){
   detail.value=null
   links.value=[]
   published.value=[]
+  more.lineage=more.rules=null
   opening.value=false
 }
 function clearRows(){
@@ -452,19 +459,21 @@ function backToResults(){
   void nextTick(focusResults)
 }
 
-async function loadSection(section:Section){
-  const id=detailVersion, asset=activeId.value
-  if(!asset)return
-  sectionState[section]='loading'
+async function loadSection(section:Section,append=false){
+  const id=detailVersion, asset=activeId.value, start=append?more[section]:0
+  if(!asset || start===null || (append && sectionState[section]==='loading-more'))return
+  sectionState[section]=append?'loading-more':'loading'
   try{
     if(section==='lineage'){
-      const value=await scopedAssetApi.lineage(asset)
+      const page=await scopedAssetApi.lineage(asset,start)
       if(id!==detailVersion)return
-      links.value=value
+      links.value=append?[...links.value,...page.rows]:page.rows
+      more.lineage=page.nextOffset
     }else{
-      const value=await scopedKnowledgeApi.published(asset)
+      const page=await scopedKnowledgeApi.published(asset,start)
       if(id!==detailVersion)return
-      published.value=value
+      published.value=append?[...published.value,...page.rows]:page.rows
+      more.rules=page.nextOffset
     }
     sectionState[section]='ready'
   }catch(cause){

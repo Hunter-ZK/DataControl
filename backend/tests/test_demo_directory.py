@@ -81,6 +81,11 @@ def test_field_search_lineage_and_tenant_visibility(demo):
     assert ("a1", "agent:use") not in policy.grants(db, 5)
     rows = assets.direct_lineage("demo-green", 50, 0, reader, db)["data"]
     assert len(rows) == 4 and all("hidden" not in str(row) for row in rows)
+    part = assets.direct_lineage("demo-green", 2, 0, reader, db)
+    assert part["nextOffset"] == 2
+    rest = assets.direct_lineage("demo-green", 2, part["nextOffset"], reader, db)
+    assert rest["nextOffset"] is None
+    assert part["data"] + rest["data"] == rows
     assert {row["evidence"] for row in rows} == {"CONFIRMED", "INFERRED"}
     assert search("", 8)["total"] == 0
     manager = db.get(User, 8)

@@ -196,7 +196,7 @@ def set_favorite(asset_id: str, enabled: bool, user: User = Depends(get_current_
 
 
 @router.get("/datasets/{asset_id}/lineage")
-def direct_lineage(asset_id: str, limit: int = Query(50, ge=1, le=100),
+def direct_lineage(asset_id: str, limit: int = Query(100, ge=1, le=100),
                    offset: int = Query(0, ge=0),
                    user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Only direct edges whose two endpoints are in the same authorized projection.
@@ -216,12 +216,13 @@ def direct_lineage(asset_id: str, limit: int = Query(50, ge=1, le=100),
                    or_(TableLineage.src_asset_id == asset_id,
                        TableLineage.dst_asset_id == asset_id))
             .order_by(TableLineage.src_asset_id, TableLineage.dst_asset_id, TableLineage.id)
-            .offset(offset).limit(limit))
-    return {"code": "OK", "data": [
+            .offset(offset).limit(limit + 1))
+    rows = db.execute(stmt).all()
+    return {"code": "OK", "nextOffset": offset + limit if len(rows) > limit else None, "data": [
         {"source": s.asset_id, "sourceName": s.biz_name, "sourceTable": s.table_name,
          "target": d.asset_id, "targetName": d.biz_name, "targetTable": d.table_name,
          "evidence": edge.evidence if edge.evidence in {"CONFIRMED", "INFERRED"} else "UNKNOWN"}
-        for edge, s, d in db.execute(stmt)]}
+        for edge, s, d in rows[:limit]]}
 
 
 @router.get("/datasets/{asset_id}/rules")
@@ -237,10 +238,11 @@ def published_rules(asset_id: str, offset: int = Query(0, ge=0),
         ScopedKnowledgeRule.department_id == owner.c.department_id,
         ScopedKnowledgeRule.dataset_id == owner.c.dataset_id))
         .where(ScopedKnowledgeRule.status == "PUBLISHED")
-        .order_by(ScopedKnowledgeRule.code).offset(offset).limit(50)
-        .execution_options(populate_existing=True))
-    return {"code": "OK", "data": [{"code": r.code, "version": r.version, "name": r.name,
-                                      "content": r.content} for r in rows]}
+        .order_by(ScopedKnowledgeRule.code, ScopedKnowledgeRule.id).offset(offset).limit(51)
+        .execution_options(populate_existing=True)).all()
+    return {"code": "OK", "nextOffset": offset + 50 if len(rows) > 50 else None,
+            "data": [{"code": r.code, "version": r.version, "name": r.name,
+                      "content": r.content} for r in rows[:50]]}
 
 
 @router.get("/permissions")

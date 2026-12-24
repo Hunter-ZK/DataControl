@@ -13,20 +13,23 @@
 
     <div v-if="data" class="detail-layout">
       <section class="dc-card detail-main">
-        <el-tabs v-model="tab">
-          <el-tab-pane label="基本信息" name="overview"><div class="section-block"><span class="dc-eyebrow">OVERVIEW</span><h2>资产定义</h2><p>{{data.bizDefinition||'暂无业务定义。'}}</p><div class="caliber"><b>统计口径</b><p>{{data.statCaliber||'暂无统计口径。'}}</p></div><div class="kv-grid"><div><span>数据粒度</span><b>{{data.grain||'—'}}</b></div><div><span>数据来源</span><b>{{data.dataSourceDesc||'—'}}</b></div><div><span>使用说明</span><b>{{data.usageNotes||'—'}}</b></div><div><span>所属目录</span><b>{{data.catalogCode||'—'}}</b></div></div></div></el-tab-pane>
-          <el-tab-pane label="字段信息" name="columns"><div class="table-actions"><b>{{columns.length}} 个字段</b><el-input v-model="columnKeyword" clearable placeholder="搜索字段"/></div><div class="dc-table-wrap"><table class="dc-table"><thead><tr><th>序号</th><th>字段名</th><th>中文名</th><th>类型</th><th>业务定义</th><th>标准/码表</th></tr></thead><tbody><tr v-for="c in filteredColumns" :key="c.assetId"><td>{{c.ordinalNo}}</td><td><button v-if="scoped" class="field-link field-with-icon" @click="showColumn(c)"><AssetIcon type="COLUMN" :size="16" mode="inline"/><code class="dc-tech">{{c.columnName}}</code></button><RouterLink v-else class="field-link field-with-icon" :to="`/fields/${c.assetId}`"><AssetIcon type="COLUMN" :size="16" mode="inline"/><code class="dc-tech">{{c.columnName}}</code></RouterLink></td><td><button v-if="scoped" class="field-link" @click="showColumn(c)">{{c.cnName||'—'}}</button><RouterLink v-else class="field-link" :to="`/fields/${c.assetId}`">{{c.cnName||'—'}}</RouterLink></td><td><span class="data-type"><Code2 :size="13"/>{{c.dataType}}</span></td><td>{{c.bizDefinition||'—'}}</td><td><div class="reference-actions">
+        <nav class="dataset-tabs" aria-label="数据集详情页签" role="tablist">
+          <button v-for="([id,title],index) in panes" :key="id" :id="'asset-tab-'+id" role="tab" type="button"
+            :aria-controls="'asset-panel-'+id" :aria-selected="id===tab" :tabindex="id===tab?0:-1"
+            @click="tab=id" @keydown="moveTab($event,index)">{{ title }}</button>
+        </nav>
+          <div id="asset-panel-overview" role="tabpanel" aria-labelledby="asset-tab-overview" v-show="tab==='overview'"><div class="section-block"><span class="dc-eyebrow">OVERVIEW</span><h2>资产定义</h2><p>{{data.bizDefinition||'暂无业务定义。'}}</p><div class="caliber"><b>统计口径</b><p>{{data.statCaliber||'暂无统计口径。'}}</p></div><div class="kv-grid"><div><span>数据粒度</span><b>{{data.grain||'—'}}</b></div><div><span>数据来源</span><b>{{data.dataSourceDesc||'—'}}</b></div><div><span>使用说明</span><b>{{data.usageNotes||'—'}}</b></div><div><span>所属目录</span><b>{{data.catalogCode||'—'}}</b></div></div></div></div>
+          <div id="asset-panel-columns" role="tabpanel" aria-labelledby="asset-tab-columns" v-show="tab==='columns'"><div class="table-actions"><b>{{columns.length}} 个字段</b><el-input v-model="columnKeyword" clearable placeholder="搜索字段"/></div><div class="dc-table-wrap"><table class="dc-table"><thead><tr><th>序号</th><th>字段名</th><th>中文名</th><th>类型</th><th>业务定义</th><th>标准/码表</th></tr></thead><tbody><tr v-for="c in filteredColumns" :key="c.assetId"><td>{{c.ordinalNo}}</td><td><button v-if="scoped" class="field-link field-with-icon" @click="showColumn(c)"><AssetIcon type="COLUMN" :size="16" mode="inline"/><code class="dc-tech">{{c.columnName}}</code></button><RouterLink v-else class="field-link field-with-icon" :to="`/fields/${c.assetId}`"><AssetIcon type="COLUMN" :size="16" mode="inline"/><code class="dc-tech">{{c.columnName}}</code></RouterLink></td><td><button v-if="scoped" class="field-link" @click="showColumn(c)">{{c.cnName||'—'}}</button><RouterLink v-else class="field-link" :to="`/fields/${c.assetId}`">{{c.cnName||'—'}}</RouterLink></td><td><span class="data-type"><Code2 :size="13"/>{{c.dataType}}</span></td><td>{{c.bizDefinition||'—'}}</td><td><div class="reference-actions">
   <button v-if="c.standardNo" class="reference-preview" :title="'速览数据标准 '+c.standardNo" @click="openPreview('STANDARD',c.standardNo)"><AssetIcon type="STANDARD" :size="14" mode="inline"/>{{c.standardNo}}<PanelRightOpen :size="13"/></button>
   <button v-if="c.codeTableNo" class="reference-preview" :title="'速览码表 '+c.codeTableNo" @click="openPreview('CODE_TABLE',c.codeTableNo)"><AssetIcon type="CODE_TABLE" :size="14" mode="inline"/>{{c.codeTableNo}}<PanelRightOpen :size="13"/></button>
   <span v-if="!c.standardNo && !c.codeTableNo">—</span>
-</div></td></tr></tbody></table></div></el-tab-pane>
-          <el-tab-pane label="关系与血缘" name="relations"><slot v-if="scoped" name="relations" :open-field="openField"/><DatasetRelationPanel v-else :dataset-id="data.assetId" /></el-tab-pane>
-          <el-tab-pane label="常用 SQL" name="sql">
+</div></td></tr></tbody></table></div></div>
+          <div id="asset-panel-relations" role="tabpanel" aria-labelledby="asset-tab-relations" v-show="tab==='relations'"><slot v-if="scoped" name="relations" :open-field="openField" :focus-field="focusField" :clear-focus="clearFocus"/><DatasetRelationPanel v-else :dataset-id="data.assetId" /></div>
+          <div id="asset-panel-sql" role="tabpanel" aria-labelledby="asset-tab-sql" v-show="tab==='sql'">
           <ScopedSqlTemplates v-if="scoped" :row="scoped" :read-only="readOnly" :validate="validate"/>
-          <div v-else-if="sqlRows.length" class="sql-list"><article v-for="x in sqlRows" :key="x.sqlCode"><div><span class="dc-chip">{{x.dialect}}</span><h3>{{x.title}}</h3><p>{{x.question}}</p></div><pre>{{x.sqlText}}</pre></article></div><div v-else class="dc-empty">暂无常用 SQL。</div></el-tab-pane>
-          <el-tab-pane label="变更记录" name="changes"><p v-if="scoped?.changesTruncated" class="dc-muted">当前列出最近 50 条变更。</p><div class="timeline" v-if="changes.length"><article v-for="x in changes" :key="x.id"><span>{{formatTime(x.changeDate)}}</span><div><b>{{x.changeType}}</b><p>{{x.content}}</p><small>{{x.changedBy||'系统'}}</small></div></article></div><div v-else class="dc-empty">暂无变更记录。</div></el-tab-pane>
-          <el-tab-pane label="调度与运行" name="schedule"><div class="schedule-grid"><div><span>更新频率</span><b>{{data.updateFreq||'—'}}</b></div><div><span>调度计划</span><b>{{data.scheduleDesc||'—'}}</b></div><div><span>调度节点</span><code class="dc-tech">{{data.scheduleNode||'—'}}</code></div><div><span>最近数据更新时间</span><b>{{formatTime(data.dataUpdatedAt)}}</b></div></div></el-tab-pane>
-        </el-tabs>
+          <div v-else-if="sqlRows.length" class="sql-list"><article v-for="x in sqlRows" :key="x.sqlCode"><div><span class="dc-chip">{{x.dialect}}</span><h3>{{x.title}}</h3><p>{{x.question}}</p></div><pre>{{x.sqlText}}</pre></article></div><div v-else class="dc-empty">暂无常用 SQL。</div></div>
+          <div id="asset-panel-changes" role="tabpanel" aria-labelledby="asset-tab-changes" v-show="tab==='changes'"><p v-if="scoped?.changesTruncated" class="dc-muted">当前列出最近 50 条变更。</p><div class="timeline" v-if="changes.length"><article v-for="x in changes" :key="x.id"><span>{{formatTime(x.changeDate)}}</span><div><b>{{x.changeType}}</b><p>{{x.content}}</p><small>{{x.changedBy||'系统'}}</small></div></article></div><div v-else class="dc-empty">暂无变更记录。</div></div>
+          <div id="asset-panel-schedule" role="tabpanel" aria-labelledby="asset-tab-schedule" v-show="tab==='schedule'"><div class="schedule-grid"><div><span>更新频率</span><b>{{data.updateFreq||'—'}}</b></div><div><span>调度计划</span><b>{{data.scheduleDesc||'—'}}</b></div><div><span>调度节点</span><code class="dc-tech">{{data.scheduleNode||'—'}}</code></div><div><span>最近数据更新时间</span><b>{{formatTime(data.dataUpdatedAt)}}</b></div></div></div>
         <slot name="rules"/>
       </section>
 
@@ -98,7 +101,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, ArrowUpRight, CircleCheck, Clock3, Code2, GitFork, ListTree, PanelRightOpen, TriangleAlert, X } from 'lucide-vue-next'
 import AssetIcon from '@/components/AssetIcon.vue'
@@ -111,11 +114,25 @@ import ScopedTableAssistant from '@/components/ScopedTableAssistant.vue'
 import ScopedSqlTemplates from '@/components/ScopedSqlTemplates.vue'
 import type { ScopedDatasetDetail,ScopedColumn } from '@/api/client'
 const {access,refresh}=useCapabilities()
+// Render explicit panels. The tab library's vnode traversal can invoke an
+// unmounted functional icon without Vue's slot context and blank the detail.
+const panes=[["overview","基本信息"],["columns","字段信息"],["relations","关系与血缘"],["sql","常用 SQL"],["changes","变更记录"],["schedule","调度与运行"]] as const
+function validTab(value:unknown){return panes.find(([id])=>id===value)?.[0]||'overview'}
+function moveTab(event:KeyboardEvent,index:number){
+  const delta=event.key==='ArrowLeft'?-1:event.key==='ArrowRight'?1:0
+  if(!delta && event.key!=='End' && event.key!=='Home')return
+  event.preventDefault()
+  const target=event.key==='Home'?0:event.key==='End'?panes.length-1:(index+delta+panes.length)%panes.length
+  tab.value=panes[target][0]
+  void nextTick(()=>document.getElementById('asset-tab-'+tab.value)?.focus())
+}
 const consulting=ref(false),askField=ref<ScopedColumn>()
 const props=defineProps<{period?:string;scoped?:ScopedDatasetDetail;readOnly?:boolean;validate?:()=>Promise<boolean>;initialField?:string}>()
 const emit=defineEmits<{back:[];run:[id:string];find:[term:string]}>()
 const column=ref<ScopedColumn>(),columnOpen=ref(false),naming=ref(false)
 const columnEdges=computed(()=>(props.scoped?.fieldLinks||[]).filter(e=>e.source.id===column.value?.assetId||e.target.id===column.value?.assetId))
+const focusField=ref<string>()
+function clearFocus(){focusField.value=undefined}
 function showColumn(c:ScopedColumn){column.value=c;columnOpen.value=true}
 function openField(id:string){
   const found=props.scoped?.columns.find(c=>c.assetId===id)
@@ -125,7 +142,7 @@ async function operation(op:string){
   const field=columnOpen.value?column.value:undefined
   if(op==='sql'&&!props.readOnly)tab.value='sql'
   else if(op==='naming')naming.value=true
-  else if(op==='lineage'){columnOpen.value=false;tab.value='relations'}
+  else if(op==='lineage'){focusField.value=field?.assetId;columnOpen.value=false;tab.value='relations'}
   else if(op==='parent')columnOpen.value=false
   else if(op==='sameName'&&field)emit('find',field.columnName)
   else if(op==='ask'||op==='explain'){
@@ -141,7 +158,7 @@ function namingResult(c:ScopedColumn){
   if(columns.value.filter(x=>x.columnName.toLowerCase()===c.columnName.toLowerCase()).length>1)labels.push('大小写归一后重名')
   return labels.join(' · ')||'通过'
 }
-const route=useRoute(); const router=useRouter(); const data=ref<any|null>(null); const columns=ref<any[]>([]); const tags=ref<any[]>([]); const sqlRows=ref<any[]>([]); const changes=ref<any[]>([]); const tab=ref(String(route.query.tab||'overview')); const columnKeyword=ref('')
+const route=useRoute(); const router=useRouter(); const data=ref<any|null>(null); const columns=ref<any[]>([]); const tags=ref<any[]>([]); const sqlRows=ref<any[]>([]); const changes=ref<any[]>([]); const tab=ref<string>(validTab(route.query.tab)); const columnKeyword=ref('')
 const columnsLoaded=ref(false)
 const exportColumns=ref<any[]>([])
 const exportError=ref('')
@@ -213,7 +230,7 @@ watch(()=>route.params.id,async(value)=>{
     activityApi.recordView(id),
   ])
 },{immediate:true})
-watch(()=>route.query.tab,(value)=>{tab.value=String(value||'overview')})
+watch(()=>route.query.tab,(value)=>{tab.value=validTab(value)})
 </script>
 
 <style scoped>
@@ -227,6 +244,14 @@ watch(()=>route.query.tab,(value)=>{tab.value=String(value||'overview')})
  .detail-head,.meta-strip,.detail-main,.side-card{border-color:var(--dc-border)}
  .status{display:inline-flex;align-items:center;gap:5px}
 
+ .detail-main{container-type:inline-size}
+ .dataset-tabs{display:flex;flex-wrap:wrap;gap:0 36px;align-items:center;border-bottom:2px solid var(--dc-border);margin-bottom:16px}
+ .dataset-tabs button{background:none;border:0;font:inherit;font-size:14px;font-weight:550;padding:12px 0 10px;cursor:pointer;color:var(--dc-text);white-space:nowrap;border-bottom:2px solid transparent;margin-bottom:-2px}
+ .dataset-tabs button[aria-selected=true],.dataset-tabs button:hover{color:var(--dc-primary-strong)}
+ .dataset-tabs button[aria-selected=true]{border-color:var(--dc-primary)}
+ .dataset-tabs button:focus-visible{outline:2px solid var(--dc-primary);outline-offset:-2px}
+ @container(max-width:600px){.dataset-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px 0}.dataset-tabs button{font-size:13px}}
+ @container(max-width:260px){.dataset-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}}
 /* Detail shell: the asset name and fields are primary, relations are secondary. */
 .detail-head{background:#fff;border-color:var(--dc-border);border-radius:12px;padding:25px 26px}
 .detail-head h1{color:var(--dc-text);font-size:26px;font-weight:750;margin:11px 0 6px}
