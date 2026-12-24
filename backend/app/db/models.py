@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Index, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -20,7 +20,14 @@ class Catalog(Base):
 class Dataset(Base):
     __tablename__ = "ast_dataset"
     asset_id: Mapped[str] = mapped_column(String(32), primary_key=True)
-    table_name: Mapped[str] = mapped_column(String(180), unique=True, index=True)
+    # NULL is the legacy/unassigned namespace. Only explicit AssetScope grants authorize reads.
+    owner_tenant_id: Mapped[str | None] = mapped_column(String(36))
+    table_name: Mapped[str] = mapped_column(String(180), index=True)
+    __table_args__ = (
+        Index("uq_dataset_owner_name", "owner_tenant_id", "workspace_code", "table_name", unique=True),
+        Index("uq_dataset_unassigned_name", "table_name", unique=True,
+              sqlite_where=owner_tenant_id.is_(None), postgresql_where=owner_tenant_id.is_(None)),
+    )
     biz_name: Mapped[str] = mapped_column(String(128), index=True)
     workspace_code: Mapped[str] = mapped_column(String(64), index=True)
     layer_code: Mapped[str] = mapped_column(String(8), index=True)

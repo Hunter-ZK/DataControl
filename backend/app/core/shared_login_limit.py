@@ -1,10 +1,10 @@
-"""Bounded, transaction-backed SQLite login admission."""
+"""Bounded, transaction-backed login admission."""
 from __future__ import annotations
 import hashlib
 import time
 
 from sqlalchemy import delete
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.dialects import postgresql, sqlite
 
 from backend.app.db.application_models import LoginThrottleBucket
 
@@ -18,11 +18,17 @@ def _key(kind, value):
 
 
 def _consume(db, key, window, limit):
+    dialect = db.get_bind().dialect.name
+    if dialect not in {"sqlite", "postgresql"}:
+        raise RuntimeError("Unsupported admission database")
+    insert = postgresql.insert if dialect == "postgresql" else sqlite.insert
     stmt = insert(LoginThrottleBucket).values(key=key, window=window, attempts=1)
     stmt = stmt.on_conflict_do_update(
         index_elements=["key", "window"],
         set_={"attempts": LoginThrottleBucket.attempts + 1},
         where=LoginThrottleBucket.attempts < limit)
+    if dialect == "postgresql":
+        return db.scalar(stmt.returning(LoginThrottleBucket.attempts)) is not None
     return db.execute(stmt).rowcount == 1
 
 

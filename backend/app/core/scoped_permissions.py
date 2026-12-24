@@ -1,5 +1,5 @@
 """Scoped policy decisions. No fallback to legacy global roles for members."""
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 
 from backend.app.db.models import User
 from backend.app.db.organization_models import (
@@ -9,7 +9,8 @@ from backend.app.db.organization_models import (
 # Fixed capability catalog; admin UI cannot invent permission codes.
 BUILTINS = {
     "BASIC": ("基础用户", ("asset:read",)),
-    "AGENT": ("Agent 使用者", ("agent:use", "sql:test")),
+    "AGENT": ("Agent 使用者", ("agent:use",)),
+    "SQL_TESTER": ("合成测试员", ("sql:test",)),
     "MAINTAINER": ("数据维护员", ("asset:read", "asset:maintain")),
     "AUTHOR": ("知识编制员", ("knowledge:author",)),
     "REVIEWER": ("知识审核员", ("knowledge:review",)),
@@ -38,32 +39,51 @@ def active_membership(db, user_id):
     return db.scalar(select(Membership).join(Tenant, Tenant.id == Membership.tenant_id)
                      .join(User, User.id == Membership.user_id)
                      .where(Membership.user_id == user_id, Tenant.status == "ENABLED",
-                            User.status == "ENABLED", User.role == "SCOPED"))
+                            User.status == "ENABLED", User.role == "SCOPED")
+                     .execution_options(populate_existing=True))
 
 
-def grants(db, user_id):
-    membership = active_membership(db, user_id)
-    if membership is None:
-        return []
-    stmt = (select(RoleBinding.department_id, RolePermission.permission)
+def _grant_rows(user_id):
+    """Resolve complete grant pairs in SQL, including the current membership."""
+    return (select(RoleBinding.department_id, RolePermission.permission)
             .select_from(RoleBinding)
+            .join(Membership, and_(Membership.user_id == RoleBinding.user_id,
+                                   Membership.tenant_id == RoleBinding.tenant_id))
+            .join(User, User.id == Membership.user_id)
+            .join(Tenant, Tenant.id == Membership.tenant_id)
             .join(ScopedRole, (ScopedRole.tenant_id == RoleBinding.tenant_id) &
                   (ScopedRole.code == RoleBinding.role_code))
             .join(RolePermission, (RolePermission.tenant_id == ScopedRole.tenant_id) &
                   (RolePermission.role_code == ScopedRole.code))
-            .where(RoleBinding.user_id == user_id, RoleBinding.tenant_id == membership.tenant_id))
-    valid_departments = set(db.scalars(select(Department.id).where(
-        Department.tenant_id == membership.tenant_id)))
-    return [(dept, perm) for dept, perm in db.execute(stmt)
-            if perm in PERMISSIONS and ((dept is None and perm in UNIT_PERMISSIONS) or
-                                        (dept in valid_departments and perm not in UNIT_PERMISSIONS))]
+            .outerjoin(Department, and_(Department.tenant_id == RoleBinding.tenant_id,
+                                        Department.id == RoleBinding.department_id))
+            .where(RoleBinding.user_id == user_id, Tenant.status == "ENABLED",
+                   User.status == "ENABLED", User.role == "SCOPED",
+                   or_(ScopedRole.kind == "BUILTIN",
+                       and_(ScopedRole.kind == "CUSTOM",
+                            RolePermission.permission.in_(CUSTOM_PERMISSIONS))),
+                   or_(and_(RoleBinding.department_id.is_(None),
+                            RolePermission.permission.in_(UNIT_PERMISSIONS)),
+                       and_(Department.id.is_not(None),
+                            RolePermission.permission.in_(PERMISSIONS - UNIT_PERMISSIONS)))))
+
+
+def grants(db, user_id):
+    return [(dept, perm) for dept, perm in db.execute(_grant_rows(user_id))]
+
+
+def readable_departments(user_id, tenant_id):
+    """Embed in the asset statement so a revoked binding cannot survive in a Python set."""
+    return (_grant_rows(user_id).with_only_columns(RoleBinding.department_id)
+            .where(RoleBinding.tenant_id == tenant_id, Membership.must_change_password.is_(False),
+                   RolePermission.permission == "asset:read"))
 
 
 def allowed_in(db, user_id, tenant_id, permission, department_id=None):
-    membership = active_membership(db, user_id)
-    if not membership or membership.tenant_id != tenant_id:
-        return False
-    return (department_id, permission) in grants(db, user_id)
+    stmt = _grant_rows(user_id).where(RoleBinding.tenant_id == tenant_id,
+                                      RoleBinding.department_id == department_id,
+                                      RolePermission.permission == permission)
+    return db.scalar(select(stmt.exists()))
 
 
 def departments_for(db, user_id, permission):

@@ -40,13 +40,20 @@ def guard(db, user, tenant_id=None):
 
 
 def lock_tenant(db, actor, tenant_id):
-    # Obtain the SQLite writer lock before evaluating permissions or mutations.
-    # Shared PostgreSQL deployment is not certified by this path.
-    if db.get_bind().dialect.name != "sqlite":
+    # Take the tenant lock first and then re-read identity and grants. Other
+    # tenants need not wait for these operations on PostgreSQL.
+    dialect = db.get_bind().dialect.name
+    if dialect == "postgresql":
+        db.scalar(select(Tenant.id).where(Tenant.id == tenant_id).with_for_update())
+    elif dialect == "sqlite":
+        db.execute(update(Tenant).where(Tenant.id == tenant_id).values(status=Tenant.status)
+                   .execution_options(synchronize_session=False))
+    else:
         raise HTTPException(503, "Organization write backend not accepted")
-    db.execute(update(Tenant).where(Tenant.id == tenant_id).values(status=Tenant.status)
-               .execution_options(synchronize_session=False))
     db.refresh(actor)
+    digest = getattr(actor, "_auth_session_digest", None)
+    if (digest or access_policy.ENV != "test") and auth_sessions.live_user(db, digest) is not actor:
+        raise HTTPException(401, "Session revoked")
     if actor.status != "ENABLED":
         raise HTTPException(403, "Account not enabled")
 
@@ -323,10 +330,17 @@ def assign_asset(tenant_id: str, body: AssignAsset, actor: User = Depends(get_cu
     guard(db, actor)
     tenant(db, actor, tenant_id, write=True)
     department(db, tenant_id, body.departmentId)
-    if not db.get(Dataset, body.datasetId):
+    dataset = db.get(Dataset, body.datasetId, with_for_update=True, populate_existing=True)
+    if not dataset:
         raise HTTPException(404, "Dataset not found")
-    if db.get(AssetScope, body.datasetId):
+    if dataset.owner_tenant_id not in (None, tenant_id) or db.get(AssetScope, body.datasetId):
         raise HTTPException(409, "Dataset already assigned; reassignment requires a reviewed migration")
+    dataset.owner_tenant_id = tenant_id
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Dataset name conflicts within this workspace") from None
     db.add(AssetScope(dataset_id=body.datasetId, tenant_id=tenant_id, department_id=body.departmentId))
     audit(db, actor, "DATASET_SCOPE_ASSIGNED", body.datasetId, tenant_id)
     commit(db)
