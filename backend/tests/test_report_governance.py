@@ -176,3 +176,94 @@ def test_objection_cannot_reuse_the_same_publication_as_another_correction(direc
     assert closed["reviewVersionId"] == revised["versionId"] and closed["resolvedVersionId"] is None
     assert [event["action"] for event in closed["events"]] == ["CORRECTED", "OBJECTED", "EXPLAINED"]
     assert ops.run(factory)["status"] == "ok"
+
+
+def _open_dispute(clients, ids, version_id):
+    issue = _post(clients["reader"], PORTAL + "/issues", {
+        "versionId": version_id, "period": SEP, "reason": "需复核原统计日地区归属"}, 201)
+    url = ADMIN + "/issues/" + issue["id"]
+    _post(clients["review_admin"], url + "/escalate", {
+        "revision": 1, "reason": "请核准旧期统计条款", "recipientId": ids["publish"],
+        "dueDate": str(auth_sessions.now().date() + timedelta(days=2))})
+    return url
+
+
+def _allow_guidance(monkeypatch, sessions):
+    ids = _ids(sessions)
+    with sessions() as db:
+        _grant(db, ids["reader"], ("AGENT",))
+        db.commit()
+    monkeypatch.setenv("DATACONTROL_SCOPED_GUIDANCE", "1")
+    monkeypatch.setenv("DATACONTROL_SCOPED_WORK", "1")
+    return ids
+
+
+def test_dispute_keeps_original_readable_but_suspends_its_citation(directory, factory):  # noqa: F811
+    clients, keys = directory
+    reader = clients["reader"]
+    source = PORTAL + "/items/" + keys["monthly"]
+    item = _get(reader, source, period=SEP)["data"]
+    assert item["citation"]
+    url = _open_dispute(clients, _ids(factory), item["versionId"])
+    disputed = _get(reader, source, period=SEP)["data"]
+    assert disputed["underReview"] and disputed["sourceClause"] == item["sourceClause"]
+    assert disputed["citation"] is None
+    checked = _get(reader, PORTAL + "/citations/" + item["versionId"], period=SEP)["data"]
+    assert checked["sameVersion"] and checked["current"]["citation"] is None
+    compare = dict(leftId=keys["monthly"], rightId=keys["quarterly"], period=SEP)
+    result = _post(reader, PORTAL + "/comparisons", compare)
+    assert result["dimensions"] and result["left"]["underReview"] and not result["comparable"]
+    assert result["right"]["citation"]
+    _post(clients["publish_admin"], url + "/explain", {
+        "revision": 2, "reason": "核定结论无需修订", "clause": "第一条", "review": "九月按机构所在地"})
+    assert _get(reader, source, period=SEP)["data"]["citation"] == item["citation"]
+    _post(reader, PORTAL + "/issues/" + url.split("/")[-1] + "/object",
+          {"revision": 3, "reason": "请再核查所引条款"})
+    assert _get(reader, source, period=SEP)["data"]["citation"] is None
+
+
+def test_dispute_rechecks_guidance_including_replay_and_unresolved_selection(directory, factory, monkeypatch):  # noqa: F811
+    clients, keys = directory
+    reader = clients["reader"]
+    ids = _allow_guidance(monkeypatch, factory)
+    api = "/api/v1/scoped/guidance"
+    def ask(code="monthly", period=SEP, **kw):
+        return dict(requestKey=str(uuid4()), itemId=keys[code], period=period, **kw)
+
+    request = ask()
+    answer = _post(reader, api, request)
+    previous = answer["evidence"][0]
+    _open_dispute(clients, ids, previous["versionId"])
+    replay = reader.get(api + "/" + answer["id"])
+    assert replay.status_code == 409 and previous["sourceClause"] not in replay.text
+    for pending in (request, ask(), ask("quarterly", rightId=keys["monthly"]),
+                    dict(requestKey=str(uuid4()), query="M01", period=SEP)):
+        _post(reader, api, pending, 409)
+    assert _post(reader, api, ask(period="2026-09-29"))["evidence"][0]["citation"]
+    assert _post(reader, api, ask(period=NOV))["evidence"][0]["version"] == 2
+    related = _post(reader, api, ask("quarterly", intent="impact"))["related"]
+    assert {r["reportCode"]: r["underReview"] for r in related} == {"M01": True, "Q01": False}
+    choice = _post(reader, api, dict(requestKey=str(uuid4()), query="地区贷款余额", period=SEP))
+    assert choice["state"] == "clarify" and not choice["evidence"]
+    assert {r["reportCode"]: r["underReview"] for r in choice["choices"]} == {"M01": True, "Q01": False}
+    select = api + "/" + choice["id"] + "/decisions"
+    _post(reader, select, dict(requestKey=str(uuid4()), itemId=keys["monthly"], revision=1), 409)
+    good = _post(reader, select, dict(requestKey=str(uuid4()), itemId=keys["quarterly"], revision=1))
+    assert good["evidence"][0]["reportCode"] == "Q01"
+
+
+def test_dispute_prevents_new_and_pending_report_drafts_only_for_that_day(directory, factory, monkeypatch):  # noqa: F811
+    clients, keys = directory
+    reader = clients["reader"]
+    ids = _allow_guidance(monkeypatch, factory)
+    api = "/api/v1/scoped/work"
+    def body(period=SEP):
+        return dict(requestKey=str(uuid4()), itemId=keys["monthly"], period=period,
+                    kind="extraction", datasetId="a1", fields=["org"], question="核对地区归属")
+    prior = _post(reader, api, body(), 201)
+    item = _get(reader, PORTAL + "/items/" + keys["monthly"], period=SEP)["data"]
+    _open_dispute(clients, ids, item["versionId"])
+    blocked = _get(reader, api + "/" + prior["id"])["data"]
+    assert blocked["status"] == "stale" and not blocked["result"] and not blocked["fields"]
+    _post(reader, api, body(), 409)
+    assert _post(reader, api, body("2026-09-29"), 201)["status"] == "queued"
