@@ -2,6 +2,27 @@
 const { chromium, expect } = require('../web/node_modules/@playwright/test')
 const fs = require('node:fs')
 const path = require('node:path')
+async function continueTask(page) {
+  const origin = 'http://127.0.0.1:5173'
+  const work = origin + '/api/v1/scoped/work'
+  const headers = {Origin:origin, 'X-DataControl-Client':'browser'}
+  const tasks = (await (await page.request.get(work)).json()).data
+  const pending = tasks.find(t=>t.status==='awaiting_input')
+  const path = work+'/'+pending.id
+  async function decide(task,action,extra={}) {
+    const data = {action, requestKey:crypto.randomUUID(), version:task.version, ...extra}
+    const res = await page.request.post(path+'/decisions',{headers,data})
+    expect(res.status()).toBe(200)
+    return (await res.json()).data
+  }
+  const queued=await decide(pending,'revise',{fields:['stat_date','client_region','mortgage_balance']})
+  expect(queued.status).toBe('queued')
+  const latest=async()=>(await (await page.request.get(path)).json()).data
+  await expect.poll(async()=>(await latest()).status,{timeout:15000}).toBe('awaiting_review')
+  const ready=await latest()
+  expect(ready.result.sqlExecuted).toBe(false)
+  expect((await decide(ready,'approve')).status).toBe('completed')
+}
 async function main() {
   const home = process.env.DC_DEMO_HOME
   const { token } = JSON.parse(fs.readFileSync(path.join(home, 'running.json'), 'utf-8'))
@@ -50,6 +71,7 @@ async function main() {
         await expect(page.getByText(/green_balance/).first()).toBeVisible()
         await page.getByRole('button',{name:'任务与成果'}).click()
         await expect(page.getByText(/住房贷款/).first()).toBeVisible()
+        await continueTask(page)
       }
       await page.close()
       console.log('Portal',role,'OK')
