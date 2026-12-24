@@ -25,6 +25,7 @@ from backend.app.api.assets import router as assets_router
 from backend.app.api.auth import router as auth_router, admin_auth_router, resolve_user
 from backend.app.core import access_policy, browser_security, scoped_boundary, portal_runtime
 from backend.app.core.native_observability import NativeObservability
+from backend.app.core.portal_capacity import PortalCapacity
 from backend.app.db.session import SessionLocal
 from backend.app.api.details import router as details_router
 from backend.app.api.naming_workbench import router as naming_router
@@ -42,6 +43,9 @@ async def lifespan(app: FastAPI):
     app.state.scoped_staging_ready = False
     access_policy.check_startup()
     with SessionLocal() as db:
+        # Eight reusable connections per process, with overflow reserved for probes and cleanup.
+        app.state.portal_slots = (Semaphore(8) if access_policy.scoped_pilot()
+                                  and db.get_bind().dialect.name == "postgresql" else None)
         if access_policy.ENV == "staging":
             portal_runtime.assert_ready(db)
             # Bound expensive password work before acquiring a DB session.
@@ -105,11 +109,7 @@ async def access_boundary(request: Request, call_next):
                                         headers={"Cache-Control": "no-store", "WWW-Authenticate": "Bearer"})
                 if denied:
                     return JSONResponse({"detail": denied}, status_code=403, headers={"Cache-Control": "no-store"})
-    if access_policy.ENV == "staging" and path in {"/api/v1/auth/login", "/api/v1/admin/auth/login"}:
-        async with request.app.state.login_slots:
-            response = await call_next(request)
-    else:
-        response = await call_next(request)
+    response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -117,6 +117,7 @@ async def access_boundary(request: Request, call_next):
         response.headers["Cache-Control"] = "no-store"
     return response
 
+app.add_middleware(PortalCapacity)
 app.add_middleware(NativeObservability)
 
 app.include_router(scoped_guidance_router)
