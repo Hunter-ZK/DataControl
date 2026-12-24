@@ -40,7 +40,7 @@ def main():
             ["pytest", "-q", "--tb=short", "backend/tests/test_scoped_field_lookup.py",
              "backend/tests/test_scoped_reports.py", "backend/tests/test_scoped_guidance.py",
              "backend/tests/test_scoped_work.py", "backend/tests/test_native_operations.py",
-             "backend/tests/test_postgres_foundation.py"],
+             "backend/tests/test_native_dictionary.py", "backend/tests/test_postgres_foundation.py"],
         ]:
             subprocess.run([sys.executable, "-m", *args], env=env, cwd=ROOT, check=True)
     finally:
