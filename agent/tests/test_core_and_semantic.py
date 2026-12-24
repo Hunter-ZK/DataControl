@@ -334,3 +334,28 @@ def test_context_does_not_treat_ambiguous_metric_as_selected():
     assert result['status'] == 'needs_clarification'
     assert result['metrics'] == []
     assert {'loan_balance', 'new_loan_amount'} <= {item['id'] for item in result['metricCandidates']}
+
+
+@pytest.mark.parametrize("comparison,anchor", [(ComparisonKind.YOY, "2025-08"), (ComparisonKind.MOM, "2026-07")])
+def test_comparison_preserves_missing_null_and_zero_in_an_isolated_fixture(comparison, anchor):
+    # Execute only our fixed test expression against ephemeral synthetic rows.
+    import sqlite3
+    from contextlib import closing
+
+    sql = _p2_core().compile_query(AuthzContext.system(), QueryIR(
+        metric_id="loan_balance", dimensions=("region_code",), time_values=("2026-08",), comparison=comparison,
+    ))["sql"]
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("ATTACH DATABASE ':memory:' AS dw")
+        db.execute("CREATE TABLE dw.dwd_loan_snapshot (region_code TEXT, stat_month TEXT, balance_amt INT, currency_cd TEXT)")
+        rows = [(k, anchor, 100, "CNY") for k in ("absent", "null", "zero", "growth")]
+        rows.extend([("absent", "2026-08", 110, "USD"), ("null", "2026-08", None, "CNY"),
+                     ("zero", "2026-08", 0, "CNY"), ("growth", "2026-08", 110, "CNY"),
+                     ("no_base", "2026-08", 100, "CNY"), ("zero_base", anchor, 0, "CNY"),
+                     ("zero_base", "2026-08", 100, "CNY")])
+        db.executemany("INSERT INTO dw.dwd_loan_snapshot VALUES (?, ?, ?, ?)", rows)
+        data = {r[0]: r[1:] for r in db.execute(sql)}
+    assert data == {
+        "absent": (None, 100, None), "null": (None, 100, None), "zero": (0, 100, -1.0),
+        "growth": (110, 100, 0.1), "no_base": (100, None, None), "zero_base": (100, 0, None),
+    }

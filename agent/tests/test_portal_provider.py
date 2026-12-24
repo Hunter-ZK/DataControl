@@ -11,7 +11,7 @@ def handler(request:httpx.Request):
     if path.endswith('/tables'):
         return httpx.Response(200,json={"code":"OK","data":[{"assetId":"DS000001","tableName":"dw.dwd_loan_snapshot","bizName":"贷款余额快照"}]})
     if path.endswith('/metrics'):
-        return httpx.Response(200,json={"code":"OK","data":[{"metricCode":"loan_balance","name":"贷款余额","aliases":"余额","sourceDatasetId":"DS000001","aggregation":"sum","measureColumn":"balance_amt","timeAdditivity":"non_additive","caliber":"期末余额"}]})
+        return httpx.Response(200,json={"code":"OK","data":[{"metricCode":"loan_balance","name":"贷款余额","aliases":"余额","sourceDatasetId":"DS000001","aggregation":"sum","mandatoryFilters":[],"measureColumn":"balance_amt","timeAdditivity":"non_additive","caliber":"期末余额"}]})
     return httpx.Response(404)
 
 def test_portal_is_read_only_fact_source_for_agent_core():

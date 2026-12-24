@@ -217,11 +217,11 @@ class SemanticCompiler:
     def _conditional_aggregate(metric: MetricDefinition, condition: str) -> str:
         aggregation = metric.aggregation.strip().upper()
         measure = _ident(metric.measure)
-        if aggregation == "SUM":
-            return f"SUM(CASE WHEN {condition} THEN {measure} ELSE 0 END)"
+        # An unrelated period must not contribute zero. Missing and all-NULL
+        # periods remain incomparable, while an observed zero remains a value.
         if aggregation == "COUNT":
-            return f"COUNT(CASE WHEN {condition} THEN {measure} ELSE NULL END)"
-        if aggregation in {"AVG", "MAX", "MIN"}:
+            return f"NULLIF(COUNT(CASE WHEN {condition} THEN {measure} ELSE NULL END), 0)"
+        if aggregation in {"SUM", "AVG", "MAX", "MIN"}:
             return f"{aggregation}(CASE WHEN {condition} THEN {measure} ELSE NULL END)"
         raise SemanticCompileError(
             f"comparison does not support aggregation '{metric.aggregation}' for {metric.id}"
@@ -373,8 +373,8 @@ class SemanticCompiler:
             f"{current_value} AS {_ident(metric.id + '_current')}",
             f"{prior_value} AS {_ident(metric.id + '_previous')}",
             (
-                f"CASE WHEN {prior_value} IS NULL OR {prior_value} = 0 THEN NULL "
-                f"ELSE ({current_value} - {prior_value}) / {prior_value} END AS {alias}"
+                f"CASE WHEN {current_value} IS NULL OR {prior_value} IS NULL OR {prior_value} = 0 THEN NULL "
+                f"ELSE 1.0 * ({current_value} - {prior_value}) / {prior_value} END AS {alias}"
             ),
         ]
         where_parts = [_filter_sql(item) for item in filters]

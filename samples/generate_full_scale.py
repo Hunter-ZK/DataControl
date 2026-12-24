@@ -115,6 +115,7 @@ def main() -> None:
             db.add(Metric(asset_id=aid("MT", i), metric_code=f"metric_{i:03d}", metric_name=name, aliases=f"{name},指标{i:03d}",
                           biz_definition=f"{name}的标准业务指标定义与统计用途。", source_dataset_id=src.asset_id,
                           aggregation="count_distinct" if count_metric else "sum", measure_column="cust_id" if count_metric else "balance_amt",
+                          mandatory_filters='[{"field":"status","op":"ne","value":"cancelled"}]',
                           time_field="dt", caliber_desc="按有效统计日归集，剔除 cancelled 状态；时点余额不得跨期直接相加。"))
         db.commit()
 

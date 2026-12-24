@@ -233,7 +233,7 @@ def main() -> None:
 
         metric_id = 1
         for code, name, aliases, source_num, agg, measure, time_field, additivity, valid_dims, caliber in CORE_METRICS:
-            db.add(Metric(asset_id=aid("MT", metric_id), metric_code=code, metric_name=name, aliases=aliases,
+            db.add(Metric(asset_id=aid("MT", metric_id), mandatory_filters="[]", metric_code=code, metric_name=name, aliases=aliases,
                           biz_definition=f"{name}标准业务指标", source_dataset_id=aid("DS", source_num), stat_system_code="SS-FIN-2026",
                           aggregation=agg, measure_column=measure, time_field=time_field, time_additivity=additivity,
                           caliber_desc=caliber, valid_dimensions=valid_dims, status="ONLINE"))
@@ -255,7 +255,7 @@ def main() -> None:
         for source_num, base_name, measure, time_field, dims in derived_specs:
             for variant in metric_variants:
                 code = f"metric_{measure}_{metric_id:03d}"
-                db.add(Metric(asset_id=aid("MT", metric_id), metric_code=code, metric_name=f"{base_name}{variant}", aliases=f"{base_name}{variant}",
+                db.add(Metric(asset_id=aid("MT", metric_id), mandatory_filters="[]", metric_code=code, metric_name=f"{base_name}{variant}", aliases=f"{base_name}{variant}",
                               biz_definition=f"{base_name}{variant}测试指标", source_dataset_id=aid("DS", source_num), stat_system_code="SS-FIN-2026",
                               aggregation="sum", measure_column=measure, time_field=time_field,
                               time_additivity="NON_ADDITIVE" if ("balance" in measure or time_field == "stat_month" and "amount" not in measure) else "ADDITIVE",

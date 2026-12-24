@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Any
 
@@ -23,27 +24,49 @@ def _tokens(value: Any) -> tuple[str, ...]:
     return tuple(x.strip() for x in _SPLIT.split(str(value)) if x.strip())
 
 
+# Standalone Agent. Mirror the Portal filter contract without importing the Portal.
+def _unique_keys(pairs):
+    data = {}
+    for name, value in pairs:
+        if name in data:
+            raise ValueError("Duplicate mandatory filter key")
+        data[name] = value
+    return data
+
+
+def _valid_filter(item):
+    if not isinstance(item, dict) or set(item) - {"field", "op", "value", "label"}:
+        return False
+    field, op, value = item.get("field"), item.get("op"), item.get("value")
+    if not isinstance(field, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", field):
+        return False
+    if not isinstance(op, str):
+        return False
+    op = op.casefold()
+    if op in {"is_null", "is_not_null"}:
+        return value is None
+    if op in {"in", "not_in", "between"}:
+        if not isinstance(value, list) or not value or (op == "between" and len(value) != 2):
+            return False
+        values = value
+    elif op in {"eq", "ne", "gt", "gte", "lt", "lte", "contains", "startswith", "endswith"}:
+        values = [value]
+    else:
+        return False
+    return all((isinstance(v, str) and v.strip()) or isinstance(v, int)
+               or (isinstance(v, float) and math.isfinite(v)) for v in values)
+
+
 def _mandatory_filters(value: Any) -> tuple[MandatoryFilter, ...]:
-    if value is None or value == "":
-        return ()
-    payload = value
-    if isinstance(value, str):
-        try:
-            payload = json.loads(value)
-        except json.JSONDecodeError:
-            return ()
-    if not isinstance(payload, list):
-        return ()
-    filters: list[MandatoryFilter] = []
-    for item in payload:
-        if not isinstance(item, dict):
-            continue
-        field = str(item.get("field") or "").strip()
-        op = str(item.get("op") or "eq").strip()
-        if not field or "value" not in item:
-            continue
-        filters.append(MandatoryFilter(field=field, op=op, value=item.get("value")))
-    return tuple(filters)
+    """Only an explicit empty array can assert a metric has no required filters."""
+    try:
+        payload = json.loads(value, object_pairs_hook=_unique_keys) if isinstance(value, str) else value
+        if not isinstance(payload, list) or not all(_valid_filter(i) for i in payload):
+            raise ValueError("Expected explicit mandatory filters")
+    except (ValueError, RecursionError) as exc:
+        raise PortalMetadataError("Missing or invalid mandatory filters. Check the governed definition.") from exc
+    return tuple(MandatoryFilter(field=i["field"], op=i["op"].casefold(), value=i.get("value"))
+                 for i in payload)
 
 
 def load_portal_semantics(

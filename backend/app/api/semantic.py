@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import math
+import re
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
@@ -19,14 +21,47 @@ def _tokens(value: str | None) -> list[str]:
     return [item.strip() for item in normalized.split(",") if item.strip()]
 
 
+# This Portal must also run without the Agent package.
+def _unique_keys(pairs):
+    data = {}
+    for name, value in pairs:
+        if name in data:
+            raise ValueError("Duplicate mandatory filter key")
+        data[name] = value
+    return data
+
+
+def _valid_filter(item):
+    if not isinstance(item, dict) or set(item) - {"field", "op", "value", "label"}:
+        return False
+    field, op, value = item.get("field"), item.get("op"), item.get("value")
+    if not isinstance(field, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", field):
+        return False
+    if not isinstance(op, str):
+        return False
+    op = op.casefold()
+    if op in {"is_null", "is_not_null"}:
+        return value is None
+    if op in {"in", "not_in", "between"}:
+        if not isinstance(value, list) or not value or (op == "between" and len(value) != 2):
+            return False
+        values = value
+    elif op in {"eq", "ne", "gt", "gte", "lt", "lte", "contains", "startswith", "endswith"}:
+        values = [value]
+    else:
+        return False
+    return all((isinstance(v, str) and v.strip()) or isinstance(v, int)
+               or (isinstance(v, float) and math.isfinite(v)) for v in values)
+
+
 def _json_list(value: str | None) -> list[dict]:
-    if not value:
-        return []
     try:
-        payload = json.loads(value)
-    except json.JSONDecodeError:
-        return []
-    return payload if isinstance(payload, list) else []
+        payload = json.loads(value, object_pairs_hook=_unique_keys)
+        if not isinstance(payload, list) or not all(_valid_filter(i) for i in payload):
+            raise ValueError("Expected explicit mandatory filters")
+        return payload
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise HTTPException(409, "指标强制条件缺失或损坏，请核对已批准的定义。") from exc
 
 
 @router.get("/metrics/{metric_code}")

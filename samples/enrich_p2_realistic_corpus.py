@@ -313,10 +313,10 @@ def _upsert_standard(db, spec: tuple[str, str, str, str, str, str | None], idx: 
     standard.status = "EFFECTIVE"
 
 
-def _metric_filters(source_dataset_id: str) -> str | None:
+def _metric_filters(source_dataset_id: str) -> str:
     if source_dataset_id in {"DS000004", "DS000013", "DS000018"}:
         return json.dumps([{"field": "currency_cd", "op": "eq", "value": "CNY", "label": "人民币"}], ensure_ascii=False)
-    return None
+    return "[]"
 
 
 def main() -> None:
