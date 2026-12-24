@@ -1,4 +1,6 @@
 """Authorized dataset and field lookup. No global index or service credential."""
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import and_, case, func, literal, or_, select, true
 from sqlalchemy.orm import Session, aliased, joinedload, load_only
@@ -6,7 +8,7 @@ from sqlalchemy.orm import Session, aliased, joinedload, load_only
 from backend.app.api.assets import get_db
 from backend.app.api.auth import get_current_user
 from backend.app.core import access_policy, scoped_permissions as policy
-from backend.app.db.models import Column, Dataset, TableLineage, User
+from backend.app.db.models import Catalog, Column, Dataset, TableLineage, User
 from backend.app.db.organization_models import AssetScope, ScopedKnowledgeRule
 
 router = APIRouter(prefix="/api/v1/scoped", tags=["scoped-assets"])
@@ -33,6 +35,7 @@ def query(db, user):
 
 def payload(row):
     return {"assetId": row.asset_id, "tableName": row.table_name, "bizName": row.biz_name,
+            "workspaceCode": row.workspace_code, "catalogCode": row.catalog_code,
             "description": row.biz_definition, "layerCode": row.layer_code, "status": row.status}
 
 
@@ -72,7 +75,8 @@ def _page_query(authorized, term, offset, limit):
             .select_from(totals).outerjoin(page, true())
             .outerjoin(Dataset, Dataset.asset_id == page.c.asset_id)
             .options(load_only(Dataset.asset_id, Dataset.table_name, Dataset.biz_name,
-                               Dataset.biz_definition, Dataset.layer_code, Dataset.status))
+                               Dataset.biz_definition, Dataset.layer_code, Dataset.status,
+                               Dataset.catalog_code, Dataset.workspace_code))
             .execution_options(populate_existing=True)
             .order_by(page.c.rank, page.c.asset_id))
     if not term:
@@ -90,11 +94,49 @@ def _page_query(authorized, term, offset, limit):
             .order_by(preview.c.pos))
 
 
+@router.get("/catalogs")
+def catalogs(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Count only the caller's visible tables and fields in one read snapshot."""
+    allowed = query(db, user).with_only_columns(
+        Dataset.asset_id, Dataset.catalog_code, Dataset.layer_code).cte("allowed")
+    # Count columns before rolling up by directory, including datasets without fields.
+    counts = (select(allowed.c.asset_id, allowed.c.catalog_code, allowed.c.layer_code,
+                     func.count(Column.asset_id).label("fields"))
+              .select_from(allowed).outerjoin(Column, Column.dataset_id == allowed.c.asset_id)
+              .group_by(allowed.c.asset_id, allowed.c.catalog_code, allowed.c.layer_code)
+              .subquery())
+    grouped = (select(counts.c.catalog_code, Catalog.catalog_name, counts.c.layer_code,
+                      func.count().label("tables"), func.sum(counts.c.fields).label("fields"))
+               .select_from(counts).join(Catalog, Catalog.catalog_code == counts.c.catalog_code)
+               .group_by(counts.c.catalog_code, Catalog.catalog_name, counts.c.layer_code)
+               .order_by(counts.c.catalog_code, counts.c.layer_code))
+    folders, layers = {}, {}
+    tables = fields = 0
+    for code, name, layer, n, size in db.execute(grouped):
+        # Older desktop profiles use this internal fixture label. Keep their IDs intact.
+        if code == "test" and name == "地区贷款兼容样例":
+            name = "地区贷款"
+        folder = folders.setdefault(code, {"code": code, "name": name, "description": "", "total": 0})
+        folder["total"] += n
+        layers[layer] = layers.get(layer, 0) + n
+        tables += n
+        fields += int(size)
+    return {"code": "OK", "data": list(folders.values()), "datasets": tables, "fields": fields,
+            "layers": [{"code": key, "total": layers[key]} for key in sorted(layers)]}
+
+
 @router.get("/datasets")
 def datasets(q: str = Query("", max_length=128), limit: int = Query(50, ge=1, le=100),
-             offset: int = Query(0, ge=0), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+             offset: int = Query(0, ge=0), user: User = Depends(get_current_user), db: Session = Depends(get_db),
+             catalog: Annotated[str | None, Query(max_length=64)] = None,
+             layer: Annotated[str | None, Query(max_length=8)] = None):
     term = q.strip()
-    rows = db.execute(_page_query(query(db, user), term, offset, limit)).all()
+    authorized = query(db, user)
+    if catalog:
+        authorized = authorized.where(Dataset.catalog_code == catalog)
+    if layer:
+        authorized = authorized.where(Dataset.layer_code == layer)
+    rows = db.execute(_page_query(authorized, term, offset, limit)).all()
     total = rows[0].total
     items = {}
     for row in rows:

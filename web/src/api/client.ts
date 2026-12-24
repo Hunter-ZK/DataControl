@@ -754,7 +754,15 @@ export const organizationApi = {
   unbind:(id:string,bindingId:string)=>remove(orgPath(id)+'/bindings/'+encodeURIComponent(bindingId)),
   assign:(id:string,body:{datasetId:string;departmentId:string})=>post(orgPath(id)+'/asset-scopes',body),
 }
+export interface ScopedCatalogIndex {
+  data: { code: string; name: string; description: string; total: number }[]
+  layers: { code: string; total: number }[]
+  datasets: number
+  fields: number
+}
 export interface ScopedDataset {
+  catalogCode?: string
+  workspaceCode?: string
   assetId: string
   tableName: string
   bizName: string
@@ -768,6 +776,7 @@ interface ScopedPage { data: ScopedDataset[]; total?: number; nextOffset?: numbe
 export interface ScopedDatasetDetail extends ScopedDataset {columns:{assetId:string;columnName:string;cnName:string|null;dataType:string;description:string|null}[]}
 export interface ScopedLineage {source:string;sourceName:string;sourceTable:string;target:string;targetName:string;targetTable:string;evidence:string}
 export const scopedAssetApi = {
+  catalogs: async ()=>(await http.get<ScopedCatalogIndex>('/scoped/catalogs')).data,
   permissions:()=>get<{tenantId:string;grants:{departmentId:string|null;permission:string;implemented:boolean}[]}>('/scoped/permissions'),
   list: async (q: string, offset: number) => {
     const { data } = await http.get<ScopedPage>('/scoped/datasets', { params: { q, offset, limit: 50 } })

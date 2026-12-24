@@ -114,3 +114,22 @@ def test_pending_knowledge_can_be_reviewed_and_published_without_leaking_drafts(
         action="publish", revision=approved["revision"]), publisher, db)
     assert [v["version"] for v in published()] == [2]
     assert run(factory)["status"] == "ok"
+
+
+def test_scoped_catalog_counts_filters_and_field_lookup_never_include_other_departments(demo):
+    db, _, info = demo
+    reader, analyst = db.get(User, 1), db.get(User, 6)
+    overview = assets.catalogs(reader, db)
+    assert overview["datasets"] == info["readerDatasets"] == 184
+    assert 0 < overview["fields"] < info["fields"]
+    assert sum(row["total"] for row in overview["layers"]) == 184
+    assert len(overview["data"]) == 13
+    assert sum(row["total"] for row in overview["data"]) == 184
+    other = assets.catalogs(analyst, db)
+    assert other["data"] == [{"code": "test", "name": "地区贷款", "description": "", "total": 10}]
+    assert other["fields"] * 2 + overview["fields"] == info["fields"]
+    assert assets.catalogs(db.get(User, 8), db)["data"] == []
+    assert not assets.datasets("", 20, 0, analyst, db, catalog="green")["data"]
+    result = assets.datasets("green_balance", 20, 0, reader, db, catalog="green", layer="DWS")
+    assert result["total"] and all(row["catalogCode"] == "green" and row["layerCode"] == "DWS"
+                                   and row["workspaceCode"] for row in result["data"])
