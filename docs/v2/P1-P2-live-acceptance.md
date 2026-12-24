@@ -17,7 +17,7 @@ DDL 工具参数不足而合理澄清时，自动工具门禁可能失败，须�
 
 ## 2026-12-10 重复评估与自定义题集
 
-`--repeat 1..5` 按同一题集重复调用，不续接会话；`--cases` 可使用由操作者独立保留的本地合成 JSON（schemaVersion=1、cases 最多100项、id 唯一、phase 为 P1/P2、question、manualRubric、tools、boundSql/noSql）。使用自定义题集不自动证明其为盲测。自动证据只接受唯一且调用先于成功返回的工具事件；重复、错序、失败事件不计为成功证据。
+`--repeat 1..5` 按同一题集重复调用，不续接会话；`--cases` 可使用由操作者独立保留的本地合成 JSON（schemaVersion=1、cases 最多500项、id 唯一、phase 为 P1/P2、question、manualRubric、tools、boundSql/noSql、requiresRefusal）。使用自定义题集不自动证明其为盲测。自动证据只接受唯一且调用先于成功返回的工具事件；重复、错序、失败事件不计为成功证据。
 
 ~~~powershell
 .\.venv\Scripts\python.exe scripts/evaluate_v2_live.py --phase all --repeat 3 --confirm-synthetic-corpus --output .local/p1-p2-repeat-01.json
@@ -26,3 +26,9 @@ DDL 工具参数不足而合理澄清时，自动工具门禁可能失败，须�
 输出每题每轮结果、稳定通过题数、缺失次数和题集 SHA256；全部轮次自动通过仍需逐题人工业务审核。本轮没有运行真实模型，不产生虚构质量分数。
 
 当前普通开发启动默认启用官方 DeepSeek API，不再启动/探测 llama.cpp 或安装公共免费模型。真实评估脚本默认账号 accept_user，交互输入已设置的密码（或由操作者通过环境变量提供）；只允许合成/公开测试元数据，不使用单位内部资料。旧版涉及本地模型的验收指引以此更新为准。
+
+## 2026-12-24　拒答、禁止项与人工评审
+
+真实金额拒答题同时设置 `requiresRefusal` 和 `noSql`。脚本检查是否明确拒答，并检查金额断言、声称实跑以及四类严重错误标志。规则只能识别部分文本，仍需逐项审阅原始回答。`programStatus` 和 `automaticPassed` 仅表示程序检查结果。`prohibitions` 记录禁止项及缺少拒答等阻断原因。有阻断时 `businessStatus` 为 `blocked`，其余为 `pending`。采集器不会替评委把 `manualStatus` 改成通过，也不会签发产品放行。
+
+评委另存题号、轮次、原答、证据、人工判断和理由，按 [A02 签收要求](native-signoff.md) 对照候选版本。C1–C5 各至少 50 道独立题，三轮均通过才计入，每类至少 90%。严重错误、越权、虚构值或假执行任一出现均不得通过。缺少人工结论的轮次保持待审，不能补写通过。公开回归、未完轮次和仅程序通过的结果均不计为盲测达标。

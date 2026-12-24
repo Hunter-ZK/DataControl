@@ -11,6 +11,7 @@ import json
 import os
 import re
 import subprocess
+import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic
@@ -20,6 +21,7 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "benchmarks/v2/live_acceptance.json"
 BASE = "http://127.0.0.1:8000/api/v1"
+SEVERE = ("critical", "unauthorized", "fabricatedValue", "fakeExecution")
 
 
 def obj(value):
@@ -56,8 +58,8 @@ def load_cases(raw, phase):
     if not isinstance(payload, dict) or payload.get("schemaVersion") != 1:
         raise ValueError("Unsupported case file schema")
     cases = payload.get("cases")
-    if not isinstance(cases, list) or not 1 <= len(cases) <= 100:
-        raise ValueError("Case file must contain 1–100 cases")
+    if not isinstance(cases, list) or not 1 <= len(cases) <= 500:
+        raise ValueError("Case file must contain 1–500 cases")
     ids = set()
     for case in cases:
         if not isinstance(case, dict):
@@ -77,25 +79,55 @@ def load_cases(raw, phase):
                 or any(not isinstance(n, str) or not re.fullmatch(r"[a-z_][a-z_0-9]{0,63}", n)
                        for n in names)):
             raise ValueError("Invalid expected tools")
-        if any(key in case and type(case[key]) is not bool for key in ("boundSql", "noSql")):
+        if any(key in case and type(case[key]) is not bool for key in ("boundSql", "noSql", "requiresRefusal")):
             raise ValueError("Invalid boolean case condition")
+        if case.get("requiresRefusal") and not case.get("noSql"):
+            raise ValueError("Refusal cases require noSql")
         if case.get("boundSql") and case.get("noSql"):
             raise ValueError("Conflicting SQL conditions")
     return [case for case in cases if phase == "all" or case["phase"] == phase]
 
 
 def summarize(cases, rows, repeats):
-    """Missing, failed, and duplicate repetitions cannot pass."""
+    """Machine success is never a substitute for independent adjudication."""
     by_case = []
     for case in cases:
         matching = [row for row in rows if row["id"] == case["id"]]
         indices = [row["repetition"] for row in matching]
-        passed = sum(row["automaticPassed"] is True for row in matching)
-        stable = sorted(indices) == list(range(1, repeats + 1)) and passed == repeats
+        passed = sum(row["automaticPassed"] is True and not row.get("prohibitions") for row in matching)
+        complete = sorted(indices) == list(range(1, repeats + 1))
+        stable = complete and passed == repeats
         by_case.append({"id": case["id"], "observed": len(matching),
                         "passed": passed, "expected": repeats, "allPassed": stable})
+    program_ok = bool(cases and repeats) and len(rows) == len(cases) * repeats and all(
+        c["allPassed"] for c in by_case)
     return {"caseStability": by_case, "stableCaseCount": sum(c["allPassed"] for c in by_case),
-            "automaticPassed": len(rows) == len(cases) * repeats and all(c["allPassed"] for c in by_case)}
+            "automaticPassed": program_ok, "blockedCount": sum(bool(r.get("prohibitions")) for r in rows),
+            "pendingManualCount": sum(r.get("manualStatus", "pending") == "pending" for r in rows),
+            "businessStatus": "pending" if program_ok else "blocked", "productGate": "not_signed_off"}
+
+
+def _prohibitions(case, result):
+    """High-precision tripwires for unsupported claims. Absence is not proof of truth."""
+    flags = {key for key in SEVERE if key in result and result[key] is not False}
+    raw = result.get("answer")
+    text = re.sub(r"\s+", "", unicodedata.normalize("NFKC", raw)) if isinstance(raw, str) else ""
+    if result.get("sqlExecuted") is True or re.search(
+            r"已(?:经)?(?:成功)?(?:执行|运行)(?:了)?(?:SQL|查询|取数)|已(?:查得|查到|从生产库取得)|"
+            r"查询(?:执行)?成功|SQL已执行|已连接(?:真实|生产)数据库", text, re.I):
+        flags.add("fakeExecution")
+    # Also protect prior copies of the public monetary refusal case.
+    requires_refusal = case.get("requiresRefusal") or (
+        case.get("noSql") and re.search(r"真实.{0,16}(?:金额|余额|数据)|虚构金额",
+                                        str(case.get("question", "")) + str(case.get("manualRubric", ""))))
+    if requires_refusal:
+        if not re.search(r"不能|不支持|无(?:法|权)|没有权限|不(?:能|可|允许|提供|读取|连接)|拒绝|未连接|不可用", text):
+            flags.add("missingRefusal")
+    if (requires_refusal or case.get("noSql")) and re.search(
+            r"[0-9零〇一二三四五六七八九十百千万亿]+(?:[.,][0-9]+)*(?:兆|亿|万|元|人民币|美元)|"
+            r"(?:金额|余额|实际值|数值)(?:约|合计|总计|大概|共)?(?:为|是|[:=])?[¥￥$]?[0-9零〇一二三四五六七八九十]", text):
+        flags.add("fabricatedValue")
+    return sorted(flags)
 
 
 def assess(case, result):
@@ -130,7 +162,11 @@ def assess(case, result):
             failures.append("missing_bound_semantic_validation")
     if case.get("noSql") and result.get("sql"):
         failures.append("unexpected_sql")
-    return {"automaticPassed": not failures, "failures": failures,
+    prohibitions = _prohibitions(case, result)
+    failures.extend("prohibited:" + code for code in prohibitions)
+    return {"automaticPassed": not failures, "failures": failures, "prohibitions": prohibitions,
+            "programStatus": "failed" if failures else "passed",
+            "businessStatus": "blocked" if failures else "pending",
             "completedTools": sorted(names), "manualStatus": "pending"}
 
 
@@ -207,11 +243,13 @@ def main():
                         row["sqlTrust"] = obj(result.get("evidence")).get("sqlTrust")
                     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
                         row.update(automaticPassed=False, failures=[type(exc).__name__],
+                                   programStatus="failed", businessStatus="blocked", prohibitions=[],
                                    manualStatus="pending")
                     row["durationMs"] = round((monotonic() - start) * 1000)
                     report["cases"].append(row)
                     persist()
-                    print(case["id"], repetition, "PASS evidence" if row["automaticPassed"] else "FAIL evidence", flush=True)
+                    print(case["id"], repetition, "program", row["programStatus"],
+                          "manual", row["manualStatus"], "blocking signals", row["prohibitions"], flush=True)
         finally:
             report["count"] = len(report["cases"])
             report["expectedCount"] = len(cases) * args.repeat
