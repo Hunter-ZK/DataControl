@@ -4,9 +4,9 @@ DataControl is a self-contained data-asset service portal and DataAgent product.
 
 ## Native deployment track · 2026-12-24
 
-[统一开发计划](docs/v2/native-implementation.md) · [阶段一复验与签收](docs/v2/native-phase1-acceptance.md) · [Linux 组织门户预发布](deploy/linux/portal-staging.md)
+[原生版全阶段验收清单与操作指引](docs/v2/native-phases-acceptance.md) · [统一开发计划](docs/v2/native-implementation.md) · [Linux 预发布](deploy/linux/portal-staging.md) · [现场签收](docs/v2/native-signoff.md)
 
-Native phase 1 targets synthetic verification only. Production, business-database access and model use by scoped accounts remain disabled. Follow the phase 1 guide on a development checkout before using historical launch instructions.
+原生候选分支 `feature/native-production-phases2-6-20261224` 已接入报送版本、三人审批、按期比较、组织范围内的指引及独立任务。先按验收指引使用临时合成环境。正式启动仍关闭，不接业务数据库，不执行生产 SQL。下列历史启动说明不适用于新组织预发布。
 
 ## Historical phase
 P2 is frozen on `main`. PR #4 on `feature/p3-intelligence-relations` remains a draft while the project completes the first post-P3 hardening increment, **Next-P0: trusted core**.

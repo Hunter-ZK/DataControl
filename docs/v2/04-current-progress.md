@@ -2,9 +2,18 @@
 
 ## 2026-12-24 原生版分支
 
-从 `feature/p1.3-business-rule-governance` 的 `58b0342` 建立 `feature/native-production-phase1-20261224`。阶段 1A、1B、1C 已提交工程实现和合成复验。CI 以候选提交的 Actions 记录为准。生产关闭，尚无现场签收。下一阶段为治理对象、表项版本、来源绑定和审批。
+原生版从 `58b0342` 开始。第一阶段交付点为 `2edea1a`，后续开发集中在 `feature/native-production-phases2-6-20261224`，应用库目标为 `20261224_0027`。当前可进行隔离复验与预发布评审。生产启动仍关闭。
 
-[统一计划与依赖](native-implementation.md) · [阶段一验收](native-phase1-acceptance.md) · [预发布部署](../../deploy/linux/portal-staging.md)
+| 阶段 | 可验证的变化 | 需另行确认 |
+|---|---|---|
+| 1 | 组织身份、资产范围、应用库迁移、双域预发布 | 现场账号与安全基线 |
+| 2 | 表项、版本、条款和来源、审批、纠错、撤回 | 各部门真实口径及释义签字 |
+| 3 | 双端工作区、同名跨期对照、影响和工单 | 跨部门盲测与大规模检索题 |
+| 4 | 8 类可追溯指引、澄清、现权复读、受限 dsh 与 MCP 演练 | 合规模型接入和独立问答评测 |
+| 5 | 数据库队列、双 Worker、SQL 静态诊断、独立合成试验 | 容器宿主策略及业务反例 |
+| 6 | 元数据导入、巡检、追踪、容量与恢复演练、签收核验、部门名单 | 真实高峰、持续监控、故障切换与扩面决策 |
+
+[统一计划](native-implementation.md) · [全阶段验收](native-phases-acceptance.md) · [签收证据](native-signoff.md) · [预发布部署](../../deploy/linux/portal-staging.md)
 
 ## 历史快照
 
