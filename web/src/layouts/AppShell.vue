@@ -90,7 +90,7 @@
         <p v-if="desktop"><b>当前使用合成数据</b>在头像菜单中切换工作身份。数据仅保存在本机，取数草案不会执行。</p>
       </div>
     </el-dialog>
-    <el-dialog v-model="commandOpen" title="快速查找数据资产" width="min(620px,95vw)" class="command-dialog">
+    <el-dialog v-model="commandOpen" destroy-on-close title="快速查找数据资产" width="min(620px,95vw)" class="command-dialog">
       <el-input v-model="commandQuery" autofocus placeholder="数据集、指标、字段或标准名称"
         @input="loadCommandSuggestions" @keydown.enter="openCommandSearch"/>
       <div v-if="availableAssetCommands.length" class="command-asset-actions">

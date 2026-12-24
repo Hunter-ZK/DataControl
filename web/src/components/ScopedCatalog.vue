@@ -1,7 +1,7 @@
 <template>
   <DatasetDetailView v-if="full && detail" :key="detail.assetId" :scoped="detail" :initial-field="initialField"
     :validate="validate" :read-only="!!context?.asOf" @back="emit('leaveDetail')" :initial-tab="context?.detailTab" :back-label="backLabel"
-    @state="(tab,field)=>emit('detailState',tab,field)" @find="term=>emit('navigate','search',{q:term})"
+    @expand-lineage="relationsPanel?.expand()" @state="(tab,field)=>emit('detailState',tab,field)" @find="term=>emit('navigate','search',{q:term})"
     :period="context?.period" @run="runId=>emit('navigate','agent',{runId})">
     <template #context>
       <div v-if="context?.period" class="source-context">
@@ -19,7 +19,7 @@
       </section>
     </template>
     <template #relations="{openField,focusField,clearFocus}">
-      <ScopedRelations :row="detail" :edges="lineage" :status="sectionState.lineage" @retry="loadSection('lineage')"
+      <ScopedRelations ref="relationsPanel" :row="detail" :edges="lineage" :status="sectionState.lineage" @retry="loadSection('lineage')"
         :more="more.lineage!==null" :focus-field="focusField" @clear-focus="clearFocus()"
         @more="loadSection('lineage',true)" @open="(id,field)=>id===activeId && field ? openField(field) : openAsset(id,true,true,field)"/>
     </template>
@@ -322,6 +322,7 @@ const visiblePages=computed(()=>{
   return Array.from({length:Math.min(pages,5)},(_,i)=>i+start)
 })
 const {access}=useCapabilities()
+const relationsPanel=ref<InstanceType<typeof ScopedRelations>>()
 const full=ref(false),initialField=ref<string>()
 function backToReport(){
   const {originItemId,originVersionId,datasetId,period,asOf}=props.context||{}

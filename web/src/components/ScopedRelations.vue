@@ -126,6 +126,7 @@ const emit=defineEmits<{open:[id:string,field?:string];retry:[];more:[];clearFoc
 const workspaceId='lineage-workspace-'+useId()
 const workspace=ref<HTMLDialogElement>()
 const expanded=ref(false)
+defineExpose({expand:()=>{if(!expanded.value)toggleWorkspace()}})
 function toggleWorkspace(){
   if(expanded.value){workspace.value?.close();return}
   workspace.value?.showModal()
