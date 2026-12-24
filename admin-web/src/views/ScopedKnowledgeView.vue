@@ -4,8 +4,8 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false"/>
     <section class="dc-card panel">
       <div class="toolbar"><el-select v-model="department" :disabled="busy" placeholder="选择部门" @change="changeDepartment"><el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id"/></el-select>
-        <el-button :type="!reportMode ? 'primary' : 'default'" :aria-pressed="!reportMode" @click="setMode(false)">业务规则</el-button>
-        <el-button :type="reportMode ? 'primary' : 'default'" :aria-pressed="reportMode" @click="setMode(true)">报送口径</el-button>
+        <el-button :type="!reportMode ? 'primary' : 'default'" :aria-pressed="!reportMode" :disabled="busy" @click="setMode(false)">业务规则</el-button>
+        <el-button :type="reportMode ? 'primary' : 'default'" :aria-pressed="reportMode" :disabled="busy" @click="setMode(true)">报送口径</el-button>
         <el-button v-if="!reportMode && can('author')" type="primary" @click="newDraft()">新增规则</el-button></div>
       <template v-if="!reportMode">
       <el-table :data="rules" v-loading="busy" empty-text="暂无规则">

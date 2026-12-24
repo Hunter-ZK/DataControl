@@ -116,7 +116,8 @@ def main():
             f"backend/tests/test_{name}.py" for name in (
                 "migration_upgrade", "scoped_upgrade", "scoped_permissions", "scoped_field_lookup",
                 "organization_api", "scoped_knowledge", "portal_runtime", "account_management",
-                "scoped_reports", "scoped_guidance", "scoped_work", "native_operations", "native_observability", "login_throttle"
+                "scoped_reports", "scoped_guidance", "scoped_work", "native_operations", "native_observability",
+                "login_throttle", "native_dictionary", "native_signoff", "portal_capacity"
             )])
         run(python, "-m", "pytest", "-q", "agent/tests/test_skill_catalog.py")
         run(npm, "run", "build", cwd="agent/guard-plugin")
