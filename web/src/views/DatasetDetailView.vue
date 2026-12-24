@@ -55,7 +55,8 @@
         </div>
         <h3>直接字段血缘</h3>
         <p v-for="(f,index) in columnEdges" :key="index"><code>{{f.source.table}}.{{f.source.column}} → {{f.target.table}}.{{f.target.column}}</code> · {{f.evidence==='CONFIRMED'?'已确认':'待核验'}}</p>
-        <p v-if="!columnEdges.length">当前可见范围内没有该字段的直接血缘。</p>
+        <p v-if="scoped.fieldLinksTruncated">本表仅载入前 200 条直接字段映射，未列出的关联仍可能存在。</p>
+        <p v-if="!columnEdges.length">{{scoped.fieldLinksTruncated?'已载入的映射中未找到此字段。':'当前可见范围内没有该字段的直接血缘。'}}</p>
       </section>
     </el-drawer>
     <el-dialog v-if="scoped" v-model="naming" title="检查本表字段命名" width="min(650px,94vw)">
@@ -74,7 +75,8 @@
         <template v-else-if="previewData">
           <h3 class="preview-name">{{previewData.name || previewData.standardName || previewData.codeTableName || previewCode}}</h3>
           <code class="dc-tech">{{previewCode}}</code>
-          <p class="preview-definition">{{previewData.definition || previewData.description || '暂无已登记的业务定义。'}}</p>
+          <p v-if="scoped" class="preview-definition">以下关联仅限本表已授权字段。字段说明见下方绑定清单。</p>
+          <p v-else class="preview-definition">{{previewData.definition || previewData.description || '暂无已登记的业务定义。'}}</p>
           <div class="preview-info"><span>资产编号</span><b>{{previewData.assetId || '—'}}</b></div>
           <div class="preview-info"><span>状态</span><b>{{previewData.status || '未登记'}}</b></div>
           <div v-if="previewKind==='STANDARD' && previewData.codeTableNo" class="preview-info">
@@ -83,14 +85,19 @@
           </div>
           <section v-if="previewKind==='CODE_TABLE'" class="preview-values">
             <h4><ListTree :size="16"/>码值列表 <small>{{previewValues.length}} 项</small></h4>
-            <div v-if="previewValues.length" class="dc-table-wrap"><table class="dc-table"><thead><tr><th>代码</th><th>名称</th></tr></thead><tbody>
-              <tr v-for="row in previewValues.slice(0,40)" :key="String(row.value)"><td><code class="dc-tech">{{row.value}}</code></td><td>{{row.name || '—'}}</td></tr>
+            <el-input v-if="previewValues.length" v-model="valueFilter" clearable placeholder="搜索码值或名称" aria-label="搜索码值或名称" @input="valueLimit=40"/>
+            <div v-if="matchingValues.length" class="dc-table-wrap"><table class="dc-table"><thead><tr><th>代码</th><th>名称</th></tr></thead><tbody>
+              <tr v-for="row in matchingValues.slice(0,valueLimit)" :key="String(row.value)"><td><code class="dc-tech">{{row.value}}</code></td><td>{{row.name || '—'}}</td></tr>
             </tbody></table></div>
-            <p v-if="previewValues.length>40" class="preview-hint">仅预览前 40 项，请打开完整详情查看全部码值。</p>
-            <p v-else-if="!previewValues.length" class="preview-hint">暂无可展示码值。</p>
+            <el-button v-if="matchingValues.length>valueLimit" link type="primary" @click="valueLimit+=40">加载更多（剩余 {{matchingValues.length-valueLimit}} 项）</el-button>
+            <p v-if="!previewValues.length" class="preview-hint">{{scoped?'本表已绑定编号，当前授权范围内暂无可展示的码值。':'暂无可展示码值。'}}</p>
+            <p v-else-if="!matchingValues.length" class="preview-hint">没有匹配的码值，请调整关键词。</p>
+            <el-button v-if="scoped && !readOnly && matchingValues.length" size="small" :loading="exporting" @click="exportValues">导出匹配码值 CSV（{{ matchingValues.length }}）</el-button>
           </section>
           <section v-if="scoped" class="preview-values"><h4>本表绑定字段</h4>
-            <p v-for="c in previewData.columns" :key="c.assetId"><el-button link type="primary" @click="previewOpen=false;showColumn(c)">{{c.columnName}} · {{c.cnName}}</el-button></p>
+            <p v-for="c in previewData.columns" :key="c.assetId"><el-button link type="primary" @click="previewOpen=false;showColumn(c)">{{c.columnName}} · {{c.cnName || '未登记中文名'}}</el-button>
+              <span class="binding-note">{{c.bizDefinition || c.description || '暂无字段说明'}}</span>
+            </p>
           </section>
           <RouterLink v-else class="preview-full-link" :to="previewKind==='CODE_TABLE' ? `/code-tables/${previewCode}` : `/standards/${previewCode}`" @click="previewOpen=false">打开完整资产详情 <ArrowUpRight :size="15"/></RouterLink>
         </template>
@@ -108,6 +115,7 @@ import AssetIcon from '@/components/AssetIcon.vue'
 import AssetOperationBar from '@/components/AssetOperationBar.vue'
 import api from '@/api/client'
 import DatasetRelationPanel from '@/components/DatasetRelationPanel.vue'
+import { makeCsv } from '@/utils/assetExport'
 import { activityApi, assetApi } from '@/api/client'
 import { useCapabilities } from '@/api/portalCapabilities'
 import ScopedTableAssistant from '@/components/ScopedTableAssistant.vue'
@@ -171,8 +179,28 @@ const previewCode=ref('')
 const previewData=ref<Record<string,any>|null>(null)
 const previewDrawerWidth='min(440px, 94vw)'
 const previewValues=computed<Array<{value:string;name?:string}>>(()=>Array.isArray(previewData.value?.values)?previewData.value.values:[])
+const valueFilter=ref(''),valueLimit=ref(40),exporting=ref(false)
+const matchingValues=computed(()=>{
+  const term=valueFilter.value.trim().toLowerCase()
+  return term ? previewValues.value.filter(v=>(v.value+' '+(v.name||'')).toLowerCase().includes(term)) : previewValues.value
+})
 let previewEpoch=0
+async function exportValues(){
+  if(exporting.value || props.readOnly || !props.scoped || !matchingValues.value.length)return
+  const epoch=previewEpoch,rows=matchingValues.value
+  exporting.value=true
+  try{
+    if(!await props.validate?.() || props.readOnly || !previewOpen.value || epoch!==previewEpoch || matchingValues.value!==rows)return
+    const csv=makeCsv([['码表编号','码值','名称'],...rows.map(row=>[previewCode.value,row.value,row.name])])
+    const link=document.createElement('a')
+    link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}))
+    link.download='datacontrol_codes.csv'
+    try {link.click()} finally {setTimeout(()=>URL.revokeObjectURL(link.href),0)}
+  }finally{exporting.value=false}
+}
 async function openPreview(kind:'STANDARD'|'CODE_TABLE',code:string){
+  valueFilter.value=''
+  valueLimit.value=40
   previewKind.value=kind
   previewCode.value=code
   previewOpen.value=true
@@ -184,9 +212,10 @@ async function openPreview(kind:'STANDARD'|'CODE_TABLE',code:string){
     if(props.scoped){
       const matches=props.scoped.columns.filter(c=>(kind==='CODE_TABLE'?c.codeTableNo:c.standardNo)===code)
       if(!matches.length)throw Error('未绑定')
-      const first=matches[0]
-      previewData.value={name:first.cnName||code,definition:first.bizDefinition||first.description,
-        assetId:code,status:'本表已绑定',columns:matches,codeTableNo:first.codeTableNo,values:first.codeValues||[]}
+      const codes=new Set(matches.map(c=>c.codeTableNo).filter(Boolean))
+      previewData.value={name:code,assetId:code,status:'本表已绑定',columns:matches,
+        codeTableNo:codes.size===1?[...codes][0]:undefined,
+        values:matches.find(c=>c.codeValues?.length)?.codeValues||[]}
       return
     }
     const result=kind==='CODE_TABLE'
@@ -296,6 +325,8 @@ button.field-link:hover{text-decoration:underline}
 .preview-info{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--dc-border);padding:12px 0;font-size:13px}
 .preview-info span{color:var(--dc-text-2)}.preview-info b{font-size:12px;overflow-wrap:anywhere;text-align:right}
 .preview-info button{display:inline-flex;align-items:center;gap:6px;color:var(--dc-primary);border:0;background:transparent;cursor:pointer}
+.binding-note{display:block;font-size:13px;color:var(--dc-text-2);margin:3px 0 12px;line-height:1.7;overflow-wrap:anywhere}
+.preview-values .el-input,.preview-values .dc-table-wrap{margin-bottom:12px}
 .preview-values{margin-top:22px}.preview-values h4{display:flex;align-items:center;gap:8px;margin:0 0 10px}
 .preview-values h4 small{color:var(--dc-text-3);font-weight:400}
 .preview-values .dc-table{min-width:0}.preview-values .dc-table th,.preview-values .dc-table td{padding:9px;font-size:12px}

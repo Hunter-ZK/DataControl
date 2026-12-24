@@ -39,7 +39,7 @@ import { Copy, Download, Ellipsis, Heart, Search, Sparkles } from 'lucide-vue-ne
 import { ElMessage } from 'element-plus'
 import { useCapabilities } from '@/api/portalCapabilities'
 import { activityApi, scopedAssetApi } from '@/api/client'
-import { activeAssetOperations, type AssetOperation } from '@/composables/assetOperations'
+import { registerAssetOperations, unregisterAssetOperations, type AssetOperation } from '@/composables/assetOperations'
 import { openAssetAgent } from '@/composables/assetAgentDrawer'
 import { createCaseDraft, createDdlDraft, createSelectDraft, makeCsv, type ExportColumn } from '@/utils/assetExport'
 
@@ -108,12 +108,12 @@ const grouped = computed(() => (['导出','生成','分析','问 Agent'] as cons
   name, actions: actions.value.filter(x => x.group===name && x.id!=='ask'),
 })).filter(group => group.actions.length))
 watchEffect(() => {
-  activeAssetOperations.value = {
-    owner, path:route.fullPath, label:label.value,
-    actions:actions.value, execute,
-  }
+  registerAssetOperations({
+    owner, scoped:!!props.scoped, path:route.fullPath, label:label.value,
+    actions:actions.value.map(item=>item.id==='favorite' && favorited.value ? {...item,label:'取消收藏'} : item), execute,
+  })
 })
-onBeforeUnmount(() => { if (activeAssetOperations.value?.owner===owner) activeAssetOperations.value=null })
+onBeforeUnmount(() => unregisterAssetOperations(owner))
 let favoriteEpoch=0
 watch(() => [props.kind,id.value], async () => {
   const epoch=++favoriteEpoch

@@ -7,9 +7,21 @@ export interface AssetOperation {
 }
 export interface ActiveAssetOperations {
   owner: symbol
+  scoped?: boolean
   path: string
   label: string
   actions: AssetOperation[]
   execute: (id: string) => void
 }
 export const activeAssetOperations = shallowRef<ActiveAssetOperations | null>(null)
+
+// A nested drawer temporarily takes precedence over its parent asset.
+const owners = new Map<symbol, ActiveAssetOperations>()
+export function registerAssetOperations(item: ActiveAssetOperations) {
+  owners.set(item.owner, item)
+  activeAssetOperations.value = [...owners.values()][owners.size - 1] ?? null
+}
+export function unregisterAssetOperations(owner: symbol) {
+  owners.delete(owner)
+  activeAssetOperations.value = [...owners.values()][owners.size - 1] ?? null
+}

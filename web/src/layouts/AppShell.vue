@@ -93,7 +93,7 @@
     <el-dialog v-model="commandOpen" title="快速查找数据资产" width="min(620px,95vw)" class="command-dialog">
       <el-input v-model="commandQuery" autofocus placeholder="数据集、指标、字段或标准名称"
         @input="loadCommandSuggestions" @keydown.enter="openCommandSearch"/>
-      <div v-if="!portal && availableAssetCommands.length" class="command-asset-actions">
+      <div v-if="availableAssetCommands.length" class="command-asset-actions">
         <div class="command-asset-heading">当前资产 · {{ activeAssetOperations?.label }}</div>
         <button v-for="item in availableAssetCommands" :key="item.id" @click="runAssetOperation(item.id)">
           <Sparkles v-if="item.group==='问 Agent'" :size="15"/>
@@ -154,13 +154,15 @@ const commandOpen=ref(false)
 const commandQuery=ref('')
 const commandSuggestions=ref<SearchSuggestion[]>([])
 const availableAssetCommands=computed(()=>activeAssetOperations.value?.path===route.fullPath
+  && !!activeAssetOperations.value.scoped===!!props.portal
   ? activeAssetOperations.value.actions.filter(item=>item.label.toLowerCase().includes(commandQuery.value.trim().toLowerCase()))
   : [])
 function runAssetOperation(id:string) {
   const current=activeAssetOperations.value
   commandOpen.value=false
   commandQuery.value=''
-  if(current?.path===route.fullPath)current.execute(id)
+  if(current?.path===route.fullPath && !!current.scoped===!!props.portal &&
+      current.actions.some(action=>action.id===id))current.execute(id)
 }
 const serviceAvailable=ref<boolean|null>(null)
 let commandEpoch=0
