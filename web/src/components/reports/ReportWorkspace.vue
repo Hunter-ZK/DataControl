@@ -7,6 +7,8 @@
         <label >报送专题<input v-model="topic" placeholder="全部专题" maxlength="128"></label>
         <el-button type="primary" native-type="submit" :loading="loading">查询表项</el-button>
         <el-button @click="reset">重置</el-button>
+        <el-button v-if="access.available && !applied.asOf" :disabled="loading"
+          @click="emit('navigate','agent',{q:applied.q,period:applied.period,itemId:selected?.itemId})">智能指引</el-button>
       </form>
       <div class="options">
         <label><input type="checkbox" :checked="historical" @change="toggleHistory"> 按当时已知的资料回看</label>

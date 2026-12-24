@@ -6,18 +6,18 @@
         <code>{{row.tableName}}{{field?'.'+field.columnName:''}}</code>
         <p>{{field?.bizDefinition||row.bizDefinition||row.description}}</p>
       </header>
-      <label>统计日<input type="date" aria-label="表内统计日" v-model="day" @change="load(0)" required></label>
+      <label>统计日<input type="date" aria-label="表内统计日" :disabled="busy" v-model="day" @change="load(0)" required></label>
       <p role="alert" v-if="warning">{{warning}}</p>
       <div v-if="items.length" class="options">
         <b>选择要核对的报送依据</b>
-        <button v-for="x in items" :key="x.versionId" :aria-pressed="x.versionId===selected?.versionId"
+        <button v-for="x in items" :key="x.versionId" :disabled="busy" :aria-pressed="x.versionId===selected?.versionId"
           @click="selected=x;answer=undefined;warning=''">
           <b>{{x.reportCode}} · {{x.name}} · v{{x.version}}</b>
           <small>{{x.reportName}} · {{x.position}} · {{x.geography}} · {{x.columnName}}</small>
         </button>
         <div v-if="offset || next!=null">
-          <el-button :disabled="!offset" @click="load(offset-30)">上一页</el-button>
-          <el-button :disabled="next==null" @click="load(next!)">下一页</el-button>
+          <el-button :disabled="busy||!offset" @click="load(offset-30)">上一页</el-button>
+          <el-button :disabled="busy||next==null" @click="load(next!)">下一页</el-button>
         </div>
       </div>
       <p v-else-if="!busy&&!warning">该日期没有可见的直接报送引用。可以查看字段定义与血缘，暂无法据此判断报送口径。</p>
@@ -25,7 +25,7 @@
         <p v-if="selected.underReview">该期依据正在核定，暂缓引用。</p>
         <template v-else>
           <form @submit.prevent="ask">
-            <el-input v-model="question" aria-label="表内提问" maxlength="500" placeholder="例如，这个表项依据哪条制度？"/>
+            <el-input v-model="question" :disabled="busy" @input="answer=undefined" aria-label="表内提问" maxlength="500" placeholder="例如，这个表项依据哪条制度？"/>
             <el-button type="primary" native-type="submit" :loading="busy">核对依据</el-button>
           </form>
           <article v-if="answer" aria-live="polite">
@@ -74,7 +74,7 @@ async function ask(){
   const entry=selected.value
   if(!entry||busy.value||entry.underReview)return
   const token=++seq
-  busy.value=true;warning.value='';answer.value=undefined
+  busy.value=true;warning.value='';answer.value=undefined;answer.value=undefined
   try{
     const {data}=await http.post<{data:Answer}>('/scoped/guidance',{period:day.value,
       requestKey:crypto.randomUUID(),question:question.value,intent:'auto',itemId:entry.itemId})

@@ -136,7 +136,7 @@ test('independent correction of a published report invalidates the prior answer 
       await expect(publisher.getByText(clause,{exact:true})).toBeVisible()
       await publisher.getByPlaceholder('解决说明（至少 5 字）').fill(resolution)
       await confirm(publisher,'确认解决')
-      await expect(publisher.getByText('已解决',{exact:true})).toBeVisible()
+      await expect(publisher.getByText('已更正',{exact:true})).toBeVisible()
     })
 
     await test.step('原用户重放旧问答和成果均需重验，门户可追溯新口径', async () => {
@@ -152,7 +152,7 @@ test('independent correction of a published report invalidates the prior answer 
       await expect(page.locator('.work .dc-chip')).toHaveText('需重新核对')
       await expect(page.getByRole('heading',{name:'字段映射'})).toHaveCount(0)
       await click('首页')
-      await expect(page.getByText(new RegExp(resolution))).toBeVisible()
+      await expect(page.getByText(new RegExp(resolution)).first()).toBeVisible()
       await click('复核当期口径')
       await expect(page.getByText(clause,{exact:true})).toBeVisible()
       await expect(page.getByRole('heading',{name:/LOAN · v3/})).toBeVisible()

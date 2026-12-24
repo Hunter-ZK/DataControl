@@ -30,7 +30,6 @@
           <h1 class="dc-title">{{ sections[page].label }}</h1>
           <p class="dc-subtitle">{{ reference[page].hint }}</p>
         </div>
-        <button v-if="access.available && !request.asOf" class="guide" @click="navigate('agent',{q:request.q})"><Sparkles :size="16"/>智能指引<ArrowUpRight :size="16"/></button>
       </header>
       <ReportWorkspace :key="navId" :mode="page" :initial="request" @navigate="navigate"
         @asset="(id,context)=>navigate('assets',{...context,assetId:id})" @unavailable="forget"/>
@@ -41,7 +40,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowUpRight, Sparkles } from 'lucide-vue-next'
 import { provideCapabilities } from '@/api/portalCapabilities'
 import { authApi } from '@/api/client'
 import { sections, type Section, type NavigationRequest } from '@/api/portalNavigation'
@@ -60,7 +58,7 @@ const reference = {
   definitions:{section:'METRICS & POLICIES',hint:'对照指标定义、业务口径与适用的制度条款。'},
   standards:{section:'DATA STANDARDS',hint:'从报送字段查看标准、码表、计量单位与处理规则。'},
 }
-const {access,refresh}=provideCapabilities()
+const {refresh}=provideCapabilities()
 const notice=ref('')
 const router=useRouter(), route=useRoute()
 const user=ref<{id:number;displayName?:string; username?:string;mustChangePassword:boolean}>()
@@ -125,7 +123,5 @@ onBeforeUnmount(()=>window.removeEventListener('storage',onAccountChange))
 <style scoped>
 .opening{min-height:75vh;display:grid;place-items:center;color:var(--dc-text-2)}
 .follow-up{padding-bottom:36px}
-.guide{background:#fff;border:1px solid var(--dc-border);color:var(--dc-primary-strong);display:flex;align-items:center;gap:7px;border-radius:10px;padding:10px 14px;white-space:nowrap;cursor:pointer;font-weight:650}
-.guide:hover{background:var(--dc-primary-soft)}
 .reference :deep(.dc-card){border-radius:16px}
 </style>
