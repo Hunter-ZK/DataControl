@@ -5,6 +5,8 @@ from starlette.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from backend.app.api.scoped_reports import router as scoped_reports_router
+from backend.app.api.scoped_reports import admin_router as scoped_reports_admin_router
 from backend.app.api.organization import router as organization_router
 from backend.app.api.scoped_assets import router as scoped_assets_router
 from backend.app.api.scoped_knowledge import router as scoped_knowledge_router
@@ -112,6 +114,8 @@ async def access_boundary(request: Request, call_next):
         response.headers["Cache-Control"] = "no-store"
     return response
 
+app.include_router(scoped_reports_router)
+app.include_router(scoped_reports_admin_router)
 app.include_router(organization_router)
 app.include_router(scoped_assets_router)
 app.include_router(scoped_knowledge_router)

@@ -1,0 +1,457 @@
+"""Scoped report discovery and three-person publishing. Never accepts caller identities."""
+from datetime import date, datetime
+import json
+from typing import Annotated, Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from backend.app.api.assets import get_db
+from backend.app.api.auth import get_current_user
+from backend.app.api.organization import audit, commit
+from backend.app.api.scoped_knowledge import allowed_departments, check_action, check_asset, envelope, membership
+from backend.app.core import auth_sessions, report_service as service
+from backend.app.db.models import Column, Dataset, User
+from backend.app.db.organization_models import AssetScope
+from backend.app.db.report_models import (
+    ReportDecision as Decision, ReportIssue as Issue, ReportItem as Item, ReportVersion as Version,
+)
+
+router = APIRouter(prefix="/api/v1/scoped/reports", tags=["scoped-reports"])
+admin_router = APIRouter(prefix="/api/v1/admin/organization/reports", tags=["report-governance"])
+Actor = Annotated[User, Depends(get_current_user)]
+DB = Annotated[Session, Depends(get_db)]
+ID = Annotated[str, Field(min_length=1, max_length=36)]
+Code = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$")]
+Revision = Annotated[int, Field(ge=1, strict=True)]
+Limit = Annotated[int, Query(ge=1, le=100)]
+Offset = Annotated[int, Query(ge=0, le=2_000_000)]
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Compare(Input):
+    leftId: ID
+    rightId: ID
+    period: date
+    rightPeriod: date | None = None
+    asOf: datetime | None = None
+    rightAsOf: datetime | None = None
+
+
+class Draft(Input):
+    departmentId: ID
+    topic: str = Field(min_length=1, max_length=128)
+    reportCode: Code
+    reportName: str = Field(min_length=1, max_length=160)
+    formVersion: str = Field(min_length=1, max_length=64)
+    itemCode: Code
+    position: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=160)
+    definition: str = Field(min_length=1, max_length=4000)
+    geography: str = Field(min_length=1, max_length=160)
+    unit: str = Field(min_length=1, max_length=64)
+    grain: str = Field(min_length=1, max_length=160)
+    aggregation: str = Field(min_length=1, max_length=512)
+    filters: str = Field(default="", max_length=2000)
+    nullPolicy: str = Field(default="", max_length=512)
+    joinContract: str = Field(default="", max_length=2000)
+    reconciliation: str = Field(default="", max_length=2000)
+    sourceTitle: str = Field(min_length=1, max_length=300)
+    sourceClause: str = Field(min_length=1, max_length=4000)
+    datasetId: str = Field(min_length=1, max_length=32)
+    columnName: str = Field(min_length=1, max_length=128)
+    validFrom: date
+    validTo: date | None = None
+    baseVersionId: ID | None = None
+    predecessorIds: list[ID] | None = Field(default=None, max_length=20)
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.validTo is not None and self.validTo <= self.validFrom:
+            raise ValueError("有效期结束日须晚于起日")
+        return self
+
+
+class Edit(Draft):
+    revision: Revision
+
+
+class Transition(Input):
+    revision: Revision
+    action: Literal["submit", "approve", "reject", "publish", "withdraw"]
+    note: str = Field(default="", max_length=2000)
+
+
+class Feedback(Input):
+    versionId: ID
+    period: date | None = None
+    reason: str = Field(min_length=5, max_length=2000)
+
+
+class Resolve(Input):
+    versionId: ID
+    revision: Revision
+    resolution: str = Field(min_length=5, max_length=2000)
+
+
+@router.get("/items")
+def items(period: date, actor: Actor, db: DB, q: str = Query("", max_length=160),
+          datasetId: str | None = Query(None, max_length=32), topic: str | None = Query(None, max_length=128),
+          offset: Offset = 0, limit: Limit = 50, asOf: datetime | None = None):
+    return service.search(db, actor, period, q, datasetId, topic, offset, limit, asOf)
+
+
+@router.get("/items/{item_id}")
+def detail(item_id: str, period: date, actor: Actor, db: DB, asOf: datetime | None = None):
+    return envelope(service.resolve(db, actor, item_id, period, asOf))
+
+
+@router.post("/comparisons")
+def comparisons(body: Compare, actor: Actor, db: DB):
+    return envelope(service.compare(db, actor, body.leftId, body.rightId, body.period, body.rightPeriod,
+                                    as_of=body.asOf, right_as_of=body.rightAsOf))
+
+
+def _department(db, actor, department):
+    member = membership(db, actor)
+    if department not in allowed_departments(db, actor):
+        raise HTTPException(404, "当前授权内未找到该部门")
+    return member
+
+
+@admin_router.get("/items/{item_id}")
+def current(item_id: str, period: date, actor: Actor, db: DB):
+    """Resolve a case from an admin session without crossing the Portal audience boundary."""
+    departments = allowed_departments(db, actor)
+    return envelope(service.resolve(db, actor, item_id, period, department_ids=departments))
+
+
+def _versions(db, actor):
+    return (select(Item, Version).select_from(Version)
+            .join(Item, Item.id == Version.item_id)
+            .join(AssetScope, AssetScope.dataset_id == Version.dataset_id)
+            .join(Dataset, Dataset.asset_id == Version.dataset_id)
+            .where(service.readable(db, actor), service.owner())
+            .execution_options(populate_existing=True))
+
+
+def _authorized(db, actor, version_id):
+    match = db.execute(_versions(db, actor).where(Version.id == version_id)).first()
+    if not match:
+        raise HTTPException(404, "当前授权内未找到该版本")
+    return match
+
+
+def _page(db, stmt, offset, limit, convert):
+    rows = db.execute(stmt.add_columns(func.count().over().label("total")).offset(offset).limit(limit)).all()
+    if not rows:
+        total = db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) if offset else 0
+    else:
+        total = rows[0].total
+    end = offset + len(rows)
+    return {"code": "OK", "data": convert(rows), "total": total, "nextOffset": end if end < total else None}
+
+
+def _admin_records(db, actor, pairs):
+    if not pairs:
+        return []
+    needed = {(item.id, row.version - 1) for item, row in pairs if row.version > 1}
+    previous = {}
+    if needed:
+        from sqlalchemy import tuple_
+        for item, old in db.execute(_versions(db, actor).where(tuple_(Item.id, Version.version).in_(needed))):
+            previous[(item.id, old.version)] = service.snapshot(item, old)
+    records = []
+    for item, row in pairs:
+        current = service.snapshot(item, row)
+        old = previous.get((item.id, row.version - 1))
+        changes = {key: [old[key], current[key]] for key in service.FIELDS
+                   if old and old[key] != current[key]}
+        records.append({**current, "changes": changes, "predecessorIds": json.loads(row.predecessor_ids),
+                        "authorId": row.author_id, "reviewerId": row.reviewer_id,
+                        "publisherId": row.publisher_id, "reviewNote": row.review_note,
+                        "withdrawalNote": row.withdrawal_note, "updatedAt": service.stamp(row.updated_at),
+                        "withdrawnAt": service.stamp(row.withdrawn_at),
+                        "supersededAt": service.stamp(row.superseded_at)})
+    return records
+
+
+@admin_router.get("/versions")
+def versions(departmentId: str, actor: Actor, db: DB, offset: Offset = 0, limit: Limit = 50):
+    _department(db, actor, departmentId)
+    stmt = _versions(db, actor).where(Item.department_id == departmentId).order_by(
+        Version.updated_at.desc(), Version.version.desc(), Version.id)
+    return _page(db, stmt, offset, limit,
+                 lambda rows: _admin_records(db, actor, [(r[0], r[1]) for r in rows]))
+
+
+@admin_router.get("/versions/{key}/decisions")
+def decisions(key: str, actor: Actor, db: DB):
+    item, row = _authorized(db, actor, key)
+    _department(db, actor, item.department_id)
+    rows = db.scalars(select(Decision).where(Decision.version_id == row.id).order_by(Decision.revision))
+    return envelope([{"revision": d.revision, "actorId": d.actor_id, "action": d.action, "note": d.note,
+                      "recordedAt": service.stamp(d.recorded_at)} for d in rows])
+
+
+@admin_router.get("/columns")
+def columns(departmentId: str, datasetId: str, actor: Actor, db: DB):
+    member = _department(db, actor, departmentId)
+    check_asset(db, member.tenant_id, departmentId, datasetId)
+    rows = db.scalars(select(Column).join(Dataset).join(AssetScope, AssetScope.dataset_id == Dataset.asset_id)
+                      .where(Column.dataset_id == datasetId, Dataset.status == "ONLINE",
+                             Dataset.owner_tenant_id == member.tenant_id, AssetScope.tenant_id == member.tenant_id,
+                             AssetScope.department_id == departmentId)
+                      .order_by(Column.ordinal_no, Column.asset_id))
+    return envelope([{"columnName": col.column_name, "cnName": col.cn_name} for col in rows])
+
+
+def _binding(db, item, dataset_id, column_name):
+    check_asset(db, item.tenant_id, item.department_id, dataset_id)
+    result = db.execute(select(Dataset, Column).join(Column, Column.dataset_id == Dataset.asset_id)
+                        .where(Dataset.asset_id == dataset_id, Dataset.status == "ONLINE",
+                               Dataset.owner_tenant_id == item.tenant_id,
+                               Column.column_name == column_name).with_for_update()).first()
+    if not result:
+        raise HTTPException(409, "字段不存在或来源表已下架")
+    return result
+
+
+def _apply(db, actor, body, item, row):
+    dataset, col = _binding(db, item, body.datasetId, body.columnName)
+    row.table_name, row.column_id = dataset.table_name, col.asset_id
+    for key, attr in service.FIELDS.items():
+        setattr(row, attr, getattr(body, key))
+    if body.predecessorIds is not None:
+        ids = set(body.predecessorIds)
+        if item.id in ids or len(ids) != len(body.predecessorIds):
+            raise HTTPException(409, "拆并来源不能重复或引用自身")
+        for predecessor in ids:
+            service.resolve(db, actor, predecessor, body.validFrom, department_ids={item.department_id})
+        row.predecessor_ids = json.dumps(sorted(ids))
+
+
+def _decision(db, actor, row, action, note, stamp):
+    row.updated_at = stamp
+    db.add(Decision(version_id=row.id, revision=row.revision, actor_id=actor.id,
+                    action=action, note=note, recorded_at=stamp))
+
+
+def _flush(db):
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "报表定义或当前版本冲突，请刷新后重试") from None
+
+
+def _save(db, actor, item, row, action, note="", recorded=None):
+    _flush(db)
+    _decision(db, actor, row, action, note, recorded or auth_sessions.now())
+    audit(db, actor, "REPORT_" + action.upper(), row.id, item.tenant_id)
+    commit(db)
+    return envelope(_admin_records(db, actor, [(item, row)])[0])
+
+
+def _validate_period(db, row):
+    prior = db.scalar(select(Version).where(Version.item_id == row.item_id,
+                      Version.published_at.is_not(None), Version.superseded_at.is_(None))
+                      .order_by(Version.valid_from.desc()).limit(1))
+    if prior:
+        if row.valid_from < prior.valid_from:
+            raise HTTPException(409, "起日早于已发布的最后一个生效版本")
+        if row.valid_from != prior.valid_from and prior.valid_to and row.valid_from < prior.valid_to:
+            raise HTTPException(409, "与已明确结束日的版本重叠")
+    return prior
+
+
+@admin_router.post("/versions", status_code=201)
+def create(body: Draft, actor: Actor, db: DB):
+    member = membership(db, actor, write=True)
+    check_action(db, actor, member, body.departmentId, "author")
+    item = db.scalar(select(Item).where(Item.tenant_id == member.tenant_id, Item.department_id == body.departmentId,
+                                        Item.report_code == body.reportCode, Item.item_code == body.itemCode))
+    previous = None
+    if item:
+        previous = db.scalar(select(Version).where(Version.item_id == item.id).order_by(Version.version.desc()).limit(1))
+        if not previous or previous.id != body.baseVersionId or previous.status not in {"PUBLISHED", "WITHDRAWN"}:
+            raise HTTPException(409, "已有草稿或基准版本已变化，请基于最新发布或撤回的版本修订")
+        _authorized(db, actor, previous.id)
+    else:
+        if body.baseVersionId is not None:
+            raise HTTPException(409, "修订时不得修改部门、报表编码和表项编码")
+        item = Item(id=str(uuid4()), tenant_id=member.tenant_id, department_id=body.departmentId,
+                    report_code=body.reportCode, item_code=body.itemCode)
+        db.add(item)
+        _flush(db)
+    row = Version(id=str(uuid4()), item_id=item.id, version=previous.version + 1 if previous else 1,
+                  revision=1, status="DRAFT", author_id=actor.id, updated_at=auth_sessions.now(),
+                  predecessor_ids=previous.predecessor_ids if previous else "[]")
+    _apply(db, actor, body, item, row)
+    _validate_period(db, row)
+    db.add(row)
+    return _save(db, actor, item, row, "create")
+
+
+def _check_revision(row, revision):
+    if row.revision != revision:
+        raise HTTPException(409, "记录已变更，请刷新后再提交")
+
+
+@admin_router.put("/versions/{key}")
+def edit(key: str, body: Edit, actor: Actor, db: DB):
+    member = membership(db, actor, write=True)
+    item, row = _authorized(db, actor, key)
+    check_action(db, actor, member, item.department_id, "author")
+    _check_revision(row, body.revision)
+    if row.status not in {"DRAFT", "REJECTED"} or actor.id != row.author_id:
+        raise HTTPException(409, "仅原编制人可修改草稿或退回稿")
+    if (body.departmentId, body.reportCode, body.itemCode) != (item.department_id, item.report_code, item.item_code):
+        raise HTTPException(409, "不得修改部门、报表编码和表项编码")
+    _apply(db, actor, body, item, row)
+    _validate_period(db, row)
+    row.status, row.reviewer_id, row.review_note = "DRAFT", None, ""
+    row.revision += 1
+    return _save(db, actor, item, row, "edit")
+
+
+def _publish(db, actor, item, row, at):
+    if row.status != "APPROVED" or row.reviewer_id is None or actor.id in {row.author_id, row.reviewer_id}:
+        raise HTTPException(409, "发布人必须独立于编制人和审核人，且该版已通过审核")
+    dataset, col = _binding(db, item, row.dataset_id, row.column_name)
+    if dataset.table_name != row.table_name or col.asset_id != row.column_id:
+        raise HTTPException(409, "字段或表名已变更，请重新编制")
+    if not row.source_title.strip() or not row.source_clause.strip():
+        raise HTTPException(409, "缺少核准来源")
+    for predecessor in json.loads(row.predecessor_ids):
+        service.resolve(db, actor, predecessor, row.valid_from, department_ids={item.department_id})
+    prior = _validate_period(db, row)
+    peers = db.scalars(select(Version).join(Item).where(
+        Item.tenant_id == item.tenant_id, Item.department_id == item.department_id,
+        Item.report_code == item.report_code, Item.id != item.id, Version.form_version == row.form_version,
+        Version.status == "PUBLISHED"))
+    for other in peers:
+        if other.position == row.position or (other.topic, other.report_name) != (row.topic, row.report_name):
+            raise HTTPException(409, "同版表样的位置重复或专题、报表名称不一致")
+    if prior and prior.valid_from == row.valid_from:
+        prior.superseded_at = at
+        if prior.status == "PUBLISHED":
+            prior.status = "SUPERSEDED"
+        prior.revision += 1
+        _decision(db, actor, prior, "supersede", "由同一生效日的核准修订替代", at)
+        audit(db, actor, "REPORT_SUPERSEDE", prior.id, item.tenant_id)
+        _flush(db)
+    row.status, row.publisher_id, row.published_at = "PUBLISHED", actor.id, at
+
+
+@admin_router.post("/versions/{key}/transition")
+def transition(key: str, body: Transition, actor: Actor, db: DB):
+    member = membership(db, actor, write=True)
+    item, row = _authorized(db, actor, key)
+    permission = {"submit": "author", "approve": "review", "reject": "review",
+                  "publish": "publish", "withdraw": "publish"}[body.action]
+    check_action(db, actor, member, item.department_id, permission)
+    _check_revision(row, body.revision)
+    if body.action in {"approve", "reject", "withdraw"} and len(body.note) < 5:
+        raise HTTPException(422, "审核、退回或撤回必须填写不少于五字的理由")
+    at = auth_sessions.now()
+    if body.action == "submit":
+        if row.status != "DRAFT" or actor.id != row.author_id:
+            raise HTTPException(409, "仅原编制人可以提交草稿")
+        row.status = "PENDING_REVIEW"
+    elif body.action in {"approve", "reject"}:
+        # A changed field or a cell conflict can make a previously approved draft
+        # unpublishable. Return it for editing without allowing direct amendments.
+        can_return = body.action == "reject" and row.status == "APPROVED"
+        if (row.status != "PENDING_REVIEW" and not can_return) or actor.id == row.author_id:
+            raise HTTPException(409, "需由独立审核人处理待审或未发布的核准版本")
+        row.reviewer_id, row.review_note = actor.id, body.note
+        row.status = "APPROVED" if body.action == "approve" else "REJECTED"
+    elif body.action == "publish":
+        _publish(db, actor, item, row, at)
+    else:
+        if row.status not in {"PUBLISHED", "SUPERSEDED"}:
+            raise HTTPException(409, "只能紧急撤回已发布版本")
+        row.withdrawn_at, row.withdrawal_note, row.status = at, body.note, "WITHDRAWN"
+    row.revision += 1
+    return _save(db, actor, item, row, body.action, body.note, at)
+
+
+def _issue(item, row, case):
+    return {"id": case.id, "itemId": item.id, "name": row.name, "versionId": row.id,
+            "period": case.period.isoformat(), "status": case.status, "reason": case.reason,
+            "revision": case.revision, "resolution": case.resolution,
+            "createdAt": service.stamp(case.created_at), "resolvedAt": service.stamp(case.resolved_at),
+            "resolvedVersionId": case.resolved_version_id}
+
+
+@router.post("/issues", status_code=201)
+def feedback(body: Feedback, actor: Actor, db: DB):
+    member = membership(db, actor, write=True)
+    item, row = _authorized(db, actor, body.versionId)
+    if row.status != "PUBLISHED":
+        raise HTTPException(404, "当前授权内未找到可反馈版本")
+    period = body.period or row.valid_from
+    if service.resolve(db, actor, item.id, period)["versionId"] != row.id:
+        raise HTTPException(409, "原表项版本已变化，请重新核对")
+    case = db.scalar(select(Issue).where(Issue.version_id == row.id, Issue.period == period,
+                                          Issue.reporter_id == actor.id, Issue.status == "OPEN"))
+    if case:
+        if case.reason != body.reason:
+            raise HTTPException(409, "同一版本、统计日下已有待处理反馈")
+        return envelope(_issue(item, row, case))
+    case = Issue(id=str(uuid4()), version_id=row.id, period=period, reason=body.reason,
+                 reporter_id=actor.id, created_at=auth_sessions.now())
+    db.add(case)
+    audit(db, actor, "REPORT_ISSUE_OPEN", case.id, member.tenant_id)
+    commit(db)
+    return envelope(_issue(item, row, case))
+
+
+def _issue_list(db, actor, department, offset, limit):
+    stmt = _versions(db, actor).add_columns(Issue).join(Issue, Issue.version_id == Version.id)
+    if department is None:
+        stmt = stmt.where(Issue.reporter_id == actor.id)
+    else:
+        _department(db, actor, department)
+        stmt = stmt.where(Item.department_id == department)
+    stmt = stmt.order_by(Issue.created_at.desc(), Issue.id)
+    return _page(db, stmt, offset, limit, lambda rows: [_issue(r[0], r[1], r[2]) for r in rows])
+
+
+@router.get("/issues")
+def mine(actor: Actor, db: DB, offset: Offset = 0, limit: Limit = 50):
+    return _issue_list(db, actor, None, offset, limit)
+
+
+@admin_router.get("/issues")
+def cases(departmentId: str, actor: Actor, db: DB, offset: Offset = 0, limit: Limit = 50):
+    return _issue_list(db, actor, departmentId, offset, limit)
+
+
+@admin_router.post("/issues/{key}/resolve")
+def close_case(key: str, body: Resolve, actor: Actor, db: DB):
+    member = membership(db, actor, write=True)
+    result = db.execute(_versions(db, actor).add_columns(Issue).join(Issue, Issue.version_id == Version.id)
+                        .where(Issue.id == key)).first()
+    if not result:
+        raise HTTPException(404, "找不到该反馈")
+    item, old, case = result
+    check_action(db, actor, member, item.department_id, "publish")
+    _check_revision(case, body.revision)
+    current = service.resolve(db, actor, item.id, case.period)
+    if case.status != "OPEN" or current["versionId"] != body.versionId or current["version"] <= old.version:
+        raise HTTPException(409, "需以已覆盖反馈统计日的同一表项新发布版本结单")
+    case.status, case.resolution, case.resolved_version_id = "RESOLVED", body.resolution, body.versionId
+    case.resolved_at, case.resolver_id = auth_sessions.now(), actor.id
+    case.revision += 1
+    audit(db, actor, "REPORT_ISSUE_RESOLVED", case.id, member.tenant_id)
+    commit(db)
+    return envelope(_issue(item, old, case))
