@@ -68,18 +68,55 @@ def scope(db, actor):
     return member.tenant_id, available
 
 
-def plan(body):
-    question = body.question
-    if re.search(r"实际值|查余额|给出.*金额|是多少|有多少|跑数|运行SQL|执行|生产库|明细数据|客户名单", question, re.I):
+_WHEN = r"(?:从|自|于)?(?:哪一?[天日]|什么时候|何时|哪(?:个)?日期|何日|几月几号)(?:起|开始)?"
+_EFFECTIVE = re.compile(
+    rf"(?:开始)?{_WHEN}(?:开始|正式)?(?:生效|施行|执行|实施|适用)|"
+    rf"(?:生效|施行|执行|实施|适用)(?:时间|日期|日|期)?(?:是|从)?{_WHEN}|"
+    r"(?:执行|生效|施行|适用)(?:时间|日期|日|期)"
+)
+_MAPPING = re.compile(
+    r"(?:数据|字段)?(?:来源表|源表|出处表|底表|表名|取数字段|来源字段|取数表|物理表)"
+    r"(?:是|为|叫|在哪)?(?:什么|哪一?[个张]|哪些|哪个|哪张|哪)?(?:字段|表)?|"
+    r"(?:取自|来自|源自|来源于|出自|从|在|用|查)?哪(?:一)?(?:张|个|些)?(?:数据|物理)?(?:表|字段)"
+    r"(?:里|上|中)?(?:取数|取|查到|查|获取)?|字段|取数|查表"
+)
+_RESTRICTED = re.compile(
+    r"实际值|(?:实际|真实).{0,12}(?:值|余额|金额|数据|数额)|查余额|给出.*金额|多少|几(?:元|亿|万)|"
+    r"跑数|运行|执行|生产库|明细数据|客户名单|(?:导出|查询)(?:明细|数值)|"
+    r"\b(?:select|insert|update|delete|drop|execute)\b|sql", re.I
+)
+
+
+def _validate_question(text):
+    # Exempt only a date phrase, never its surrounding actions or value requests.
+    compact = re.sub(r"\s+", "", text)
+    if (_RESTRICTED.search(_EFFECTIVE.sub("", compact)) or re.search(r"执行(?:查询|脚本|任务|作业)", compact)
+            or re.search(r"\b(?:select|insert|update|delete|drop|execute)\b", text, re.I)):
         raise HTTPException(422, "只提供已发布元数据、口径与取数依据，无法提供实际数值或执行查询。")
+
+
+def _term(question):
+    text = _MAPPING.sub("", _EFFECTIVE.sub("", re.sub(r"\s+", "", question)))
+    return re.sub(
+        r"请问|请帮我|帮我|查询|查一下|如何|哪里|是什么|怎么|来自|口径|有什么|地区归属|"
+        r"对比|比较|差异|出处|依据|勾稽|关联|影响|制度|规则|条款|请告诉我|这个指标|[？?。！!，,、]", "",
+        text).strip("的呢是")
+
+
+def plan(body):
+    question = re.sub(r"\s+", "", body.question)
+    _validate_question(body.question)
+    _validate_question(body.query)
     if body.rightId or body.rightPeriod:
         return "compare"
     if body.intent != "auto":
         return body.intent
+    if _EFFECTIVE.search(question):
+        return "source"
     for terms, action in [
         ("差异|比较|对比|一致|可比|不同", "compare"), ("关联|连接|join", "join"),
         ("勾稽|校验|平衡", "reconcile"), ("影响|下游|引用了", "impact"),
-        ("缺失|完整性|缺口", "gaps"), ("表名|哪个表|查表|字段|取数", "mapping"),
+        ("缺失|完整性|缺口", "gaps"), (_MAPPING.pattern, "mapping"),
         ("条款|出处|制度|依据", "source")
     ]:
         if re.search(terms, question, re.I):
@@ -105,9 +142,7 @@ def _references(db, actor, body, departments, intent):
     else:
         if body.rightId or body.rightPeriod:
             raise HTTPException(422, "请先指定基准表项。")
-        term = body.query or re.sub(
-            r"请问|请帮我|帮我|查询|查一下|如何|哪里|是什么|怎么|哪个表|来自|口径|有什么|地区归属|字段|取数|"
-            r"对比|比较|差异|出处|依据|勾稽|关联|影响|[？?。！!，,、\s]", "", body.question).strip("的")
+        term = body.query or _term(body.question)
         if not term or len(term) > 128:
             raise HTTPException(422, "请给出具体的表项名称、报表编码或字段名。")
         page = report_service.search(db, actor, body.period, q=term, limit=12, department_ids=departments)
@@ -165,7 +200,8 @@ def render(db, actor, key):
     if len(rows) > 1 and intent != "compare":
         answer.update(state="clarify", summary="找到多个适用表项，请先确认报表和适用范围。",
                       choices=[{k: r[k] for k in ("itemId", "reportCode", "itemCode", "reportName",
-                                                  "geography", "name", "version")} for r in rows])
+                                                  "geography", "name", "position", "version",
+                                                  "validFrom", "validTo")} for r in rows])
         return answer
     if intent == "compare":
         pair = report_service.compare(db, actor, left["itemId"], rows[1]["itemId"],
@@ -179,7 +215,10 @@ def render(db, actor, key):
         if changes:
             answer["notes"].append("差异或待核维度包括" + "、".join(changes))
     elif intent == "source":
-        summary = left["sourceTitle"] + " · " + left["sourceClause"]
+        end = f"至 {left['validTo']} 前适用" if left["validTo"] else "起适用，未登记截止日"
+        summary = f"该表项口径自 {left['validFrom']} {end}。"
+        answer["notes"] = [left["sourceTitle"] + " · " + left["sourceClause"],
+                           "适用期来自已发布的表项版本。制度全文的施行日期需以原文为准。"]
     elif intent == "join":
         summary = left["joinContract"] or "缺少核准的关联条件，停止推荐。"
         answer["notes"].append("检查关联键、方向、粒度及一对多放大风险。血缘本身不能授权关联。")
@@ -236,7 +275,9 @@ def ask(db, actor, body):
 
 def decide(db, actor, key, body):
     run, departments = owned(db, actor, key)
-    if run.decision_key == str(body.requestKey) and run.selected == body.itemId:
+    # A lost receipt may be retried from another tab with a new transport key.
+    # Replay the same transition only, rechecking the owner's live evidence.
+    if run.selected == body.itemId and run.revision == body.revision + 1:
         return render(db, actor, key)
     rows = recheck(db, actor, run, departments)
     if (run.intent == "compare" or run.selected or run.revision != body.revision or len(rows) < 2
@@ -249,7 +290,7 @@ def decide(db, actor, key, body):
     if count.rowcount != 1:
         db.rollback()
         current, _ = owned(db, actor, key)
-        if current.decision_key == str(body.requestKey) and current.selected == body.itemId:
+        if current.selected == body.itemId and current.revision == body.revision + 1:
             return render(db, actor, key)
         raise HTTPException(409, "该选择已被处理。")
     db.add(AuditLog(user_id=actor.id, action="GUIDANCE_DECISION", target_type="GUIDANCE", target_id=key))

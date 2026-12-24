@@ -134,3 +134,47 @@ def test_rollout_limits_are_intersections_and_apply_to_old_answers(pilot, monkey
     monkeypatch.delenv("DATACONTROL_GUIDANCE_COHORT")
     monkeypatch.setattr(guidance.access_policy, "ENV", "staging")
     assert not guidance.policy.trial_departments("a", {"a1"}, "GUIDANCE")
+
+
+def test_equivalent_source_questions_and_policy_dates(pilot):
+    client, _, ids = pilot
+    expected = {ids["monthly"], ids["quarterly"]}
+    for suffix in ("来自哪个表", "的来源表是哪个", "从哪一张表取数", "的源表是什么", "的来源字段是什么"):
+        answer = ask(client, question="请问地区贷款余额" + suffix + "？")
+        assert answer["intent"] == "mapping" and answer["state"] == "clarify"
+        assert {c["itemId"] for c in answer["choices"]} == expected
+        assert all(c["validFrom"] and c["position"] for c in answer["choices"])
+    for suffix in ("的制度从哪天开始执行", "的制度何时生效", "的口径适用期", "制度执行日期是什么"):
+        answer = ask(client, question="地区贷款余额" + suffix)
+        assert answer["intent"] == "source" and answer["state"] == "clarify"
+        assert {c["itemId"] for c in answer["choices"]} == expected
+    bound = ask(client, itemId=ids["monthly"], question="制度从哪天开始执行？")
+    assert "2026-11-01" in bound["summary"] and bound["evidence"][0]["sourceClause"] in bound["notes"][0]
+    for question in ("执行查询", "制度从哪天开始执行？再执行 SQL", "运行查询", "地区贷款余额有多少",
+                     "请查真实贷款余额金额", "实际值", "执行日期是什么？再给出金额"):
+        for key in ("question", "query"):
+            res = client.post(ROOT, json={"requestKey": str(uuid4()), "intent": "source",
+                                         "period": "2026-11-30", "itemId": ids["monthly"], key: question})
+            assert res.status_code == 422
+
+
+def test_clarification_recovers_lost_receipt_and_revalidates(pilot):
+    client, factory, ids = pilot
+    answer = ask(client, question="地区贷款余额来源表是哪个")
+    url = ROOT + "/" + answer["id"] + "/decisions"
+    body = {"requestKey": str(uuid4()), "revision": answer["revision"], "itemId": ids["monthly"]}
+    first = client.post(url, json=body).json()["data"]
+    again = {**body, "requestKey": str(uuid4())}
+    assert client.post(url, json=again).json()["data"] == first
+    assert client.post(url, json={**again, "revision": 5}).status_code == 409
+    assert client.post(url, json={**again, "itemId": ids["quarterly"]}).status_code == 409
+    with factory() as db:
+        row = db.scalar(select(ReportVersion).filter_by(item_id=ids["monthly"], version=2))
+        row.withdrawn_at = datetime.now(UTC).replace(tzinfo=None)
+        row.status = "WITHDRAWN"
+        db.commit()
+    assert client.post(url, json=again).status_code == 409
+    with factory() as db:
+        db.delete(db.get(RoleBinding, "guidance"))
+        db.commit()
+    assert client.post(url, json=body).status_code == 403
