@@ -800,3 +800,4 @@ export const scopedKnowledgeApi = {
   transition:(id:string,revision:number,action:string,note:string)=>post<ScopedKnowledgeRule>(knowledgeBase+'/rules/'+encodeURIComponent(id)+'/transition',{revision,action,note}),
   published:(id:string)=>get<ScopedPublishedRule[]>('/scoped/datasets/'+encodeURIComponent(id)+'/rules'),
 }
+export { http }
