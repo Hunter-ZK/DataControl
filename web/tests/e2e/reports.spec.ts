@@ -65,9 +65,10 @@ test('switch periods, compare, check source, report a discrepancy and follow up'
   await expect(page.getByText('请核对本期归属口径')).toBeVisible()
   await click('复核当期口径')
   await expect(page.getByText('统计日 2026-11-30')).toBeVisible()
+  const beforeImpact = requests.length
   await click('查看影响')
   await expect(page.getByText('引用此表的已发布表项')).toBeVisible()
-  expect(requests.filter(r => r.path.endsWith('/items')).at(-1)?.params.get('datasetId')).toBe('A')
+  await expect.poll(() => requests.slice(beforeImpact).find(r => r.path.endsWith('/items'))?.params.get('datasetId')).toBe('A')
 })
 test('historical results are read-only and revocation clears details before copying', async ({page}) => {
   const {click,requests,revoke} = await setup(page)

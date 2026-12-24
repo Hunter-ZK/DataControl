@@ -1,0 +1,81 @@
+// Exercise the packaged launcher, not Vite or mocked APIs. Use a disposable DC_DEMO_HOME.
+const { chromium, expect } = require('../web/node_modules/@playwright/test')
+const fs = require('node:fs')
+const path = require('node:path')
+async function main() {
+  const home = process.env.DC_DEMO_HOME
+  const { token } = JSON.parse(fs.readFileSync(path.join(home, 'running.json'), 'utf-8'))
+  if (!home || !path.basename(home).startsWith('dc-kit-')) throw Error('Use only a fresh disposable review profile')
+  const browser = await chromium.launch()
+  try {
+    const context = await browser.newContext({viewport:{width:1350,height:915}})
+    const errors=[]
+    context.on('page', page=>page.on('pageerror', e=>errors.push(e.message)))
+    context.on('response', r=>{if (r.status()>=400) errors.push(r.status()+' '+new URL(r.url()).pathname)})
+    const start=await context.newPage()
+    await start.goto('http://127.0.0.1:5173/__demo#'+token)
+    await expect(start.locator('h1')).toHaveText('报送验收工作台')
+    if(process.env.DEMO_CAPTURE) await start.screenshot({path:process.env.DEMO_CAPTURE})
+    async function open(role) {
+      const created=context.waitForEvent('page')
+      await start.locator('[data-role="'+role+'"]').click()
+      const page=await created
+      await page.waitForURL(role==='reader' || role==='basic' || role==='analyst' || role==='external'
+        ? 'http://127.0.0.1:5173/scoped' : 'http://127.0.0.1:5174/',{timeout:10000})
+      await page.waitForLoadState('networkidle')
+      return page
+    }
+    for(const [role,count] of [['reader',0],['basic',0],['analyst',10],['external',10]]) {
+      const page=await open(role)
+      const search=page.getByPlaceholder('检索表名、字段名或中文名称')
+      async function find(q,n) {
+        await search.fill(q)
+        await search.press('Enter')
+        await expect(page.getByText('匹配 '+n+' 张授权表',{exact:false})).toBeVisible()
+      }
+      await find('hidden-only',count)
+      if(role==='reader') {
+        await find('绿色贷款',7)
+        await expect(page.getByText('DWS_GREEN_MONTHLY',{exact:true}).first()).toBeVisible()
+        await page.getByRole('button',{name:'报送专题',exact:true}).click()
+        await page.getByLabel('统计日期').fill('2026-11-30')
+        await page.getByPlaceholder('表项、报表、制度或字段').fill('地区贷款余额')
+        await page.getByRole('button',{name:'查询表项'}).click()
+        await expect(page.getByText(/M01/).first()).toBeVisible()
+        await expect(page.getByText(/Q01/).first()).toBeVisible()
+        await page.getByRole('button',{name:'Data Agent'}).click()
+        await page.getByLabel('统计日期').fill('2026-11-30')
+        await page.getByLabel('问题或表项名称').fill('绿色贷款余额的取数字段是什么？')
+        await page.getByRole('button',{name:'核对依据',exact:true}).click()
+        await expect(page.getByText(/green_balance/).first()).toBeVisible()
+        await page.getByRole('button',{name:'任务与成果'}).click()
+        await expect(page.getByText(/住房贷款/).first()).toBeVisible()
+      }
+      await page.close()
+      console.log('Portal',role,'OK')
+    }
+    for(const role of ['author','reviewer','publisher','manager']) {
+      const page=await open(role)
+      const heading=await page.locator('h1').first().innerText({timeout:5000})
+      if(role==='reviewer' || role==='publisher') {
+        await page.getByRole('button',{name:'报送口径'}).click()
+        const v2=page.getByRole('row').filter({hasText:'G01 · GREEN · v2'})
+        await v2.getByRole('button',{name:'查看版本'}).click({timeout:5000})
+        if(role==='reviewer') {
+          await page.getByPlaceholder('审核意见（至少 5 字）').fill('确认主分类去重与生效期，批准发布。')
+          await page.getByRole('button',{name:'审核通过',exact:true}).click()
+        } else {
+          await page.getByRole('button',{name:/^发\s*布$/}).click()
+        }
+        await page.getByRole('button',{name:/^确\s*认$/}).click()
+        await expect(v2).toContainText(role==='reviewer'?'待发布':'已发布')
+      }
+      console.log('Admin',role,heading)
+      await page.close()
+    }
+    expect(errors).toEqual([])
+  } finally {
+    await browser.close()
+  }
+}
+main().catch(e=>{console.error(e.message.replace(/__demo#[^\s]+/g,'__demo'));process.exitCode=1})

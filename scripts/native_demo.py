@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -41,7 +42,29 @@ def isolate():
                       DATACONTROL_MODEL_PROVIDER="disabled", DATACONTROL_MODEL_NAME="none")
 
 
+def build_tools():
+    """Source checkouts only. The desktop distribution already ships the two builds."""
+    npm, node = shutil.which("npm"), shutil.which("node")
+    if npm and node:
+        version = subprocess.check_output([node, "-p", "process.versions.node"], text=True)
+        if tuple(map(int, version.split(".")[:2])) >= (24, 9):
+            return [npm]
+    uv = os.environ.get("DC_DEMO_UV")
+    if not uv:
+        raise RuntimeError("请双击对应系统的 Start 启动器以自动安装构建工具。")
+    target = Path(uv).parent / "node-24.19.0"
+    base = target / "nodejs_wheel"
+    node = base / ("node.exe" if os.name == "nt" else "bin/node")
+    cli = (base if os.name == "nt" else base / "lib") / "node_modules/npm/bin/npm-cli.js"
+    if not node.is_file() or not cli.is_file():
+        subprocess.run([uv, "pip", "install", "--no-config", "--system-certs", "--target", target,
+                        "--no-build", "--require-hashes", "-r", ROOT / "scripts/demo_node.lock"], check=True)
+    os.environ["PATH"] = str(node.parent) + os.pathsep + os.environ["PATH"]
+    return [node, cli]
+
+
 def frontend():
+    tools = None
     for surface in ("web", "admin-web"):
         directory = ROOT / surface
         index = directory / "dist/index.html"
@@ -50,12 +73,10 @@ def frontend():
                       *(directory / "src").rglob("*"), *(ROOT / "web/src").rglob("*")]
             if not index.exists() or any(p.stat().st_mtime > index.stat().st_mtime for p in inputs if p.is_file()):
                 print("正在从源码构建", surface, flush=True)
-                npm = shutil.which("npm")
-                if not npm or not shutil.which("node"):
-                    raise RuntimeError("源码版需要 Node 24.9+ 和 npm。请改用已构建的 DataControl-Native 安装包。")
-                subprocess.run([npm, "install", "--no-package-lock", "--no-audit", "--no-fund"],
+                tools = tools or build_tools()
+                subprocess.run([*tools, "install", "--no-package-lock", "--no-audit", "--no-fund"],
                                cwd=directory, check=True)
-                subprocess.run([npm, "run", "build"], cwd=directory, check=True)
+                subprocess.run([*tools, "run", "build"], cwd=directory, check=True)
         if not index.is_file() or not (directory / "dist/assets").is_dir():
             raise RuntimeError(f"{surface} 文件不完整，请完整解压安装包后重试。")
 
@@ -95,15 +116,10 @@ def prepare(home, refresh=False):
         print("正在建立独立样本，准备报送口径、权限与任务…", flush=True)
         from alembic import command
         from alembic.config import Config
-        from contextlib import redirect_stderr
-        import io
-        messages = io.StringIO()
-        try:
-            with redirect_stderr(messages):
-                command.upgrade(Config("alembic.ini"), "head")
-        except Exception:
-            print(messages.getvalue(), file=sys.stderr)
-            raise
+        # Avoid ConfigParser interpolation of the checkout path (it may contain %).
+        config = Config()
+        config.set_main_option("script_location", "migrations")
+        command.upgrade(config, "head")
         from backend.app.core.security import hash_password
         from backend.app.db.session import SessionLocal
         from backend.app.demo_directory import seed_directory
@@ -145,7 +161,7 @@ def reopen(home):
 def open_start(token):
     url = ORIGIN + "/__demo#" + token
     print("DataControl 已启动。保留当前窗口，按 Ctrl+C 停止。再次双击 Start 可重开入口。", flush=True)
-    if not webbrowser.open(url):
+    if not os.getenv("CI") and not webbrowser.open(url):
         print("未找到默认浏览器。请在本机打开以下临时地址，勿分享给他人。", url, flush=True)
 
 
@@ -261,6 +277,12 @@ async def serve(home, sockets, active, sample, smoke):
     server = uvicorn.Server(uvicorn.Config(make_surface(token, sample), proxy_headers=False,
                                            access_log=False, log_level="warning", ws="none",
                                            timeout_graceful_shutdown=4))
+    # Uvicorn replays shutdown signals after closing its sockets. Handle the
+    # replay here so that the desktop token and database pool are closed too.
+    def shutdown(*_):
+        server.should_exit = True
+
+    signals = {sig: signal.signal(sig, shutdown) for sig in (signal.SIGINT, signal.SIGTERM)}
     running = asyncio.create_task(server.serve(sockets=sockets))
     marker = home / "running.json"
     try:
@@ -285,11 +307,15 @@ async def serve(home, sockets, active, sample, smoke):
                 await asyncio.sleep(0.5)
     finally:
         server.should_exit = True
-        await running
-        if marker.exists() and read(marker).get("token") == token:
-            marker.unlink(missing_ok=True)
-        from backend.app.db.session import engine
-        engine.dispose()
+        try:
+            await running
+        finally:
+            for sig, previous in signals.items():
+                signal.signal(sig, previous)
+            if marker.exists() and read(marker).get("token") == token:
+                marker.unlink(missing_ok=True)
+            from backend.app.db.session import engine
+            engine.dispose()
 
 
 def main():
