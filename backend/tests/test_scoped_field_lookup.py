@@ -25,14 +25,16 @@ def session_factory(request, tmp_path):
     if request.param == "postgresql":
         # The test runner provisions a migrated throwaway schema. Even commits
         # from application code only release a savepoint in the test transaction.
-        assert make_url(PG_URL).drivername == "postgresql+psycopg"
+        target = make_url(PG_URL)
+        assert target.drivername == "postgresql+psycopg"
+        assert target.host in {"127.0.0.1", "localhost", "::1"} and target.database.startswith("dc_test_")
         engine = create_engine(PG_URL)
         try:
             with engine.connect() as conn:
                 tx = conn.begin()
                 try:
                     schema = conn.scalar(text("SELECT current_schema()"))
-                    assert schema and schema not in {"public", "pg_catalog", "information_schema"}
+                    assert schema and schema.startswith("dc_case_")
                     yield sessionmaker(conn, expire_on_commit=False,
                                        join_transaction_mode="create_savepoint")
                 finally:

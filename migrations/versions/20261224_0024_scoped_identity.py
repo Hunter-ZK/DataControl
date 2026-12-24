@@ -12,9 +12,6 @@ def upgrade():
     bind = op.get_bind()
     inspector = sa.inspect(bind)
     if not inspector.has_table("ast_dataset"):
-        if bind.dialect.name == "sqlite":
-            # Very early partial fixtures (0008) contain no asset catalog.
-            return
         raise RuntimeError("Missing asset catalog")
     if "owner_tenant_id" not in {c["name"] for c in inspector.get_columns("ast_dataset")}:
         op.add_column("ast_dataset", sa.Column("owner_tenant_id", sa.String(36)))

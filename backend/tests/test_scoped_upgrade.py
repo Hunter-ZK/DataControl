@@ -54,3 +54,18 @@ def test_legacy_namespace_and_privilege_split(tmp_path):
         conn.execute(insert, ("allowed", "b"))
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute(insert, ("duplicate", "a"))
+
+
+def test_incomplete_catalog_cannot_claim_current_schema(tmp_path):
+    path = tmp_path / "broken.db"
+    env = dict(os.environ, DATACONTROL_ENV="test", DATACONTROL_DATABASE_URL="sqlite:///" + path.as_posix())
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.executescript("""
+            CREATE TABLE alembic_version (version_num VARCHAR(32) PRIMARY KEY);
+            INSERT INTO alembic_version VALUES ('20261210_0023');
+        """)
+    result = subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
+                            cwd=ROOT, env=env, capture_output=True)
+    assert result.returncode and b"Missing asset catalog" in result.stderr
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "20261210_0023"

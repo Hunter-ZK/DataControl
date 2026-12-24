@@ -1,5 +1,7 @@
 """Run via scripts/check_postgres.py only. No real data."""
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import secrets
 import os
 from threading import Barrier
 
@@ -19,6 +21,10 @@ pytestmark = pytest.mark.skipif(not URL, reason="requires disposable PostgreSQL 
 
 @pytest.fixture(scope="module")
 def pg():
+    from sqlalchemy.engine import make_url
+    target = make_url(URL)
+    assert target.drivername == "postgresql+psycopg" and target.database.startswith("dc_test_")
+    assert target.host in {"127.0.0.1", "localhost", "::1"}
     engine = create_engine(URL)
     with engine.connect() as conn:
         assert conn.scalar(text("select current_schema()")).startswith("dc_case_")
@@ -92,8 +98,8 @@ def test_shared_exit_many_accounts(pg, monkeypatch):
         assert not shared_login_limit.admit(db, "nat", "one", shared_exit=True)
 
 
-def test_staging_https_and_postgres_session(pg, monkeypatch):
-    from fastapi.testclient import TestClient
+@pytest.fixture
+def staged_api(pg, monkeypatch):
     from sqlalchemy.engine import make_url
     from sqlalchemy.orm import sessionmaker
     import backend.app.main as main
@@ -117,11 +123,20 @@ def test_staging_https_and_postgres_session(pg, monkeypatch):
     for name, value in (("STAGING_PORTAL", "1"), ("SCOPED_PILOT", "1"),
                         ("PORTAL_ORIGIN", "https://portal.example.invalid"), ("ADMIN_ORIGIN", admin)):
         monkeypatch.setenv("DATACONTROL_" + name, value)
-    password = "Synthetic-only-fixture-random-2026"
+    password = secrets.token_urlsafe(30)
     with factory() as db:
-        db.add(User(username="stage_operator", display_name="Operator", role="ADMIN",
-                    status="ENABLED", password_hash=hash_password(password)))
+        user = db.scalar(select(User).where(User.username == "stage_operator"))
+        if user is None:
+            user = User(username="stage_operator", display_name="Operator", role="ADMIN", status="ENABLED")
+            db.add(user)
+        user.password_hash = hash_password(password)
         db.commit()
+    return main, factory, admin, password
+
+
+def test_staging_https_and_postgres_session(staged_api):
+    from fastapi.testclient import TestClient
+    main, factory, admin, password = staged_api
     headers = {"Origin": admin, "X-DataControl-Client": "browser"}
     login = "/api/v1/admin/auth/login"
     payload = {"username": "stage_operator", "password": password, "transport": "cookie"}
@@ -137,3 +152,59 @@ def test_staging_https_and_postgres_session(pg, monkeypatch):
         assert client.get(prefix + "/context").status_code == 200
         assert client.post("/api/v1/admin/auth/logout", headers=headers).status_code == 200
         assert client.get(prefix + "/context").status_code == 401
+
+
+def test_shared_exit_50_cookie_sessions(staged_api):
+    """One ASGI process, private schema, synthetic clients. No proxy or live load claim."""
+    import httpx
+    from backend.app.core.security import hash_password
+    from backend.app.db.models import Column
+    from backend.app.db.organization_models import Membership, RoleBinding
+
+    main, factory, _, _ = staged_api
+    origin = "https://portal.example.invalid"
+    password = secrets.token_urlsafe(30)
+    digest = hash_password(password)
+    with factory() as db:
+        db.add_all([Tenant(id="burst", name="Test burst"),
+                    Catalog(catalog_code="burst", catalog_name="Synthetic")])
+        db.flush()
+        db.add(Department(id="burst", name="Synthetic", tenant_id="burst"))
+        scoped_permissions.initialize_roles(db, "burst")
+        db.add(Dataset(asset_id="target", table_name="synthetic", owner_tenant_id="burst",
+                       workspace_code="w", catalog_code="burst", layer_code="ODS", biz_name="Synthetic"))
+        db.flush()
+        db.add(Column(asset_id="field", column_name="region_id", cn_name="地区编号",
+                      data_type="STRING", ordinal_no=1, dataset_id="target"))
+        db.add(AssetScope(dataset_id="target", tenant_id="burst", department_id="burst"))
+        for i in range(50):
+            user = User(username=f"synthetic_{i}", role="SCOPED", display_name="Fixture", password_hash=digest)
+            db.add(user)
+            db.flush()
+            db.add(Membership(user_id=user.id, tenant_id="burst"))
+            db.flush()
+            db.add(RoleBinding(id=str(i), tenant_id="burst", user_id=user.id,
+                               role_code="BASIC", department_id="burst"))
+        db.commit()
+
+    async def journey(i):
+        transport = httpx.ASGITransport(app=main.app, client=("192.0.2.8", 1234))
+        headers = {"Origin": origin, "X-DataControl-Client": "browser"}
+        async with httpx.AsyncClient(transport=transport, base_url=origin, headers=headers) as client:
+            data = {"username": f"synthetic_{i}", "password": password, "transport": "cookie"}
+            res = await client.post("/api/v1/auth/login", json=data)
+            assert res.status_code == 200
+            old = res.cookies["dc_session"]
+            path = "/api/v1/scoped/datasets"
+            rows = await client.get(path, params={"q": "region_id"})
+            assert rows.status_code == 200 and rows.json()["total"] == 1
+            assert rows.json()["data"][0]["assetId"] == "target"
+            assert (await client.post("/api/v1/auth/logout")).status_code == 200
+            stale = await client.get(path, headers={"Cookie": "dc_session=" + old})
+            assert stale.status_code == 401
+
+    async def run():
+        async with main.lifespan(main.app):
+            await asyncio.gather(*(journey(i) for i in range(50)))
+
+    asyncio.run(run())

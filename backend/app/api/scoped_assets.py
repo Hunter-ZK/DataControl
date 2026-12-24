@@ -25,9 +25,6 @@ def query(db, user):
     member = scope(db, user)
     departments = policy.readable_departments(user.id, member.tenant_id)
     owner = Dataset.owner_tenant_id == AssetScope.tenant_id
-    if db.get_bind().dialect.name == "sqlite":
-        # Old synthetic fixtures predate owner_tenant_id. A scope is still mandatory.
-        owner = or_(owner, Dataset.owner_tenant_id.is_(None))
     return (select(Dataset).join(AssetScope, AssetScope.dataset_id == Dataset.asset_id)
             .where(owner, AssetScope.tenant_id == member.tenant_id,
                    AssetScope.department_id.in_(departments))

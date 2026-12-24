@@ -47,8 +47,10 @@ def check_action(db, actor, member, dept, action):
 
 
 def scoped_assets(tenant, departments):
-    return select(AssetScope.dataset_id).where(AssetScope.tenant_id == tenant,
-                                                AssetScope.department_id.in_(departments))
+    return (select(AssetScope.dataset_id)
+            .join(Dataset, Dataset.asset_id == AssetScope.dataset_id)
+            .where(AssetScope.tenant_id == tenant, Dataset.owner_tenant_id == tenant,
+                   AssetScope.department_id.in_(departments)))
 
 
 def serialize(row):
@@ -64,10 +66,7 @@ def envelope(data):
 
 
 def check_asset(db, tenant, dept, dataset_id):
-    scope = db.get(AssetScope, dataset_id, populate_existing=True)
-    if not scope or scope.tenant_id != tenant or scope.department_id != dept:
-        raise HTTPException(404, "Asset not found")
-    if db.get(Dataset, dataset_id) is None:
+    if db.scalar(scoped_assets(tenant, {dept}).where(AssetScope.dataset_id == dataset_id)) is None:
         raise HTTPException(404, "Asset not found")
 
 

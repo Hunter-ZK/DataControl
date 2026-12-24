@@ -30,7 +30,7 @@ def test_three_actor_rule_lifecycle_and_scope(tmp_path, monkeypatch):
         for tenant in ("a", "b"):
             policy.initialize_roles(db, tenant)
         for asset, tenant, dept in [("asset-a", "a", "a1"), ("asset-hidden", "a", "a2"), ("asset-b", "b", "b1")]:
-            db.add(Dataset(asset_id=asset, table_name=asset, biz_name=asset,
+            db.add(Dataset(asset_id=asset, table_name=asset, biz_name=asset, owner_tenant_id=tenant,
                            workspace_code="test", layer_code="ODS", catalog_code="test"))
             db.flush()
             db.add(AssetScope(dataset_id=asset, tenant_id=tenant, department_id=dept))
@@ -123,6 +123,16 @@ def test_three_actor_rule_lifecycle_and_scope(tmp_path, monkeypatch):
         statuses = {r["version"]: r["status"] for r in author.get(root + "/rules",
                     params={"departmentId": "a1"}).json()["data"]}
         assert statuses == {1: "SUPERSEDED", 2: "PUBLISHED"}
+        assert len(author.get(root + "/assets", params={"departmentId": "a1"}).json()["data"]) == 1
+        # A stale SQLite scope must not reveal orphaned or reassigned assets.
+        for invalid_owner in (None, "b"):
+            with factory() as db:
+                db.get(Dataset, "asset-a").owner_tenant_id = invalid_owner
+                db.commit()
+            assert reader.get(public).status_code == 404
+            for url in ("/assets", "/rules"):
+                assert author.get(root + url, params={"departmentId": "a1"}).json()["data"] == []
+            assert author.post(root + "/rules", headers=ah, json=body).status_code == 404
     finally:
         app.dependency_overrides.pop(get_db, None)
         engine.dispose()

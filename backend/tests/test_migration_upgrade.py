@@ -18,6 +18,12 @@ def test_upgrade_from_pre_alembic_p0_schema(tmp_path: Path) -> None:
     connection = sqlite3.connect(db_path)
     connection.executescript(
         """
+        CREATE TABLE ast_dataset (
+            asset_id VARCHAR(32) NOT NULL PRIMARY KEY,
+            table_name VARCHAR(128) NOT NULL,
+            workspace_code VARCHAR(64) NOT NULL
+        );
+        CREATE UNIQUE INDEX ix_ast_dataset_table_name ON ast_dataset(table_name);
         CREATE TABLE alembic_version (
             version_num VARCHAR(32) NOT NULL PRIMARY KEY
         );
@@ -150,6 +156,12 @@ def test_upgrade_from_existing_0008_creates_business_rule_lifecycle_table(tmp_pa
     connection = sqlite3.connect(db_path)
     connection.executescript(
         """
+        CREATE TABLE ast_dataset (
+            asset_id VARCHAR(32) NOT NULL PRIMARY KEY,
+            table_name VARCHAR(128) NOT NULL,
+            workspace_code VARCHAR(64) NOT NULL
+        );
+        CREATE UNIQUE INDEX ix_ast_dataset_table_name ON ast_dataset(table_name);
         CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY);
         INSERT INTO alembic_version(version_num) VALUES ('20261029_0008');
         """
