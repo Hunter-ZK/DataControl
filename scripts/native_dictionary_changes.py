@@ -18,7 +18,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from pydantic import Field
+from pydantic import AfterValidator, Field
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import selectinload
 
@@ -38,8 +38,38 @@ LOG_TYPES = ("DICT_CHANGE", "DICT_REVERSE")
 AssetId = Annotated[str, Field(pattern="^[0-9a-f]{32}$")]
 
 
+FIELD_DETAILS = {"bizDefinition": "biz_definition", "unit": "unit",
+                 "standardNo": "standard_no", "codeTableNo": "code_table_no"}
+
+
+def _metadata(value: str) -> str:
+    lower = value.lower()
+    if (value != value.strip() or first.RESTRICTED.search(value) or re.search(r"[0-9]{5}", value)
+            or set(re.findall(r"[a-z]+", lower)) & first.FORBIDDEN
+            or re.search(r"password|passwd|apikey|secret|credential|token|(?:^|_)sk_", lower)):
+        raise ValueError("Restricted metadata")
+    return value
+
+
+def _definition(value: str) -> str:
+    if not re.search(r"[一-鿿]", value) or not re.fullmatch(r"[一-鿿A-Za-z0-9 ，。；、（）《》％%‰·,.()/-]+", value):
+        raise ValueError("Invalid business definition")
+    return _metadata(value)
+
+
+Definition = Annotated[str, Field(min_length=2, max_length=500), AfterValidator(_definition)]
+Unit = Annotated[str, Field(max_length=32, pattern=r"^[一-鿿A-Za-z％%‰]+(/[一-鿿A-Za-z％%‰]+)?$"),
+                 AfterValidator(_metadata)]
+ReferenceNo = Annotated[str, Field(max_length=64, pattern=r"^[A-Za-z][A-Za-z0-9]*([._-][A-Za-z0-9]+)*$"),
+                        AfterValidator(_metadata)]
+
+
 class ChangeField(first.FieldSpec):
     fieldId: AssetId | None = None
+    bizDefinition: Definition | None = None
+    unit: Unit | None = None
+    standardNo: ReferenceNo | None = None
+    codeTableNo: ReferenceNo | None = None
 
 
 class ChangeTable(first.TableSpec):
@@ -117,14 +147,23 @@ def _scoped(spec):
             .options(selectinload(Dataset.columns)).execution_options(populate_existing=True))
 
 
+def _column_image(col):
+    # Keep legacy receipts byte-compatible when all four optional values are absent.
+    values = {key: getattr(col, name) for key, name in FIELD_DETAILS.items()}
+    try:
+        field = ChangeField(fieldId=col.asset_id, columnName=col.column_name, cnName=col.cn_name,
+                            dataType=col.data_type, **values)
+    except ValueError:
+        raise Refused("invalid_stored_metadata") from None
+    return field.model_dump(exclude_none=True)
+
+
 def _image(row):
     schema, table = row.table_name.split(".", 1)
     return {"workspaceCode": row.workspace_code, "schemaName": schema, "tableName": table,
             "datasetId": row.asset_id, "bizName": row.biz_name, "layerCode": row.layer_code,
             "status": row.status, "columns": [
-                {"fieldId": col.asset_id, "columnName": col.column_name,
-                 "cnName": col.cn_name, "dataType": col.data_type}
-                for col in sorted(row.columns, key=lambda c: (c.ordinal_no, c.asset_id))]}
+                _column_image(col) for col in sorted(row.columns, key=lambda c: (c.ordinal_no, c.asset_id))]}
 
 
 def _impact(db, spec, did):
@@ -179,14 +218,22 @@ def _plan(db, spec, digest, reverse, restore):
         if table.replaces and (old or table.replaces not in retiring or replacing[table.replaces] > 1):
             problems.append("invalid_replacement")
         cols = item["columns"]
+        prior = {c["fieldId"]: c for c in old["columns"]} if old else {}
         for pos, field in enumerate(cols):
+            if not reverse:
+                # Bind by stable ID, never by display order or the (mutable) name.
+                previous = prior.get(field["fieldId"], {})
+                for key in FIELD_DETAILS:
+                    if key not in table.columns[pos].model_fields_set:
+                        field[key] = previous.get(key)
+                    if field[key] is None:
+                        del field[key]
             if not field["fieldId"]:
                 field["fieldId"] = uuid5(NAMESPACE_URL, f"dict:{digest}:{n}:{pos}").hex
         if len({c["columnName"] for c in cols}) != len(cols) or len({c["fieldId"] for c in cols}) != len(cols):
             problems.append("duplicate_field")
         if old and not reverse:
-            prior = {c["fieldId"] for c in old["columns"]}
-            if {c.fieldId for c in table.columns if c.fieldId} != prior:
+            if {c.fieldId for c in table.columns if c.fieldId} != prior.keys():
                 problems.append("field_identity_mismatch")
             if old["status"] != "ONLINE" and old != item:
                 problems.append("offline_asset")
@@ -253,6 +300,8 @@ def _write(db, spec, entry, reverse):
             row.columns.append(col)
         col.column_name, col.cn_name = field["columnName"], field["cnName"]
         col.ordinal_no, col.data_type = n, field["dataType"]
+        for key, name in FIELD_DETAILS.items():
+            setattr(col, name, field.get(key))
     if existing and not reverse:
         raise Refused("field_removal_not_permitted")
     # Only remove additions of this exact batch during a separately approved
