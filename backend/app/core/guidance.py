@@ -155,6 +155,11 @@ def _references(db, actor, body, departments, intent):
             raise HTTPException(422, "比较需要两个明确的表项，请指定基准和对照。")
     if any(row["departmentId"] not in departments for row in rows):
         raise HTTPException(404, "无可用表项")
+    # Do not silently reduce an ambiguous search to one answer by removing the
+    # disputed candidate. Only a resolved selection may serve as evidence.
+    if len(rows) == 1 or intent == "compare":
+        for row in rows:
+            report_service.require_reference(row)
     return [{"item": row["itemId"], "version": row["versionId"]} for row in rows]
 
 
@@ -185,6 +190,9 @@ def recheck(db, actor, run, departments):
         rows.append(row)
     if not rows:
         raise HTTPException(409, "原选择失效")
+    if len(rows) == 1 or run.intent == "compare":
+        for row in rows:
+            report_service.require_reference(row)
     return rows
 
 
@@ -201,13 +209,15 @@ def render(db, actor, key):
         answer.update(state="clarify", summary="找到多个适用表项，请先确认报表和适用范围。",
                       choices=[{k: r[k] for k in ("itemId", "reportCode", "itemCode", "reportName",
                                                   "geography", "name", "position", "version",
-                                                  "validFrom", "validTo")} for r in rows])
+                                                  "validFrom", "validTo", "underReview")} for r in rows])
         return answer
     if intent == "compare":
         pair = report_service.compare(db, actor, left["itemId"], rows[1]["itemId"],
                                       run.period, run.right_period, department_ids=departments)
         if [pair[k]["versionId"] for k in ("left", "right")] != [r["versionId"] for r in rows]:
             raise HTTPException(409, "依据已更新，请重新比较。")
+        for row in (pair["left"], pair["right"]):
+            report_service.require_reference(row)
         answer["dimensions"] = pair["dimensions"]
         answer["comparable"] = pair["comparable"]
         changes = [d["label"] for d in pair["dimensions"] if d["status"] != "same"]
@@ -228,7 +238,7 @@ def render(db, actor, key):
     elif intent == "impact":
         page = report_service.search(db, actor, run.period, dataset_id=left["datasetId"], limit=50,
                                      department_ids=departments)
-        answer["related"] = [{k: row[k] for k in ("itemId", "reportCode", "position", "name", "columnName")}
+        answer["related"] = [{k: row[k] for k in ("itemId", "reportCode", "position", "name", "columnName", "underReview")}
                              for row in page["data"] if row["departmentId"] in departments]
         summary = f"当前授权内共 {page['total']} 项引用同一张表，含当前项，最多展示 50 项。"
     elif intent == "mapping":
@@ -283,6 +293,7 @@ def decide(db, actor, key, body):
     if (run.intent == "compare" or run.selected or run.revision != body.revision or len(rows) < 2
             or body.itemId not in {r["itemId"] for r in rows}):
         raise HTTPException(409, "候选或版本不匹配，请刷新。")
+    report_service.require_reference(next(row for row in rows if row["itemId"] == body.itemId))
     count = db.execute(update(GuidanceRun).where(GuidanceRun.id == run.id,
                         GuidanceRun.user_id == actor.id, GuidanceRun.revision == body.revision,
                         GuidanceRun.selected.is_(None)).values(

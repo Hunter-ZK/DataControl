@@ -8,12 +8,16 @@
       <label><input type="checkbox" v-model="differencesOnly"> 只看差异和未确认项</label>
       <el-button link @click="emit('close')">收起比较</el-button>
     </div>
+    <p v-if="result.left.underReview || result.right.underReview" role="alert" class="review-note">
+      可对照原文，核定中的口径暂不能引用或合并使用。
+    </p>
     <div class="dc-table-wrap">
       <table class="dc-table">
         <thead><tr><th>比较维度</th>
           <th v-for="(item,index) in [result.left,result.right]" :key="index">
             {{ index ? rightPeriod : leftPeriod }} · {{ item.reportCode }} / {{ item.itemCode }} · v{{ item.version }}<br>
             {{ item.reportName }} · {{ item.name }}
+            <span v-if="item.underReview" class="review-note"> · 核定中</span>
             <div v-if="index ? rightAsOf : leftAsOf">
               截止 {{ new Date((index ? rightAsOf : leftAsOf)!).toLocaleString('zh-CN') }}
             </div>
@@ -44,6 +48,7 @@ const status = { same: '相同', different: '不同', unknown: '未确认', inco
 <style scoped>
 .comparison { padding: 20px; margin-top: 16px; scroll-margin-top: 20px }
 .dc-toolbar { margin-bottom: 12px }
+.review-note { color: #945110 }
 label { margin-left: auto; font-size: 14px }
 h2 { margin: 0 }
 th, td { overflow-wrap: anywhere; white-space: pre-wrap }

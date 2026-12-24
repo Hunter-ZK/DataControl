@@ -91,3 +91,47 @@ test('historical results are read-only and revocation clears details before copy
   await expect(page.getByText('期末余额合计')).toHaveCount(0)
   await expect(page.getByText('统计制度')).toHaveCount(0)
 })
+
+test('F03/F07 | disputed items remain readable without offering approval or implicit guidance', async ({page}) => {
+  const disputed = {...first,underReview:true,citation:null}
+  const pick = {...second,underReview:false}
+  const click = (name:string) => page.getByRole('button',{name,exact:true}).click()
+  const button = (name:string) => page.getByRole('button',{name,exact:true})
+  await page.route('**/health', route => route.fulfill({json:{status:'ok'}}))
+  await page.route('**/api/v1/**', route => {
+    const req = route.request(), path = new URL(req.url()).pathname
+    const ok = (data: unknown) => route.fulfill({json:{code:'OK',data,total:Array.isArray(data)?data.length:undefined,nextOffset:null}})
+    if(path.endsWith('/auth/me'))return ok({role:'SCOPED',scopedPilot:true,mustChangePassword:false})
+    if(path.endsWith('/permissions'))return ok({tenantId:'a',grants:[]})
+    if(path.endsWith('/guidance/status'))return ok({available:true,work:false})
+    if(path.endsWith('/items'))return ok([disputed,pick])
+    if(path.endsWith('/items/m'))return ok(disputed)
+    if(path.endsWith('/items/q'))return ok(pick)
+    if(path.endsWith('/comparisons'))return ok({left:disputed,right:pick,comparable:false,dimensions:[]})
+    if(path.endsWith('/guidance') && req.method()==='POST')return ok({
+      id:'clarify',revision:1,label:'核对来源',period:'2026-09-30',rightPeriod:'2026-09-30',
+      state:'clarify',summary:'确认报送依据',choices:[disputed,pick],evidence:[],dimensions:[],notes:[],related:[],
+    })
+    return ok([])
+  })
+  await page.goto('/scoped/reports')
+  await page.getByLabel('统计日期').fill('2026-09-30')
+  await click('查询表项')
+  await click('查看 M01 · LOAN')
+  await expect(page.getByText('第八条')).toBeVisible()
+  await expect(button('提交纠错')).toBeEnabled()
+  for(const name of ['智能指引','核验并复制引用','交给 Data Agent'])await expect(button(name)).toBeDisabled()
+  await click('设为比较基准')
+  await click('查看 Q01 · LOAN')
+  await expect(button('核验并复制引用')).toBeEnabled()
+  await click('比较口径')
+  await expect(page.getByText(/核定中的口径暂不能引用/)).toBeVisible()
+  await expect(page.getByText('不可直接比较')).toBeVisible()
+
+  await page.goto('/scoped/agent')
+  await page.getByLabel('统计日期').fill('2026-09-30')
+  await page.getByLabel('问题或表项名称').fill('地区贷款余额')
+  await click('核对依据')
+  await expect(page.getByRole('button',{name:/M01 .*核定中，暂停引用/})).toBeDisabled()
+  await expect(page.getByRole('button',{name:/Q01 .*地区季报/})).toBeEnabled()
+})

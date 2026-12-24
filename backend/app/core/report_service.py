@@ -184,6 +184,12 @@ def resolve(db, actor, item_id, period, as_of=None, department_ids=None):
     return page["data"][0]
 
 
+def require_reference(row):
+    """Keep a disputed day readable, but never turn it into a recommendation or draft."""
+    if row["underReview"]:
+        raise HTTPException(409, "该统计日的依据正在核定，暂停引用。可在报送专题查看原条款。")
+
+
 def compare(db, actor, left_id, right_id, period, right_period=None, department_ids=None,
             as_of=None, right_as_of=None):
     epoch = knowledge_epoch.current(db)
@@ -192,7 +198,7 @@ def compare(db, actor, left_id, right_id, period, right_period=None, department_
     if epoch != knowledge_epoch.current(db):
         raise HTTPException(409, "比对时资料发生变更，请重新查询")
     dimensions = []
-    comparable = True
+    comparable = not (left["underReview"] or right["underReview"])
     for key, label in (("name", "指标"), ("definition", "指标定义"), ("geography", "地区归属"),
                        ("grain", "粒度"), ("unit", "单位"), ("aggregation", "汇总顺序"),
                        ("filters", "过滤条件"), ("nullPolicy", "空值处理"), ("joinContract", "关联约束"),

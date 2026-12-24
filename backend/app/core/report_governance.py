@@ -33,6 +33,9 @@ def mark_disputes(db, data, day):
                Issue.status == "OPEN", Notice.action.in_(("ESCALATED", "OBJECTED")))))
     for row in data:
         row["underReview"] = row["versionId"] in flagged
+        if row["underReview"]:
+            # The source stays visible for adjudication, never as a verified citation.
+            row["citation"] = None
 
 
 def eligible(db, tenant, department, permission):

@@ -7,7 +7,7 @@
         <label >报送专题<input v-model="topic" placeholder="全部专题" maxlength="128"></label>
         <el-button type="primary" native-type="submit" :loading="loading">查询表项</el-button>
         <el-button @click="reset">重置</el-button>
-        <el-button v-if="access.available && !applied.asOf" :disabled="loading"
+        <el-button v-if="access.available && !applied.asOf" :disabled="loading || selected?.underReview"
           @click="emit('navigate','agent',{q:applied.q,period:applied.period,itemId:selected?.itemId})">智能指引</el-button>
       </form>
       <div class="options">
@@ -119,7 +119,7 @@
         <div class="dc-toolbar">
           <el-button link type="primary" @click="emit('asset', selected.datasetId, sourceContext(selected))">查看来源表</el-button>
           <el-button link type="primary" @click="emit('navigate','reports',sourceContext(selected))">查看影响</el-button>
-          <el-button link type="primary" v-if="!applied.asOf && access.available" @click="emit('navigate','agent',{ itemId: selected.itemId, period: applied.period })">交给 Data Agent</el-button>
+          <el-button link type="primary" v-if="!applied.asOf && access.available" :disabled="selected.underReview" @click="emit('navigate','agent',{ itemId: selected.itemId, period: applied.period })">交给 Data Agent</el-button>
         </div>
         <p v-if="notice" role="status" class="notice">{{ notice }}</p>
         <textarea v-if="copyText" aria-label="已核验引用" readonly :value="copyText" @focus="selectText"></textarea>

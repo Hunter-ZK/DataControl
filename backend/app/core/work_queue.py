@@ -151,6 +151,7 @@ def _source(db, uid, identity, dataset_id, dept, plan, cache=None):
                 or not any(c.asset_id == report["columnId"] and c.column_name == report["columnName"]
                            for c in columns)):
             raise HTTPException(404, NOT_FOUND)
+        report_service.require_reference(report)
         # asOf is the lookup clock. Only material changes to the selected period,
         # version, citation or implementation contract invalidate this draft.
         source["report"] = {k: v for k, v in report.items() if k not in {"asOf", "matchReason"}}

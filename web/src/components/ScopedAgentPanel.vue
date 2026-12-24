@@ -78,9 +78,10 @@
               </header>
               <h3 :class="{focus: answer.focus==='summary'}">{{answer.summary}}</h3>
               <div v-if="answer.state==='clarify'" class="clarify">
-                <button v-for="choice in answer.choices" :key="choice.itemId" :disabled="busy" @click="choose(choice.itemId)">
+                <button v-for="choice in answer.choices" :key="choice.itemId" :disabled="busy || choice.underReview" @click="choose(choice.itemId)">
                   <FileText :size="17"/><span>{{choice.reportCode}} · {{choice.reportName}} · {{choice.geography}} · v{{choice.version}}
                     <small>{{choice.name}} · {{choice.position}} · {{applicable(choice)}}</small>
+                    <strong v-if="choice.underReview" class="pending">核定中，暂停引用</strong>
                   </span>
                   <ArrowUpRight :size="16"/>
                 </button>
@@ -96,7 +97,9 @@
                   </table>
                 </div>
                 <div :class="{focus:answer.focus==='related'}">
-                  <p v-for="r in answer.related" :key="r.itemId">{{r.reportCode}} · {{r.position}} · {{r.name}} · {{r.columnName}}</p>
+                  <p v-for="r in answer.related" :key="r.itemId">{{r.reportCode}} · {{r.position}} · {{r.name}} · {{r.columnName}}
+                    <strong v-if="r.underReview" class="pending"> · 核定中，暂停引用</strong>
+                  </p>
                 </div>
                 <div :class="{focus:answer.focus==='evidence'}">
                   <section v-for="(e,i) in answer.evidence" :key="i" class="evidence">
@@ -191,7 +194,7 @@ watch([period,()=>status.value.available,work],async ([day,allowed,onTask],_,can
   cancel(()=>{expired=true})
   try {
     const page=await reportApi.items({period:day},0,12)
-    if(!expired) published.value=Array.from(new Set(page.data.map(r=>r.name))).filter(name=>name.length<=120)
+    if(!expired) published.value=Array.from(new Set(page.data.filter(r=>!r.underReview).map(r=>r.name))).filter(name=>name.length<=120)
   } catch { /* A suggestion failure must not block a direct question. */ }
 },{immediate:true})
 const prompts=computed(()=>{
@@ -309,6 +312,7 @@ onMounted(async()=>{
 button{display:inline-flex;align-items:center;justify-content:center;gap:7px;color:#31598d;cursor:pointer;background:none;border:0;border-radius:8px;padding:8px;font-size:13px;font-weight:600}
 button:hover{background:#e9f2ff;color:var(--dc-primary-strong)}
 button:disabled{opacity:.55;cursor:not-allowed}
+.clarify button:disabled:has(.pending){opacity:1;background:#fbfbfd;color:#657690}
 button svg,.model-mark{flex:none}
 nav{display:flex;background:#e2edff;border:1px solid #c9dcf8;border-radius:11px;padding:4px;gap:2px}
 nav button{border:1px solid transparent;padding:7px 13px}
@@ -377,7 +381,7 @@ nav [aria-pressed=true]{background:white;border-color:#c4d6f3;color:var(--dc-pri
 .clarify button,.actions button:not(.primary){border:1px solid #c7daf5;padding:9px 12px}
 .dc-table{min-width:475px}
 .dc-table td,.dc-table th{font-size:13px;padding:9px 12px}
-.dc-table .warn,.warning{color:#974308}
+.dc-table .warn,.warning,.pending{color:#974308}
 .evidence{padding:15px 18px;border:1px solid #cedff6;background:linear-gradient(100deg,#f1f7ff,#fafcff);border-radius:13px;margin:16px 0}
 .evidence strong{color:#254f90}
 .evidence .mapping{font:13px/1.65 var(--dc-mono);color:#27589e}
