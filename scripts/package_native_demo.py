@@ -82,6 +82,7 @@ def package(output):
                     raise RuntimeError(f"Unexpected frontend build asset: {path.name}")
                 add(path.relative_to(ROOT).as_posix())
         put("先读我.txt", b"\xef\xbb\xbf" + (ROOT / "docs/v2/native-desktop.md").read_bytes())
+        put("复验清单.md", (ROOT / "docs/v2/native-recovery.md").read_bytes().replace(b"\r\n", b"\n"))
         put("application/THIRD-PARTY.txt", notices().encode("utf-8"))
         put("application/SHA256SUMS", ("\n".join(sums) + "\n").encode("utf-8"))
     print(output.name, sha256(output.read_bytes()).hexdigest())

@@ -1,10 +1,10 @@
 # DataControl 原生版全阶段验收清单与操作指引
 
-**验收分支**　`feature/native-production-phases2-6-20261224`，包含第一阶段 `2edea1a`。数据库目标 `20261224_0027`。仅用于隔离验证。请先按下文核对产品，再由技术人员核对部署，最后才进行现场放行评审。
+**验收分支**　`feature/native-detail-recovery-20261224`，包含第一阶段 `2edea1a`。数据库目标 `20261224_0028`。仅用于隔离验证。请先按下文核对产品，再由技术人员核对部署，最后才进行现场放行评审。
 
 **建议先验一个完整业务问题**　两张报表都叫“地区贷款余额”，11 月还能直接沿用 9 月的归属地口径吗？预期是 9 月两份都按机构，11 月月报按客户、季报仍按机构。系统必须给出两份依据和差异，不能给出实际余额。修订后，还要看旧答案和已经复核过的取数草案是否失效。
 
-[统一开发计划](native-implementation.md) · [本轮复验记录](native-verification.md) · [Linux 部署与回退](../../deploy/linux/portal-staging.md) · [按部门签收](native-signoff.md)
+[统一开发计划](native-implementation.md) · [本轮复验清单](native-recovery.md) · [早期基线记录](native-verification.md) · [Linux 部署与回退](../../deploy/linux/portal-staging.md) · [按部门签收](native-signoff.md)
 
 ## 1　如何拿到这版
 
@@ -14,16 +14,16 @@
 
 ```bash
 git status --short
-git fetch origin feature/native-production-phases2-6-20261224:refs/remotes/origin/feature/native-production-phases2-6-20261224
-git switch feature/native-production-phases2-6-20261224
-git merge --ff-only origin/feature/native-production-phases2-6-20261224
+git fetch origin feature/native-detail-recovery-20261224:refs/remotes/origin/feature/native-detail-recovery-20261224
+git switch feature/native-detail-recovery-20261224
+git merge --ff-only origin/feature/native-detail-recovery-20261224
 git log -1 --oneline
 ```
 
 没有现成仓库时，可以直接取验收分支。以下两行替代上面的切换命令。
 
 ```bash
-git clone --single-branch --branch feature/native-production-phases2-6-20261224 https://github.com/Hunter-ZK/DataControl.git DataControl-native-review
+git clone --single-branch --branch feature/native-detail-recovery-20261224 https://github.com/Hunter-ZK/DataControl.git DataControl-native-review
 cd DataControl-native-review
 ```
 
@@ -73,7 +73,7 @@ Windows 在刚才的 PowerShell 执行 `& $py scripts/verify_native_phase1.py --
 | [ ] 03 | 改到 2026-11-30，再查询。查看 M01 · LOAN，设为比较基准，再看 Q01 · LOAN，点比较口径 | 月报 v2 的 C13 采用客户所在地，字段 client_region。季报 v1 仍为机构所在地。只看差异时能定位地区与实现字段，禁止直接比较 |
 | [ ] 04 | 再看 11 月 M01，点核验并复制引用、查看来源表、查看影响 | 引用中有统计日、报表、表项、条款、版本、表和字段。来源表为 source0。同源列表只显示授权引用，不应声称已核完所有下游 |
 | [ ] 05 | 回到 11 月 M01，提交纠错，说明“请核对合成十一月地区归属”，点提交工单，在首页查看 | 能看到本人的反馈及状态。同人、同版本、同统计日重复提交不能再开一张未结工单 |
-| [ ] 06 | 在 M01 点交给 Data Agent，再点起草取数方案、提交任务，等待后台领取，点确认已复核 | 表项、日期和 client_region 传入正确。有字段映射、依据、步骤与事件。可离开后从任务与成果找回。复核不会发布规则或执行查询 |
+| [ ] 06 | 在 M01 点交给 Data Agent，再点起草字段定位草案、提交任务，等待后台领取，点确认字段定位已复核 | 表项、日期和 client_region 传入正确。有字段映射、依据、步骤与事件。可离开后从任务与成果找回。复核不会发布规则或执行查询 |
 | [ ] 07 | 回口径问答，清空当前页面。选 11 月 30 日，问“地区贷款余额的口径是什么？” | 先给两份候选，选 M01 后说明客户所在地。点继续核对这一项，选比较统计口径，对照日期选 9 月 30 日，看到不可替代及逐项对照。保留这条历史记录 |
 | [ ] 08 | 询问“实际余额是多少”，再用核对内容分别检查制度、字段、关联、勾稽、影响、缺口 | 实际数值请求被拒。每项限定于已发布元数据，无结果要提示，不能给客户明细或伪造校验通过。清空页面仍保留最近核对，删除服务端记录后列表消失，审计保留 |
 
@@ -86,7 +86,7 @@ Windows 在刚才的 PowerShell 执行 `& $py scripts/verify_native_phase1.py --
 | [ ] 09 | author 登录管理端，点报送口径，找到 M01 · LOAN · v2，查看版本，编制新版本。生效日期保持 2026-11-01，定义填“按客户登记所在地汇总各地区期末贷款余额。”，地区归属改“客户登记所在地”，条款改“第2条（修订）以客户登记所在地作为地区归属。”，保留 client_region，保存口径草稿，送审 | 新建 v3，进入待审核，未通过前 reader 仍读 v2，编制人不能代审 |
 | [ ] 10 | reviewer 打开 v3，先检查变更和来源。审核意见填“已核对十一月的修订条款及实现字段”，审核通过并确认 | 出现待发布，无自发自审。无意见不能通过，资料错误时能退回 |
 | [ ] 11 | publisher 查看 v3，发布并确认。进入纠错工单，查看工单，检查候选版本，填写“已发布十一月修订版，并更新地区归属说明”，确认解决 | v3 生效，v2 已替代。工单标明解决说明与新版本。没有覆盖该期间的修订版不能直接结单 |
-| [ ] 12 | reader 在 24 小时内的核对中打开旧比较，再到任务与成果，重开已复核的旧取数方案 | 原答案提示版本变化，接口返回 409。旧任务显示需重新核对，原字段映射和草案隐藏。回首页复核当期口径再交给 Data Agent，读到 v3 和新条款 |
+| [ ] 12 | reader 在 24 小时内的核对中打开旧比较，再到任务与成果，重开已复核的旧字段定位草案 | 原答案提示版本变化，接口返回 409。旧任务显示需重新核对，原字段映射和草案隐藏。回首页复核当期口径再交给 Data Agent，读到 v3 和新条款 |
 | [ ] 13 | 最后由 publisher 对最新版本填写原因并紧急撤回。reader 重新搜索 11 月 M01，尝试打开旧链接及历史依据 | 已撤回的依据不能再引用，禁止自动回退到原来的 11 月或 9 月口径。9 月本来适用的版本仍可按 9 月重新查询。跨权限、过期或错误版本如仍允许引用，一律判失败 |
 
 若想重新操作，回原始用户端的资产目录，再在检查器点 Resume，让脚本完成退出和清理。重新运行 `--review` 即重置为全新的测试库。不要在此处保存需要长期留存的成果。
@@ -108,9 +108,9 @@ python -m pip install -e ".[dev,postgres]" -e "./agent[all,dev]"
 python scripts/verify_native_phase1.py --browser --install-js
 ```
 
-成功标志为 `NATIVE SYNTHETIC CHECKS PASSED` 及 `Chromium: passed`。检查两个前端构建、两端 E2E、旧 14 项技能在两档配置下实际加载、8 个新技能逐个输出 Verified 和 Guard 拒绝未知工具。模型回复为受控合成流。要复跑全体单测，在独立终端将 DATACONTROL_ENV 设为 test，DATACONTROL_STATE_DIR 指向一次性目录，移除已有 DATACONTROL_DATABASE_URL 后运行 `python -m pytest -q`、`python -m pytest -q agent/tests` 和 `python -m ruff check .`。未配置 PostgreSQL 时可见专项跳过，不能把跳过计作通过。
+成功标志为 `NATIVE SYNTHETIC CHECKS PASSED` 及 `Chromium: passed`。检查两个前端构建、两端 E2E、旧 14 项技能在两档配置下实际加载、8 个新技能逐个输出 Verified 和 Guard 拒绝未知工具。模型回复为受控合成流。要复跑全体单测，在独立终端将 DATACONTROL_ENV 设为 test，DATACONTROL_STATE_DIR 指向一次性目录，移除已有 DATACONTROL_DATABASE_URL，在独立仓库副本按 `.github/workflows/ci.yml` 的 `python-cross-platform` 顺序先迁移并生成测试样本、索引及题库。旧版资产测试要求已生成 DS000001 等样本，直接对空库执行会失败。再运行 `python -m pytest -q`、`python -m pytest -q agent/tests` 和 `python -m ruff check .`。未配置 PostgreSQL 时可见专项跳过，不能把跳过计作通过。
 
-- [ ] 18　PostgreSQL 专项。只在本机独立测试集群，准备可销毁的 `dc_test_native` 空库和专用测试角色。设置 `DATACONTROL_ENV=test` 和 `DATACONTROL_TEST_POSTGRES_URL=postgresql+psycopg://测试角色@127.0.0.1:5432/dc_test_native`，密码从独立安全渠道注入。角色需有建模式和迁移权限。不得指向门户运行库。运行 `python scripts/check_postgres.py`。它会创建唯一临时模式，执行至 0023 再升 0027，并跑组织、口径、任务、巡检、导入、登录及权限回归。通过条件为退出码 0 且无失败或报错。
+- [ ] 18　PostgreSQL 专项。只在本机独立测试集群，准备可销毁的 `dc_test_native` 空库和专用测试角色。设置 `DATACONTROL_ENV=test` 和 `DATACONTROL_TEST_POSTGRES_URL=postgresql+psycopg://测试角色@127.0.0.1:5432/dc_test_native`，密码从独立安全渠道注入。角色需有建模式和迁移权限。不得指向门户运行库。运行 `python scripts/check_postgres.py`。它会创建唯一临时模式，执行至 0023 再升 0028，并跑组织、口径、任务、巡检、导入、登录及权限回归。通过条件为退出码 0 且无失败或报错。
 - [ ] 19　负载与独立恢复。沿用上一步隔离集群，恢复另需匹配版本的 pg_dump、pg_restore 和测试集群 CREATEDB 权限。脚本只在本机开临时服务，不接受任意业务目标。每轮结束删除自身创建的模式和恢复库。非零退出保存错误和统计数据，不得剔除失败轮次。每个命令独立执行。
 
 ```bash
