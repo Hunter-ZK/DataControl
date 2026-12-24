@@ -115,3 +115,22 @@ def test_replay_after_withdrawal_or_revocation(pilot, monkeypatch):
     assert not client.get(ROOT + "/status").json()["data"]["available"]
     monkeypatch.delenv("DATACONTROL_SCOPED_GUIDANCE")
     assert client.get(ROOT).status_code == 404
+
+
+def test_rollout_limits_are_intersections_and_apply_to_old_answers(pilot, monkeypatch):
+    client, _, ids = pilot
+    url = ROOT + "/" + ask(client, itemId=ids["monthly"])["id"]
+    monkeypatch.setenv("DATACONTROL_SCOPED_WORK", "1")
+    monkeypatch.setenv("DATACONTROL_WORK_COHORT", '[["a","a2"]]')
+    for config in ('[["b","a1"]]', '[["a","a2"]]', 'null', 'invalid', '[]'):
+        monkeypatch.setenv("DATACONTROL_GUIDANCE_COHORT", config)
+        assert client.get(url).status_code == 403
+        assert client.get("/api/v1/scoped/work").status_code == 403
+        assert not client.get(ROOT + "/status").json()["data"]["work"]
+    monkeypatch.setenv("DATACONTROL_GUIDANCE_COHORT", '[["a","a1"]]')
+    assert client.get(url).status_code == 200
+    grants = client.get("/api/v1/scoped/permissions").json()["data"]["grants"]
+    assert [g["departmentId"] for g in grants if g["permission"] == "agent:use" and g["implemented"]] == ["a1"]
+    monkeypatch.delenv("DATACONTROL_GUIDANCE_COHORT")
+    monkeypatch.setattr(guidance.access_policy, "ENV", "staging")
+    assert not guidance.policy.trial_departments("a", {"a1"}, "GUIDANCE")

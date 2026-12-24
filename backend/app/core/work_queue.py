@@ -93,6 +93,7 @@ def _identity(db, uid, *, tenant=None, lock=False, actor=None):
             raise HTTPException(401, "请重新登录。")
     pairs = set(policy.grants(db, uid))
     departments = {dept for dept, grant in pairs if dept and grant == "asset:read" and (dept, "agent:use") in pairs}
+    departments = policy.trial_departments(tid, departments, "WORK")
     if not departments:
         raise HTTPException(403, "同一部门内需要资产读取及智能指引权限。")
     return tid, departments

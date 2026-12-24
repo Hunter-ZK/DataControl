@@ -61,6 +61,8 @@ def scope(db, actor):
     member = policy.active_membership(db, actor.id)
     available = (policy.departments_for(db, actor.id, "asset:read")
                  & policy.departments_for(db, actor.id, "agent:use"))
+    if member:
+        available = policy.trial_departments(member.tenant_id, available, "GUIDANCE")
     if not member or member.must_change_password or not available:
         raise HTTPException(403, "需要同一部门的资产读取与智能指引权限")
     return member.tenant_id, available

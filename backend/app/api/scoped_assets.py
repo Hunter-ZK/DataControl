@@ -177,9 +177,13 @@ def published_rules(asset_id: str, offset: int = Query(0, ge=0),
 @router.get("/permissions")
 def permissions(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     member = scope(db, user)
-    knowledge = policy.knowledge_departments(db, user.id)
+    grants = set(policy.grants(db, user.id))
+    readable = {d for d, p in grants if p == "asset:read"}
+    knowledge = {d for d, p in grants if d in readable and p in policy.KNOWLEDGE_PERMISSIONS}
+    agent = (policy.trial_departments(member.tenant_id, readable, "GUIDANCE")
+             | policy.trial_departments(member.tenant_id, readable, "WORK"))
     return {"code": "OK", "data": {"tenantId": member.tenant_id, "grants": [
         {"departmentId": d, "permission": p, "implemented": p == "asset:read" or
-         (d in knowledge and p in policy.KNOWLEDGE_PERMISSIONS)}
-        for d, p in sorted(set(policy.grants(db, user.id)), key=lambda x: (x[0] or "", x[1]))
+         (p == "agent:use" and d in agent) or (d in knowledge and p in policy.KNOWLEDGE_PERMISSIONS)}
+        for d, p in sorted(grants, key=lambda x: (x[0] or "", x[1]))
     ]}}

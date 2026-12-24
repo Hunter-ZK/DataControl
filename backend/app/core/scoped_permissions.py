@@ -1,5 +1,9 @@
 """Scoped policy decisions. No fallback to legacy global roles for members."""
+import json
+import os
+
 from sqlalchemy import and_, or_, select
+from backend.app.core import access_policy
 
 from backend.app.db.models import User
 from backend.app.db.organization_models import (
@@ -103,3 +107,27 @@ def knowledge_departments(db, user_id):
     return {dept for dept, permission in entries
             if dept is not None and permission in KNOWLEDGE_PERMISSIONS
             and (dept, "asset:read") in entries}
+
+
+def trial_departments(tenant, granted, feature):
+    """Deployment cohorts only narrow the live grants. Staging requires explicit pairs."""
+    if feature not in {"WORK", "GUIDANCE"} or not access_policy.scoped_pilot():
+        return set()
+    if access_policy.ENV not in {"development", "test", "staging"}:
+        return set()
+    if os.getenv(f"DATACONTROL_SCOPED_{feature}") != "1":
+        return set()
+    raw = os.getenv(f"DATACONTROL_{feature}_COHORT")
+    if raw is None and access_policy.ENV in {"test", "development"}:
+        return set(granted)
+    try:
+        config = json.loads(raw or "[]")
+    except (ValueError, RecursionError):
+        return set()
+    if not isinstance(config, list) or not all(
+        isinstance(pair, list) and len(pair) == 2 and all(
+            isinstance(key, str) and 0 < len(key) <= 36 and key.strip() == key for key in pair)
+        for pair in config
+    ):
+        return set()
+    return set(granted).intersection(dept for unit, dept in config if unit == tenant)

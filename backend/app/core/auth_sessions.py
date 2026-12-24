@@ -5,7 +5,7 @@ import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, update
+from sqlalchemy import delete, select, update
 
 from backend.app.core.security import TOKEN_TTL_SECONDS
 from backend.app.db.application_models import AuthSession, AuditLog
@@ -39,11 +39,10 @@ def token_digest(token):
 def live_user(db, digest):
     if not digest:
         return None
-    row = db.get(AuthSession, digest, populate_existing=True)
-    if row is None or row.revoked_at is not None or row.expires_at <= now():
-        return None
-    user = db.get(User, row.user_id, populate_existing=True)
-    return user if user is not None and user.status == "ENABLED" else None
+    return db.scalar(select(User).join(AuthSession, AuthSession.user_id == User.id)
+                     .where(AuthSession.token_sha256 == digest, AuthSession.revoked_at.is_(None),
+                            AuthSession.expires_at > now(), User.status == "ENABLED")
+                     .execution_options(populate_existing=True))
 
 
 def issue(db, user, *, audience="portal"):

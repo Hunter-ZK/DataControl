@@ -1,5 +1,4 @@
 """Scoped, referenced answers with session-bound tool invocation."""
-import os
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select, delete
@@ -33,11 +32,12 @@ def status(request: Request, actor: User = Depends(get_current_user), db: Sessio
             raise
         departments = set()
     member = policy.active_membership(db, actor.id)
-    eligible = (member is not None and not member.must_change_password and
-                bool(policy.departments_for(db, actor.id, "asset:read")
-                     & policy.departments_for(db, actor.id, "agent:use")))
+    grants = set(policy.grants(db, actor.id))
+    eligible = {d for d, p in grants if p == "agent:use" and (d, "asset:read") in grants}
+    work = (member is not None and not member.must_change_password
+            and bool(policy.trial_departments(member.tenant_id, eligible, "WORK")))
     return ok({"available": bool(departments), "model": bool(departments) and has_bridge(request),
-               "work": eligible and os.getenv("DATACONTROL_SCOPED_WORK") == "1",
+               "work": work,
                "tools": list(guidance.TOOLS.values()) if departments else []})
 
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from typing import Literal
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.api.assets import get_db
@@ -14,7 +14,8 @@ from backend.app.core import access_policy, login_throttle, shared_login_limit, 
 from backend.app.db.models import User
 from backend.app.core.permissions import allowed
 from backend.app.core import scoped_permissions
-from backend.app.db.organization_models import Membership
+from backend.app.db.organization_models import Membership, Tenant
+from backend.app.db.application_models import AuthSession
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 admin_auth_router = APIRouter(prefix="/api/v1/admin/auth", tags=["admin-auth"])
@@ -60,10 +61,21 @@ def resolve_user(authorization, cookie, db, *, audience="portal"):
     digest = auth_sessions.token_digest(token)
     if digest and auth_sessions.token_audience(token) != audience:
         return None
-    user = auth_sessions.live_user(db, digest)
-    if user is not None:
-        if user.role == "SCOPED" and not scoped_permissions.active_membership(db, user.id):
+    if digest:
+        # One statement and one snapshot per authentication boundary. No cross-request cache.
+        row = db.execute(select(User, Membership)
+                         .join(AuthSession, AuthSession.user_id == User.id)
+                         .outerjoin(Membership, Membership.user_id == User.id)
+                         .outerjoin(Tenant, Tenant.id == Membership.tenant_id)
+                         .where(AuthSession.token_sha256 == digest, AuthSession.revoked_at.is_(None),
+                                AuthSession.expires_at > auth_sessions.now(), User.status == "ENABLED",
+                                or_(User.role != "SCOPED", Tenant.status == "ENABLED"))
+                         .execution_options(populate_existing=True)).one_or_none()
+        if not row:
             return None
+        user, member = row
+        # Hold a strong reference just for this request's identity map.
+        db.info["authenticated_membership"] = member
         if audience == "admin" and not _admin_allowed(db, user):
             return None
         # Internal request context, never accepted from client JSON.
