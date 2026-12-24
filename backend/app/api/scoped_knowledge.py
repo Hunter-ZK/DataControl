@@ -49,7 +49,7 @@ def check_action(db, actor, member, dept, action):
 def scoped_assets(tenant, departments):
     return (select(AssetScope.dataset_id)
             .join(Dataset, Dataset.asset_id == AssetScope.dataset_id)
-            .where(AssetScope.tenant_id == tenant, Dataset.owner_tenant_id == tenant,
+            .where(AssetScope.tenant_id == tenant, Dataset.owner_tenant_id == tenant, Dataset.status == "ONLINE",
                    AssetScope.department_id.in_(departments)))
 
 

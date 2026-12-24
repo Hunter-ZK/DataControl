@@ -79,3 +79,48 @@ read -r -p "输入独立签批记录中的 SHA-256 摘要 " APPROVED_SHA256
 - [ ] 发现错误时先隔离入口并保全版本和审计。脚本没有覆盖、合并、删除或反向导入开关。按预发布手册核准恢复方案，保全后续写入后再处理。
 
 自动化演练可运行 `.venv/bin/python -m pytest -q backend/tests/test_native_dictionary.py`。SQLite 覆盖本地逻辑，按预发布手册设置隔离 PostgreSQL 测试库后由 `scripts/check_postgres.py` 执行跨库回归。自动化用例不能替代现场账号签收。
+
+## 5. 第二批起的变更与回退（F05）
+
+首批仍按前四节执行。后续使用 `scripts/native_dictionary_changes.py`，仅操作同一部门 `dict_<部门 ID>` 下已认领的元数据。工具不接业务库，不执行取数，不替代报表、制度或规则审批。保留原始字典及独立签批单。
+
+**权限与资料。** 每个动作都通过终端验证登录口令。执行人需要目标部门的资产读取和维护权限，或资产读取和本单位管理权限。另一位批准人同时具备本单位管理及目标部门资产读取权限。两人必须在用、已改密、属于同一单位。预演含授权表和字段名，必须在受控目录处理。审批摘要不能替代签名或现场授权。
+
+1. 准备 UTF-8 文件 `request.json`。三个身份字段沿用第一批，另填本次新 UUID 和批准人数字 ID。示例中的人员及单位仅作演练。
+2. 用 snapshot 导出当前状态。输入空表数组时读取整个部门的核准字典，上限 100 张表、2,000 个字段。超过时，按业务拆分，每批仅放要处理的完整表定义和已有 ID。不要将空数组提交到变更阶段。
+3. 在导出副本上编辑，保留原件。未列出的表不发生变化。改名延用原 datasetId 或 fieldId，新增表和新增字段省略各自的 ID。已有表必须完整列出旧字段，不能借省略删除或偷换 ID。停用表只将 status 改成 OFFLINE。物理替换时把旧表停用，再新增一个物理名不同的表，填 replaces 指向本批旧表 ID，不能沿用旧字段 ID。
+4. 调整口径时标注 `definitionReview: true` 观察影响，该行阻断整批，须转入编审发流程。程序列出报表、版本、关联字段、条款摘要、规则及待复核等任务的核验标识。遇到任何受影响的报表版本、规则、在途或已完成任务、已知血缘、指标、SQL 关联，受影响资产停止变更。保留历史查询路径，不自动迁移依赖。需要重新评估时交给口径维护人核定，存在依赖时继续拒绝。工具未覆盖外部副本或未登记下游。
+5. 核对分类 `create/change/retire/conflict/unchanged`、原值和新值、归属、批准人和影响对象。审批人独立核对文件及预演，用 planSha256 批准。执行人从已批准记录获取同一摘要后再执行。不得用脚本直接串联输出和批准。
+
+```json
+{
+  "schemaVersion": 2,
+  "tenantId": "10000000-0000-4000-8000-000000000001",
+  "departmentId": "20000000-0000-4000-8000-000000000002",
+  "actorId": 23,
+  "approverId": 24,
+  "changeId": "30000000-0000-4000-8000-000000000003",
+  "tables": []
+}
+```
+
+以下命令沿用前文环境和单位、部门变量，各登录人应在自己的受控终端分别操作。先确认输出路径不存在，保护原件、日志及变更单。
+
+```bash
+umask 077
+set -C
+CHANGE=(.venv/bin/python scripts/native_dictionary_changes.py)
+SCOPE=(--tenant-id "$TENANT_ID" --department-id "$DEPARTMENT_ID")
+"${CHANGE[@]}" snapshot request.json "${SCOPE[@]}" --actor-id 23 > revision.json
+# 编辑上述副本，完成预演，独立核对输出
+"${CHANGE[@]}" preview revision.json "${SCOPE[@]}" --actor-id 23
+# 批准人和执行人各自从复核记录输入摘要
+read -r -p "核准的计划摘要 " PLAN
+"${CHANGE[@]}" approve revision.json "${SCOPE[@]}" --actor-id 24 --plan-sha256 "$PLAN"
+"${CHANGE[@]}" apply revision.json "${SCOPE[@]}" --actor-id 23 --plan-sha256 "$PLAN"
+"${CHANGE[@]}" reconcile revision.json "${SCOPE[@]}" --actor-id 23
+```
+
+批准有效期为 24 小时。计划绑定原文件字节、原值、变更后快照、身份及已识别的依赖。摘要不一致、越权、冲突或过期时停下，核对后以新 UUID 重新预演。被阻断的预演和拒绝均退出 2。事务中断时表、字段、归属、变更记录、执行审计及知识版本一起回滚，独立审批和登录计数保留。同批重放核对结果后返回 unchanged，若后续已变动则拒绝。对账检查逐表快照与对应变更日志摘要，回执含应用时的前后表数、在线数和字段数。
+
+**反向修订。** 先停变更、确认备份、保全现场和后续增量。用同一原件在 preview、approve、apply 和 reconcile 四个命令末尾都加 `--reverse`，重新独立核对并批准新的计划摘要。新增表留档停用，既有表恢复原名、状态与字段，只有本批追加且无依赖的字段可随该批撤回，其变更快照留存。发现同表后续改动、日志不符或新依赖则停止，不能覆盖增量。核对组织与全局审计中的 DICT_PLAN_APPROVE、DICT_PLAN_APPLY，并按回执核对 DICT_CHANGE 或 DICT_REVERSE。恢复后由原有读取权限人员检查可见范围、字段 ID、旧期依据和新版本发布状态。

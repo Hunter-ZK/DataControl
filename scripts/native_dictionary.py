@@ -118,11 +118,7 @@ def _unique(pairs):
     return result
 
 
-def _load(path, *, apply, approved):
-    if apply and not re.fullmatch(r"[a-f0-9]{64}", approved or ""):
-        raise Refused("approved_digest_required")
-    if not apply and approved is not None:
-        raise Refused("digest_for_apply_only")
+def _file_bytes(path):
     if path.is_symlink() or not path.is_file():
         raise Refused("regular_file_required")
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
@@ -133,6 +129,15 @@ def _load(path, *, apply, approved):
         raw = stream.read(MAX_BYTES + 1)
     if not raw or len(raw) > MAX_BYTES:
         raise Refused("invalid_size")
+    return raw
+
+
+def _load(path, *, apply, approved):
+    if apply and not re.fullmatch(r"[a-f0-9]{64}", approved or ""):
+        raise Refused("approved_digest_required")
+    if not apply and approved is not None:
+        raise Refused("digest_for_apply_only")
+    raw = _file_bytes(path)
     digest = hashlib.sha256(raw).hexdigest()
     if apply and digest != approved:
         raise Refused("digest_mismatch")
