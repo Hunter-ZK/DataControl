@@ -39,7 +39,24 @@ def test_sql_reference_lifecycle_static_sources_and_metadata_drift():
         source = client.get(base + "/sources", params={"q": "loan"})
         assert source.status_code == 200
         assert source.json()["data"][0]["tableName"] == "demo.loan"
-        preview = client.post(base + "/check", json={k: v for k, v in body.items() if k != "sql_code"})
+        # Reproduce separate 422 paths against a disposable metadata database.
+        # Check the frontend's field/source diagnostics before retrying corrected metadata.
+        invalid = client.post(base, json={**body, "sql_code": "bad-code", "question": "短"})
+        assert invalid.status_code == 422
+        assert {(e["loc"][-1], e["type"]) for e in invalid.json()["detail"]} == {
+            ("sql_code", "string_pattern_mismatch"), ("question", "string_too_short"),
+        }
+        check = {k: v for k, v in body.items() if k != "sql_code"}
+        invalid_dialect = client.post(base + "/check", json={**check, "dialect": "unknown"})
+        assert invalid_dialect.status_code == 422
+        assert invalid_dialect.json()["detail"][0]["loc"][-1] == "dialect"
+        invalid_metric = client.post(base + "/check", json={**check, "metric_codes": ["UNKNOWN"]})
+        assert invalid_metric.status_code == 422
+        assert invalid_metric.json()["detail"]["metrics"] == ["UNKNOWN"]
+        unqualified = client.post(base + "/check", json={**check, "sql_text": "SELECT balance FROM loan"})
+        assert unqualified.status_code == 422
+        assert unqualified.json()["detail"]["tables"] == ["loan"]
+        preview = client.post(base + "/check", json=check)
         assert preview.status_code == 200 and preview.json()["data"]["tables"] == ["demo.loan"]
         assert preview.json()["data"]["executionPerformed"] is False
         missing = client.post(base + "/check", json={**{k: v for k, v in body.items() if k != "sql_code"},

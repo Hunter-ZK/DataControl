@@ -1,0 +1,6 @@
+# Only the synthetic evaluator and its packaging metadata enter the build context.
+**
+!agent/pyproject.toml
+!agent/src/agent3/evaluation/__init__.py
+!agent/src/agent3/evaluation/sql_test_cases.py
+!agent/src/agent3/evaluation/synthetic_sandbox.py

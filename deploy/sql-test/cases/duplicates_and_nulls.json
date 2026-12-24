@@ -1,0 +1,76 @@
+{
+  "dialect": "duckdb",
+  "sql": "SELECT customer, COUNT(*) AS row_count, COUNT(amount) AS valid_count, SUM(amount) AS total FROM sample GROUP BY customer",
+  "tables": [
+    {
+      "name": "sample",
+      "columns": [
+        {
+          "name": "customer",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "institution",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "amount",
+          "type": "BIGINT"
+        }
+      ],
+      "rows": [
+        [
+          "A",
+          "X",
+          5
+        ],
+        [
+          "A",
+          "X",
+          5
+        ],
+        [
+          "A",
+          "X",
+          null
+        ],
+        [
+          "B",
+          "Y",
+          null
+        ],
+        [
+          "C",
+          "Z",
+          0
+        ]
+      ]
+    }
+  ],
+  "expected_columns": [
+    "customer",
+    "row_count",
+    "valid_count",
+    "total"
+  ],
+  "expected_rows": [
+    [
+      "A",
+      3,
+      2,
+      10
+    ],
+    [
+      "B",
+      1,
+      0,
+      null
+    ],
+    [
+      "C",
+      1,
+      1,
+      0
+    ]
+  ]
+}

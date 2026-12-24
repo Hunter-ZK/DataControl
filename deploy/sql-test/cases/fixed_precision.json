@@ -1,0 +1,55 @@
+{
+  "dialect": "duckdb",
+  "sql": "SELECT customer, SUM(CAST(amount AS DECIMAL(20,2))) AS total FROM sample GROUP BY customer HAVING SUM(CAST(amount AS DECIMAL(20,2))) >= 10",
+  "tables": [
+    {
+      "name": "sample",
+      "columns": [
+        {
+          "name": "customer",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "amount",
+          "type": "VARCHAR"
+        }
+      ],
+      "rows": [
+        [
+          "A",
+          "9.90"
+        ],
+        [
+          "A",
+          "0.10"
+        ],
+        [
+          "B",
+          "9.99"
+        ],
+        [
+          "C",
+          "9007199254740992.00"
+        ],
+        [
+          "C",
+          "0.01"
+        ]
+      ]
+    }
+  ],
+  "expected_columns": [
+    "customer",
+    "total"
+  ],
+  "expected_rows": [
+    [
+      "A",
+      "10.00"
+    ],
+    [
+      "C",
+      "9007199254740992.01"
+    ]
+  ]
+}

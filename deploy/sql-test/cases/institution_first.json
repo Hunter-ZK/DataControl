@@ -1,0 +1,43 @@
+{
+  "dialect": "duckdb",
+  "sql": "WITH qualifying AS (SELECT customer, institution FROM sample GROUP BY customer, institution HAVING SUM(amount) >= 10) SELECT COUNT(DISTINCT customer) AS customers FROM qualifying",
+  "tables": [
+    {
+      "name": "sample",
+      "columns": [
+        {
+          "name": "customer",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "institution",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "amount",
+          "type": "BIGINT"
+        }
+      ],
+      "rows": [
+        [
+          "A",
+          "X",
+          6
+        ],
+        [
+          "A",
+          "Y",
+          8
+        ]
+      ]
+    }
+  ],
+  "expected_columns": [
+    "customers"
+  ],
+  "expected_rows": [
+    [
+      0
+    ]
+  ]
+}

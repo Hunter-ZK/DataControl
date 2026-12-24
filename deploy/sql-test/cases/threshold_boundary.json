@@ -1,0 +1,64 @@
+{
+  "dialect": "duckdb",
+  "sql": "SELECT customer, SUM(amount) AS total FROM sample GROUP BY customer HAVING SUM(amount) >= 10",
+  "tables": [
+    {
+      "name": "sample",
+      "columns": [
+        {
+          "name": "customer",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "institution",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "amount",
+          "type": "BIGINT"
+        }
+      ],
+      "rows": [
+        [
+          "A",
+          "X",
+          6
+        ],
+        [
+          "A",
+          "Y",
+          4
+        ],
+        [
+          "B",
+          "X",
+          9
+        ],
+        [
+          "C",
+          "Y",
+          11
+        ],
+        [
+          "D",
+          "Y",
+          null
+        ]
+      ]
+    }
+  ],
+  "expected_columns": [
+    "customer",
+    "total"
+  ],
+  "expected_rows": [
+    [
+      "A",
+      10
+    ],
+    [
+      "C",
+      11
+    ]
+  ]
+}
