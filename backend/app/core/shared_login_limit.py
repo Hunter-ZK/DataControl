@@ -10,6 +10,7 @@ from backend.app.db.application_models import LoginThrottleBucket
 
 WINDOW = 60
 SOURCE_LIMIT = 20
+SHARED_EXIT_LIMIT = 80
 ACCOUNT_LIMIT = 10
 
 
@@ -32,11 +33,11 @@ def _consume(db, key, window, limit):
     return db.execute(stmt).rowcount == 1
 
 
-def admit(db, source, username):
+def admit(db, source, username, *, shared_exit=False):
     window = int(time.time()) // WINDOW
     # Source first; each source can only create a bounded number of account keys.
     db.execute(delete(LoginThrottleBucket).where(LoginThrottleBucket.window < window - 1))
-    if not _consume(db, _key("source", source), window, SOURCE_LIMIT):
+    if not _consume(db, _key("source", source), window, SHARED_EXIT_LIMIT if shared_exit else SOURCE_LIMIT):
         db.commit()
         return False
     allowed = _consume(db, _key("account", username.strip().casefold()), window, ACCOUNT_LIMIT)

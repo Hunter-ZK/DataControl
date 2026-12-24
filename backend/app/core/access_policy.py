@@ -26,8 +26,12 @@ def scoped_pilot():
 
 
 def check_startup():
+    if ENV == "staging":
+        from backend.app.core.portal_runtime import validate
+        validate()
+        return
     if ENV not in {"development", "test"}:
-        raise RuntimeError("S0 release gate: staging/production startup blocked pending system security acceptance")
+        raise RuntimeError("S0 release gate: production startup blocked pending system security acceptance")
 
 
 def service_token(key):

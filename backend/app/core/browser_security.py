@@ -1,5 +1,7 @@
-"""Loopback browser session policy. Production HTTPS/SSO remains a release gate."""
+"""Separate loopback and scoped HTTPS staging policies."""
 from urllib.parse import urlsplit
+
+from backend.app.core import access_policy
 
 COOKIE = "dc_session"
 ADMIN_COOKIE = "dc_admin_session"
@@ -23,6 +25,10 @@ def trusted_origin(request):
     origin = request.headers.get("origin")
     if not origin:
         return False
+    if access_policy.ENV == "staging":
+        from backend.app.core import portal_runtime
+        admin = is_admin_path(request.url.path)
+        return origin == portal_runtime.origin(admin) and portal_runtime.allow_request(request, admin)
     try:
         url = urlsplit(origin)
         return (url.scheme in {"http", "https"} and url.hostname in {"127.0.0.1", "localhost", "::1"}

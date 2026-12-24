@@ -1,0 +1,36 @@
+[Unit]
+Description=DataControl scoped staging Portal and Admin API (no Agent)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=datacontrol-portal
+Group=datacontrol-portal
+WorkingDirectory=/opt/datacontrol
+EnvironmentFile=/etc/datacontrol/portal-staging.env
+StateDirectory=datacontrol-portal
+StateDirectoryMode=0700
+UMask=0077
+ExecStartPre=/opt/datacontrol/.venv/bin/python scripts/staging_portal.py check
+ExecStart=/opt/datacontrol/.venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --workers 2 --lifespan on --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-access-log
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+InaccessiblePaths=-/opt/datacontrol/.local -/var/lib/datacontrol-agent -/etc/datacontrol
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+from asyncio import Semaphore
 from fastapi import FastAPI, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse, JSONResponse
@@ -18,7 +19,7 @@ from backend.app.api.business_rules import router as business_rules_router
 from backend.app.api.sql_examples import admin_router as sql_examples_admin_router, router as sql_examples_router
 from backend.app.api.assets import router as assets_router
 from backend.app.api.auth import router as auth_router, admin_auth_router, resolve_user
-from backend.app.core import access_policy, browser_security, scoped_boundary
+from backend.app.core import access_policy, browser_security, scoped_boundary, portal_runtime
 from backend.app.db.session import SessionLocal
 from backend.app.api.details import router as details_router
 from backend.app.api.naming_workbench import router as naming_router
@@ -33,14 +34,23 @@ P3_RUNTIME_CONTRACT = "embedded-agent-gateway-v1"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    app.state.scoped_staging_ready = False
     access_policy.check_startup()
     with SessionLocal() as db:
+        if access_policy.ENV == "staging":
+            portal_runtime.assert_ready(db)
+            # Bound expensive password work before acquiring a DB session.
+            app.state.login_slots = Semaphore(4)
+            app.state.scoped_staging_ready = True
         if scoped_boundary.has_organizations(db) and not access_policy.scoped_pilot():
             raise RuntimeError("Organization database requires scoped pilot mode; do not use the legacy launcher")
     if not access_policy.scoped_pilot():
         from backend.app.agent.history import reconcile_startup
         reconcile_startup()
-    yield
+    try:
+        yield
+    finally:
+        app.state.scoped_staging_ready = False
 
 
 app = FastAPI(title="DataControl API", version="0.5.0-p2", lifespan=lifespan,
@@ -58,6 +68,17 @@ def _request_access(authorization, cookie, audience, path):
 async def access_boundary(request: Request, call_next):
     path = request.url.path
     admin = browser_security.is_admin_path(path)
+    if access_policy.ENV not in {"test", "development", "staging"}:
+        return JSONResponse({"detail": "Release gate closed"}, status_code=503)
+    if access_policy.ENV == "staging":
+        if not getattr(request.app.state, "scoped_staging_ready", False):
+            return JSONResponse({"detail": "Staging startup required"}, status_code=503)
+        if not portal_runtime.allow_request(request, admin):
+            return JSONResponse({"detail": "Surface rejected"}, status_code=403)
+        if path not in {"/health", "/ready"} and not path.startswith((
+            "/api/v1/auth/", "/api/v1/admin/auth/", "/api/v1/admin/organization/", "/api/v1/scoped/"
+        )):
+            return JSONResponse({"detail": "Not found"}, status_code=404)
     cookie = request.cookies.get(browser_security.cookie_name(path))
     authorization = request.headers.get("Authorization")
     if (path.startswith("/api/") and cookie and not authorization
@@ -79,7 +100,11 @@ async def access_boundary(request: Request, call_next):
                                         headers={"Cache-Control": "no-store", "WWW-Authenticate": "Bearer"})
                 if denied:
                     return JSONResponse({"detail": denied}, status_code=403, headers={"Cache-Control": "no-store"})
-    response = await call_next(request)
+    if access_policy.ENV == "staging" and path in {"/api/v1/auth/login", "/api/v1/admin/auth/login"}:
+        async with request.app.state.login_slots:
+            response = await call_next(request)
+    else:
+        response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -111,6 +136,21 @@ app.include_router(sql_examples_router)
 app.include_router(activity_router)
 app.include_router(admin_audit_router)
 app.include_router(admin_router)
+
+
+@app.get("/ready", include_in_schema=False)
+def ready():
+    from sqlalchemy.exc import SQLAlchemyError
+    from sqlalchemy import text
+    try:
+        with SessionLocal() as db:
+            if access_policy.ENV == "staging":
+                portal_runtime.assert_ready(db)
+            else:
+                db.execute(text("SELECT 1"))
+    except (SQLAlchemyError, RuntimeError):
+        return JSONResponse({"status": "unavailable"}, status_code=503)
+    return {"status": "ready"}
 
 
 @app.get("/health")

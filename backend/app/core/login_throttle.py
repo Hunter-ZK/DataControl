@@ -12,7 +12,8 @@ _lock = Lock()
 _attempts = OrderedDict()
 
 
-def admit(source):
+def admit(source, *, shared_exit=False):
+    from backend.app.core.shared_login_limit import SHARED_EXIT_LIMIT
     stamp = monotonic()
     with _lock:
         # Retain bounded source state. Existing sources cannot bypass their limit
@@ -26,7 +27,7 @@ def admit(source):
         if source not in _attempts and len(_attempts) >= MAX_SOURCES:
             return False
         bucket = _attempts.setdefault(source, deque())
-        if len(bucket) >= MAX_PER_SOURCE:
+        if len(bucket) >= (SHARED_EXIT_LIMIT if shared_exit else MAX_PER_SOURCE):
             return False
         bucket.append(stamp)
         return True

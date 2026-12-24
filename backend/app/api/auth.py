@@ -105,16 +105,23 @@ def admin_login(body: LoginRequest, request: Request, response: Response, db: Se
 
 
 def _login(body, request, response, db, *, audience):
+    if access_policy.ENV == "staging" and body.transport != "cookie":
+        raise HTTPException(403, "Staging requires a browser session")
     if body.transport == "cookie" and not browser_security.browser_write_allowed(request):
         raise HTTPException(403, "Browser origin or client header rejected")
     if access_policy.ENV != "test":
         source = request.client.host if request.client else "unknown"
-        if not login_throttle.admit(source) or not shared_login_limit.admit(db, source, body.username):
+        shared_exit = access_policy.ENV == "staging"
+        if (not login_throttle.admit(source, shared_exit=shared_exit)
+                or not shared_login_limit.admit(db, source, body.username, shared_exit=shared_exit)):
             raise HTTPException(429, "Too many login attempts", headers={"Retry-After": "60"})
     user = db.execute(select(User).where(User.username == body.username)).scalar_one_or_none()
     valid = verify_password(body.password, (user.password_hash if user and user.password_hash else _DUMMY_HASH))
     if user is None or user.status != "ENABLED" or not user.password_hash or not valid:
         raise HTTPException(status_code=401, detail="Invalid username or password")
+    if access_policy.ENV == "staging" and user.role != "SCOPED" and not (
+            audience == "admin" and user.role == "ADMIN"):
+        raise HTTPException(403, "Organization access required")
     if user.role == "SCOPED" and not scoped_permissions.active_membership(db, user.id):
         raise HTTPException(403, "Organization access denied")
     if audience == "admin" and not _admin_allowed(db, user):

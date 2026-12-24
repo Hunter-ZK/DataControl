@@ -80,3 +80,60 @@ def test_distributed_account_limit(pg, monkeypatch):
 
     with ThreadPoolExecutor(max_workers=6) as executor:
         assert sum(executor.map(attempt, range(16))) == shared_login_limit.ACCOUNT_LIMIT
+
+
+def test_shared_exit_many_accounts(pg, monkeypatch):
+    monkeypatch.setattr(shared_login_limit, "WINDOW", 86400)
+    with Session(pg) as db:
+        assert all(shared_login_limit.admit(db, "nat", f"user{i}", shared_exit=True)
+                   for i in range(50))
+        assert all(shared_login_limit.admit(db, "nat", "one", shared_exit=True)
+                   for _ in range(10))
+        assert not shared_login_limit.admit(db, "nat", "one", shared_exit=True)
+
+
+def test_staging_https_and_postgres_session(pg, monkeypatch):
+    from fastapi.testclient import TestClient
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.orm import sessionmaker
+    import backend.app.main as main
+    from backend.app.api.assets import get_db
+    from backend.app.core import access_policy, portal_runtime
+    from backend.app.core.security import hash_password
+
+    # Test isolated schema via a session override. Validate the deployment URL
+    # separately because runtime configuration forbids custom search paths.
+    factory = sessionmaker(pg, expire_on_commit=False)
+    monkeypatch.setattr(main, "SessionLocal", factory)
+
+    def get_session():
+        with factory() as db:
+            yield db
+
+    monkeypatch.setitem(main.app.dependency_overrides, get_db, get_session)
+    monkeypatch.setattr(access_policy, "ENV", "staging")
+    monkeypatch.setattr(portal_runtime, "DATABASE_URL", str(make_url(URL).set(query={})))
+    admin = "https://admin.example.invalid"
+    for name, value in (("STAGING_PORTAL", "1"), ("SCOPED_PILOT", "1"),
+                        ("PORTAL_ORIGIN", "https://portal.example.invalid"), ("ADMIN_ORIGIN", admin)):
+        monkeypatch.setenv("DATACONTROL_" + name, value)
+    password = "Synthetic-only-fixture-random-2026"
+    with factory() as db:
+        db.add(User(username="stage_operator", display_name="Operator", role="ADMIN",
+                    status="ENABLED", password_hash=hash_password(password)))
+        db.commit()
+    headers = {"Origin": admin, "X-DataControl-Client": "browser"}
+    login = "/api/v1/admin/auth/login"
+    payload = {"username": "stage_operator", "password": password, "transport": "cookie"}
+    with TestClient(main.app, base_url=admin) as client:
+        assert client.get("https://portal.example.invalid/ready").status_code == 200
+        assert client.post(login, json=payload).status_code == 403
+        response = client.post(login, headers=headers, json=payload)
+        assert response.status_code == 200, response.text
+        assert "Secure" in response.headers["set-cookie"]
+        assert "HttpOnly" in response.headers["set-cookie"]
+        prefix = "/api/v1/admin/organization"
+        assert client.post(prefix + "/tenants", headers=headers, json={"name": "Test unit"}).status_code == 201
+        assert client.get(prefix + "/context").status_code == 200
+        assert client.post("/api/v1/admin/auth/logout", headers=headers).status_code == 200
+        assert client.get(prefix + "/context").status_code == 401

@@ -30,6 +30,7 @@ def test_role_scope_is_not_combined_across_departments_or_tenants():
         assert not policy.allowed_in(db, user.id, "a", "asset:read", "a2")
         assert policy.allowed_in(db, user.id, "a", "agent:use", "a2")
         assert not policy.allowed_in(db, user.id, "a", "agent:use", "a1")
+        assert not policy.allowed_in(db, user.id, "a", "sql:test", "a2")
         assert not policy.allowed_in(db, user.id, "b", "asset:read", "b1")
         assert not policy.admin_access(db, user.id)
         db.get(Tenant, "a").status = "DISABLED"
