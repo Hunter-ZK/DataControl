@@ -1,0 +1,38 @@
+[Unit]
+Description=DataControl isolated scoped metadata worker %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=datacontrol-portal
+Group=datacontrol-portal
+WorkingDirectory=/opt/datacontrol
+EnvironmentFile=/etc/datacontrol/portal-staging.env
+StateDirectory=datacontrol-portal
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/datacontrol/.venv/bin/python scripts/scoped_worker.py
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+InaccessiblePaths=-/opt/datacontrol/.local -/var/lib/datacontrol-agent -/etc/datacontrol
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=5
+MemoryMax=512M
+TasksMax=32
+CPUQuota=100%
+
+[Install]
+WantedBy=multi-user.target

@@ -38,7 +38,8 @@ def main():
             ["alembic", "upgrade", "20261210_0023"],
             ["alembic", "upgrade", "head"],
             ["pytest", "-q", "--tb=short", "backend/tests/test_scoped_field_lookup.py",
-             "backend/tests/test_postgres_foundation.py"],
+             "backend/tests/test_scoped_reports.py", "backend/tests/test_scoped_guidance.py",
+             "backend/tests/test_scoped_work.py", "backend/tests/test_postgres_foundation.py"],
         ]:
             subprocess.run([sys.executable, "-m", *args], env=env, cwd=ROOT, check=True)
     finally:

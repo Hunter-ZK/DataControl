@@ -1,0 +1,57 @@
+import { http } from './client'
+
+export type WorkKind = 'extraction' | 'sql_diff'
+export type WorkAction = 'approve' | 'revise' | 'cancel' | 'retry'
+export type WorkState = 'queued' | 'running' | 'awaiting_input' | 'awaiting_review' | 'completed' | 'failed' | 'cancelled' | 'stale'
+export interface WorkSummary {
+  id: string
+  datasetId: string
+  question: string
+  kind: WorkKind
+  status: WorkState
+  updatedAt: string
+  revision: number
+  version: number
+  attempt: number
+}
+export interface WorkDetail extends WorkSummary {
+  fields: string[]
+  sqlBefore: string | null
+  sqlAfter: string | null
+  error: string | null
+  itemId: string | null
+  period: string | null
+  events: { seq: number; status: WorkState; at: string; message: string }[]
+  result: null | {
+    summary: string
+    sqlExecuted: false
+    evidence: string[]
+    steps: string[]
+    sql?: string
+    differences: { stage: string; before: string; after: string }[]
+    mappings: { field: string; name: string; type: string; unit: string }[]
+  }
+}
+
+type Changes = { fields: string[] } | { sqlBefore: string; sqlAfter: string }
+type NewWork = Changes & {
+  question: string
+  datasetId: string
+  kind: WorkKind
+  requestKey: string
+  itemId?: string
+  period?: string
+}
+type Decision = { action: WorkAction; version: number; requestKey: string; note?: string } & Partial<Changes>
+type Envelope<T> = { code: string; data: T }
+const base = '/scoped/work'
+export const workApi = {
+  list: async (offset = 0) =>
+    (await http.get<Envelope<WorkSummary[]>>(base, { params: { offset, limit: 11 } })).data.data,
+  detail: async (id: string) =>
+    (await http.get<Envelope<WorkDetail>>(base + '/' + encodeURIComponent(id))).data.data,
+  create: async (body: NewWork) =>
+    (await http.post<Envelope<WorkDetail>>(base, body)).data.data,
+  decide: async (id: string, body: Decision) =>
+    (await http.post<Envelope<WorkDetail>>(base + '/' + encodeURIComponent(id) + '/decisions', body)).data.data,
+}

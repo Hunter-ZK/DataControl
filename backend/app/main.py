@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from backend.app.api.scoped_guidance import router as scoped_guidance_router
 from backend.app.api.scoped_reports import router as scoped_reports_router
 from backend.app.api.scoped_reports import admin_router as scoped_reports_admin_router
+from backend.app.api.scoped_work import router as scoped_work_router
 from backend.app.api.organization import router as organization_router
 from backend.app.api.scoped_assets import router as scoped_assets_router
 from backend.app.api.scoped_knowledge import router as scoped_knowledge_router
@@ -118,6 +119,7 @@ async def access_boundary(request: Request, call_next):
 app.include_router(scoped_guidance_router)
 app.include_router(scoped_reports_router)
 app.include_router(scoped_reports_admin_router)
+app.include_router(scoped_work_router)
 app.include_router(organization_router)
 app.include_router(scoped_assets_router)
 app.include_router(scoped_knowledge_router)
