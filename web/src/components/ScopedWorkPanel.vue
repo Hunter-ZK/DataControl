@@ -1,43 +1,54 @@
 <template>
   <section class="dc-card work" aria-label="我的长任务">
-    <header>
+    <header class="workspace-head">
+      <span class="workspace-icon"><PanelsTopLeft :size="23"/></span>
       <div>
-        <h2>我的长任务</h2>
-        <p>仅核对授权元数据和已发布依据。草案由本人复核，不连接业务库或执行 SQL。</p>
+        <h2>任务成果工作区</h2>
+        <p>仅核对已授权元数据。草案由本人复核，不执行 SQL。</p>
       </div>
-      <el-button v-if="enabled" :disabled="busy" @click="createView">新建任务</el-button>
+      <el-button v-if="enabled" type="primary" :icon="Plus" :disabled="busy" @click="createView">新建任务</el-button>
     </header>
+    <p v-if="!enabled && busy" role="status" class="dc-empty">正在读取任务…</p>
     <p v-if="error" role="alert" class="warning">{{ error }}
       <el-button link type="primary" :disabled="busy" @click="refresh">刷新任务</el-button>
     </p>
     <div v-if="enabled" class="layout">
       <aside>
-        <header><h3>历史任务</h3><el-button link type="primary" :disabled="busy" @click="refresh">刷新</el-button></header>
+        <header><h3>历史任务</h3><el-button link type="primary" :icon="RefreshCw" :disabled="busy" @click="refresh">刷新</el-button></header>
         <p v-if="!items.length">还没有任务。</p>
         <button v-for="entry in items.slice(0,10)" :key="entry.id" class="job" :disabled="busy"
           :aria-current="entry.id===task?.id ? 'true' : undefined" @click="open(entry.id)">
-          <strong>{{ entry.question }}</strong>
-          <span>{{ states[entry.status] }} · {{ format(entry.updatedAt) }}</span>
+          <strong :title="entry.question"><component :is="entry.kind==='sql_diff' ? Code2 : FileText" :size="16"/>
+            <span>{{entry.question}}</span></strong>
+          <span class="job-status" :data-state="entry.status"><i/>{{ states[entry.status] }}<time :datetime="entry.updatedAt">{{ shortDate(entry.updatedAt) }}</time></span>
         </button>
         <footer v-if="offset || items.length>10">
           <el-button size="small" :disabled="busy || !offset" @click="history(offset-10)">上一页</el-button>
           <el-button size="small" :disabled="busy || items.length<=10" @click="history(offset+10)">下一页</el-button>
         </footer>
       </aside>
-      <div class="workspace">
+      <div class="workspace" :key="task?.id || 'new'">
         <template v-if="task">
+          <span class="dc-eyebrow">DELIVERABLE WORKSPACE</span>
           <header>
             <h3>{{ task.question }}</h3>
-            <span class="dc-chip" role="status">{{ states[task.status] }}</span>
+            <span class="dc-chip" role="status" :data-state="task.status">{{ states[task.status] }}</span>
           </header>
-          <p>{{ kinds[task.kind] }} · 第 {{ task.revision }} 版 · 已领取 {{ task.attempt }} 次
-            <span v-if="task.period"> · 统计日 {{ task.period }}</span></p>
+          <div class="work-meta">
+            <span><component :is="task.kind==='sql_diff' ? Code2 : FileText" :size="15"/>{{ kinds[task.kind] }}</span>
+            <span><History :size="15"/>第 {{ task.revision }} 版</span>
+            <span v-if="task.period"><CalendarDays :size="15"/>统计日 {{ task.period }}</span>
+            <span>更新于 {{ format(task.updatedAt) }}</span>
+          </div>
           <p v-if="task.error" class="warning">{{ task.error }}</p>
           <p v-if="active" role="status">执行器会在后台领取任务，进度自动更新。离开后可从历史任务继续。</p>
           <template v-if="task.result && !editing">
-            <h4>核对结论</h4>
+            <h4><FileCheck2 :size="17"/>核对结论</h4>
             <p class="summary">{{ task.result.summary }}</p>
-            <pre v-if="task.result.sql">{{ task.result.sql }}</pre>
+            <div v-if="task.result.sql" class="sql-card">
+              <header><strong><Code2 :size="17"/>SQL 草案</strong><small>仅供复核 · 未执行</small></header>
+              <pre>{{ task.result.sql }}</pre>
+            </div>
             <div v-if="task.result.differences.length" class="scroll">
               <table><thead><tr><th>差异位置</th><th>原查询</th><th>新查询</th></tr></thead>
                 <tbody><tr v-for="diff in task.result.differences" :key="diff.stage">
@@ -45,7 +56,7 @@
                 </tr></tbody>
               </table>
             </div>
-            <h4>字段映射</h4>
+            <h4><Columns3 :size="17"/>字段映射</h4>
             <div class="scroll">
               <table><thead><tr><th>物理字段</th><th>名称</th><th>类型</th><th>单位</th></tr></thead>
                 <tbody><tr v-for="field in task.result.mappings" :key="field.field">
@@ -54,17 +65,21 @@
                 </tr></tbody>
               </table>
             </div>
-            <h4>复核要点</h4>
+            <h4><ListChecks :size="17"/>复核要点</h4>
             <ol><li v-for="step in task.result.steps" :key="step">{{ step }}</li></ol>
-            <h4>依据</h4>
+            <h4><BookOpen :size="17"/>依据</h4>
             <ul><li v-for="item in task.result.evidence" :key="item">{{ item }}</li></ul>
           </template>
         </template>
 
         <form v-if="!task || editing" @submit.prevent="save()">
           <template v-if="!task">
+            <span class="dc-eyebrow">NEW TASK</span>
+            <h3>新建任务</h3>
             <el-radio-group v-model="kind" aria-label="任务类型" :disabled="busy">
-              <el-radio-button v-for="(label,value) in kinds" :key="value" :value="value">{{ label }}</el-radio-button>
+              <el-radio-button v-for="(label,value) in kinds" :key="value" :value="value">
+                <span class="kind"><component :is="value==='sql_diff' ? Code2 : FileText" :size="16"/>{{ label }}</span>
+              </el-radio-button>
             </el-radio-group>
             <label for="work-purpose">任务名称</label>
             <el-input id="work-purpose" v-model="question" placeholder="例如 核对地区贷款余额字段" :disabled="busy"
@@ -80,7 +95,7 @@
             </el-select>
             <small v-if="more">仅显示前 50 张表，请输入更精确的检索词。</small>
           </template>
-          <p v-if="asset"><strong>{{ asset.bizName }}</strong> · <code>{{ asset.tableName }}</code>
+          <p v-if="asset" class="source"><Database :size="16"/><strong>{{ asset.bizName }}</strong> · <code>{{ asset.tableName }}</code>
             <span v-if="linked"> · 已关联报送表项 · {{ period }}</span>
             <el-button v-if="linked" link type="primary" :disabled="busy" @click="unlink">改用独立选表</el-button>
           </p>
@@ -122,9 +137,9 @@
             <el-button v-if="active || ['awaiting_review','awaiting_input'].includes(task.status)"
               type="danger" plain :disabled="busy" @click="save('cancel')">取消任务</el-button>
           </footer>
-          <h4>任务记录</h4>
+          <h4><History :size="17"/>任务记录</h4>
           <ol class="timeline">
-            <li v-for="event in task.events" :key="event.seq">
+            <li v-for="event in task.events" :key="event.seq" :data-state="event.status">
               <time :datetime="event.at">{{ format(event.at) }}</time>
               <b>{{ states[event.status] }}</b>{{ event.message }}
             </li>
@@ -138,6 +153,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
+import { BookOpen, CalendarDays, Code2, Columns3, Database, FileCheck2, FileText, History, ListChecks,
+  PanelsTopLeft, Plus, RefreshCw } from 'lucide-vue-next'
 import { scopedAssetApi, type ScopedDatasetDetail, type ScopedDataset } from '@/api/client'
 import { workApi, type WorkAction, type WorkDetail, type WorkSummary, type WorkKind, type WorkState } from '@/api/scopedWork'
 
@@ -167,6 +184,9 @@ const after = ref('')
 const active = computed(() => !!task.value && ['queued','running'].includes(task.value.status))
 const valid = computed(() => asset.value && (task.value || question.value.trim().length >= 2)
   && (kind.value === 'extraction' ? (!task.value || fields.value.length > 0) : before.value.trim() && after.value.trim()))
+const shortDate = (at: string) => new Date(at).toLocaleString('zh-CN', {
+  month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false,
+})
 const format = (at: string) => new Date(at).toLocaleString('zh-CN', { hour12: false })
 let generation = 0
 let query = 0
@@ -371,40 +391,85 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.work { padding: 20px; margin-top: 18px; overflow-wrap: anywhere; }
-h2, h3, p { margin: 0; }
-h2 { font-size: 18px; }
-h3, h4 { font-size: 15px; }
-h4 { margin: 18px 0 6px; }
-p, small, time, .job span { color: var(--dc-text-2); }
-p, small { display: block; margin-top: 6px; }
-header, footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-header { justify-content: space-between; }
-footer { margin-top: 16px; }
-footer :deep(.el-button) { margin-left: 0; }
-.layout { margin-top: 18px; display: grid; grid-template-columns: minmax(185px,26%) minmax(0,1fr); gap: 20px; }
-aside { border-right: 1px solid var(--dc-border); padding-right: 18px; }
-.job { display: grid; width: 100%; text-align: left; gap: 4px; cursor: pointer; background: transparent;
-  border: none; color: inherit; border-radius: 8px; padding: 10px; margin: 6px 0; }
-.job strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
-.job span, time { font-size: 12px; }
-.job:hover, .job[aria-current=true], .summary { background: var(--dc-primary-soft); color: var(--dc-primary-strong); }
-.summary { padding: 12px; border-radius: 8px; }
-label { display: block; margin: 15px 0 6px; font-weight: 600; }
-pre, .scroll { overflow: auto; }
-pre { white-space: pre-wrap; background: var(--dc-bg); padding: 12px; border-radius: 8px; }
-table { border-collapse: collapse; width: 100%; }
-th, td { padding: 8px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--dc-border); }
-th { background: var(--dc-bg); white-space: nowrap; }
-code, pre { font-family: var(--dc-mono); font-size: 13px; }
-ul, ol { padding-left: 20px; margin-top: 6px; }
-li { margin-bottom: 6px; }
-.timeline { border-left: 2px solid var(--dc-border); list-style: none; padding-left: 12px; }
-.timeline b { margin: 0 9px; }
-.warning { color: #974308; }
-@media(max-width: 760px) {
-  .layout { grid-template-columns: minmax(0,1fr); }
-  aside { grid-row: 2; border: none; padding: 0; }
-  .work { padding: 14px; }
+.work{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;overflow-wrap:anywhere;border:1px solid #b7ceee;border-radius:16px;box-shadow:0 15px 42px #1b478f1f,0 2px 12px #1e60c612}
+h2,h3,p{margin:0}
+h2{font-size:17px;color:#1a3969}
+h3{font-size:16px;color:#294b78}
+h4,.work-meta span,.kind,.source,.job strong,.job-status,.sql-card strong{display:flex;align-items:center;gap:7px}
+h4{font-size:15px;color:#294b78;margin:22px 0 10px}
+h4 svg,.source svg{color:var(--dc-primary)}
+p,small,time{color:var(--dc-text-2)}
+p,small{display:block;margin-top:6px;font-size:13px;line-height:1.7}
+header,footer,.work-meta{display:flex;align-items:center;flex-wrap:wrap;gap:9px}
+header{justify-content:space-between}
+footer{margin:16px 0 6px}
+footer :deep(.el-button){margin-left:0}
+.workspace-head{justify-content:flex-start;padding:13px 21px;gap:12px;background:linear-gradient(105deg,#f1f6ff,#fff);border-bottom:1px solid #d7e5f7}
+.workspace-head p{margin:1px 0 0}
+.workspace-icon{display:grid;place-items:center;width:42px;height:42px;background:linear-gradient(135deg,#2865dd,#70a5ff);border-radius:12px;color:white;box-shadow:0 5px 16px #2659d62c}
+.workspace-head :deep(.el-button){margin-left:auto;min-height:36px;padding:0 16px;border-radius:9px;background:linear-gradient(110deg,#2769e6,#478af1);box-shadow:0 5px 15px #2760bf20}
+.layout{min-height:0;flex:1;display:grid;grid-template-columns:clamp(245px,22vw,300px) minmax(0,1fr)}
+aside,.workspace{min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain}
+aside{border-right:1px solid #d0e0f5;background:linear-gradient(160deg,#f5f9ff,#ecf4ff);padding:15px 10px}
+aside header{padding:2px 6px 11px;margin-bottom:8px;border-bottom:1px solid #dbe8f9}
+aside footer{justify-content:center}
+.job{display:grid;width:100%;text-align:left;gap:7px;cursor:pointer;background:transparent;border:1px solid transparent;color:#284b79;border-radius:10px;padding:12px;margin-bottom:5px}
+.job strong{min-width:0;font-size:14px;font-weight:650}
+.job strong svg{color:#4874b6;flex:none}
+.job strong span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.job-status,time{font-size:12px}
+.job-status{padding-left:3px;color:var(--tone)}
+.job-status time{margin-left:auto}
+[data-state]{--tone:#2563c0;--wash:#e8f1ff}
+[data-state=completed]{--tone:#087e66;--wash:#e4f7ef}
+[data-state=cancelled]{--tone:#6a7b91;--wash:#f0f3f8}
+[data-state=awaiting_input],[data-state=awaiting_review]{--tone:#9d5a0b;--wash:#fff5e5}
+[data-state=failed],[data-state=stale]{--tone:#b74354;--wash:#fff0f2}
+.job-status i,.timeline li:before{width:7px;height:7px;border-radius:50%;background:var(--tone);box-shadow:0 0 0 3px var(--wash)}
+.dc-chip{color:var(--tone);background:var(--wash);border:none;white-space:nowrap}
+.job:hover{background:#e7f1ff;border-color:#c9dcfa}
+.job[aria-current=true]{background:#dbeaff;border-color:#adcbf4;box-shadow:inset 4px 0 #3776e9}
+.job:disabled{cursor:wait;opacity:.7}
+.workspace{padding:22px clamp(18px,2.5vw,38px) 35px}
+.workspace h3{font-size:21px;color:#193a69;line-height:1.5}
+.workspace .dc-eyebrow{font-size:11px;color:#4b7fd2;display:block;margin-bottom:5px}
+.work-meta{margin:10px 0 14px;gap:7px 18px;color:#557198;font-size:13px;border-bottom:1px solid #e2ecf8;padding-bottom:14px}
+.summary,.source{padding:12px 16px;border-radius:11px;background:linear-gradient(105deg,#eef5ff,#f9fbff);color:#2b5187;font-size:14px}
+.source{flex-wrap:wrap;margin-top:12px}
+form{max-width:900px}
+form :deep(.el-radio-group){margin-top:15px}
+form :deep(.el-radio-button__inner){padding:10px 16px}
+form :deep(.el-radio-button:first-child .el-radio-button__inner){border-radius:9px 0 0 9px}
+form :deep(.el-radio-button:last-child .el-radio-button__inner){border-radius:0 9px 9px 0}
+form :deep(.el-input__wrapper),form :deep(.el-select__wrapper),form :deep(.el-textarea__inner){border-radius:9px;min-height:42px}
+form :deep(.el-textarea__inner){padding:12px 15px;font-family:var(--dc-mono)}
+footer :deep(.el-button){border-radius:8px;padding:0 16px;min-height:36px}
+label{display:block;margin:19px 0 7px;font-size:14px;font-weight:650}
+.sql-card{margin-top:16px;background:#152d51;color:#ebf5ff;border-radius:11px;overflow:hidden}
+.sql-card header{padding:9px 15px;background:#203e68;font-size:13px}
+.sql-card small{margin:0;color:#c3d8fa}
+pre,.scroll{overflow:auto}
+pre{white-space:pre-wrap;padding:15px 17px;margin:0;line-height:1.8}
+.scroll{border:1px solid var(--dc-border);border-radius:10px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:10px 13px;text-align:left;vertical-align:top;border-bottom:1px solid #e6eef9}
+th{background:#eef5ff;color:#416189;white-space:nowrap}
+tbody tr:last-child> *{border-bottom:0}
+code,pre{font-family:var(--dc-mono);font-size:13px}
+code{color:#265594}
+ul,ol{padding-left:20px;margin-top:6px;color:#415b7c;font-size:14px}
+li{margin-bottom:6px}
+.timeline{border-left:1px solid #c9daf2;list-style:none;padding-left:15px;margin-left:6px}
+.timeline li{position:relative;margin-bottom:11px;font-size:13px}
+.timeline li:before{content:'';position:absolute;left:-19px;top:7px}
+.timeline b{margin:0 9px;color:var(--tone)}
+.warning{color:#974308;background:#fff8e9;padding:12px 20px;margin:0}
+@media(max-width:860px){
+  .layout{display:flex;flex-direction:column}
+  aside{flex:none;max-height:180px;border-right:0;border-bottom:1px solid var(--dc-border);padding:9px 12px}
+  aside header{padding:0 3px 7px}.job{padding:7px 10px;gap:3px}
+  .workspace{flex:1;padding:15px 14px 25px}.workspace-head{padding:10px 14px}.workspace-head p{display:none}
+  .workspace h3{font-size:18px}.workspace-icon{display:none}.workspace-head h2{font-size:15px}
+  .workspace-head :deep(.el-button){padding:0 10px;min-height:32px}
 }
 </style>

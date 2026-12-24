@@ -1,91 +1,161 @@
 <template>
-  <section class="guide" aria-label="报送指引">
-    <div v-if="loading" role="status">正在确认可用能力…</div>
-    <p v-else-if="!status.available && !status.work && !warning" class="dc-card">
-      当前账号或环境未开放智能指引。可到报送专题查询已发布口径。
-    </p>
-    <nav v-if="status.work && WorkPanel">
-      <button v-if="status.available" :aria-pressed="!work" @click="work=false">口径问答</button>
-      <button :aria-pressed="work" @click="work=true">任务与成果</button>
-    </nav>
-    <p v-if="warning" role="alert">{{ warning }}</p>
-    <component :is="WorkPanel" v-if="work && status.work && WorkPanel"
-      :dataset-id="binding?.datasetId" :column-name="binding?.columnName"
-      :item-id="binding?.itemId" :period="binding ? answer?.period : undefined" />
-    <div v-else-if="status.available" class="area">
-      <div>
-        <form class="dc-card" @submit.prevent="ask">
-          <h2>核对报送依据</h2>
-          <p>只查有权使用的已发布元数据。请勿输入客户资料、真实数据或密钥。</p>
-          <fieldset :disabled="busy">
-            <label>统计日期<input v-model="period" type="date" required /></label>
-            <label>核对内容<select v-model="intent">
-              <option value="auto">根据问题选择</option>
-              <option v-for="[key, title] in choices" :key="key" :value="key">{{title}}</option>
-            </select></label>
-            <button v-if="selected" type="button" @click="selected='';answer=null">取消绑定表项</button>
-            <label v-if="intent==='compare' && selected">对照日期<input type="date" v-model="other" required /></label>
-            <label class="line">问题或表项名称
-              <input v-model="question" maxlength="500" :required="!selected"
-                :placeholder="selected ? '已带入报送表项，可直接核对或追问依据' : '例如，地区贷款余额的口径是什么？'" />
-            </label>
-            <button type="submit" class="primary">{{ busy ? '正在核验…' : '核对依据' }}</button>
-            <button type="button" @click="reset">清空当前页面</button>
-          </fieldset>
-          <small v-if="intent==='compare'">{{selected ? '比较当前表项在两个统计日期的依据。' : '输入同名表项，系统会核对当期两份报表。'}}</small>
-        </form>
-        <article v-if="answer" class="dc-card" aria-live="polite">
-          <header>{{answer.label}} · {{answer.period}} <span v-if="answer.rightPeriod!==answer.period">对照 {{answer.rightPeriod}}</span></header>
-          <h3 :class="{focus: answer.focus==='summary'}">{{answer.summary}}</h3>
-          <div v-if="answer.state==='clarify'">
-            <button v-for="choice in answer.choices" :key="choice.itemId" :disabled="busy" @click="choose(choice.itemId)">
-              {{choice.reportCode}} · {{choice.reportName}} · {{choice.geography}} · v{{choice.version}}
-            </button>
-          </div>
-          <template v-else>
-            <div :class="{focus: answer.focus==='notes'}"><p v-for="note in answer.notes" :key="note">{{note}}</p></div>
-            <table v-if="answer.dimensions.length" :class="{focus:answer.focus==='dimensions'}">
-              <thead><tr><th>核对维度</th><th>基准</th><th>对照</th><th>结果</th></tr></thead>
-              <tbody><tr v-for="d in answer.dimensions" :key="d.key">
-                <th>{{d.label}}</th><td>{{d.left||'未说明'}}</td><td>{{d.right||'未说明'}}</td>
-                <td :class="{warn:d.status!=='same'}">{{states[d.status]}}</td></tr></tbody>
-            </table>
-            <div :class="{focus:answer.focus==='related'}">
-              <p v-for="r in answer.related" :key="r.itemId">{{r.reportCode}} · {{r.position}} · {{r.name}} · {{r.columnName}}</p>
-            </div>
-            <div :class="{focus:answer.focus==='evidence'}">
-              <section v-for="(e,i) in answer.evidence" :key="i" class="evidence">
-                <strong>{{e.reportCode}} · {{e.itemCode}} · {{e.name}} · v{{e.version}}</strong>
-                <p>{{e.sourceTitle}}　{{e.sourceClause}}</p>
-                <p>{{e.tableName}}.{{e.columnName}} · {{e.geography}} · {{e.unit}}</p>
-                <small>{{e.citation}}</small>
-                <div><button :disabled="busy" @click="bind(e,i)">继续核对这一项</button></div>
-              </section>
-            </div>
-            <button v-if="status.work && WorkPanel && binding" :disabled="busy" @click="work=true">起草取数方案</button>
-            <button v-if="status.model" :disabled="busy" @click="assist">请模型标出核对重点</button>
-            <p v-if="answer.focus">已依据本次工具结果标出重点。内容以发布记录为准。</p>
-            <small>未读取业务数据，未执行 SQL。</small>
-          </template>
-        </article>
-      </div>
-      <aside class="dc-card">
-        <h3>24 小时内的核对</h3>
-        <p>打开时重新核验授权和版本。删除服务端记录会保留审计。</p>
-        <p v-if="!recent.length">暂无记录</p>
-        <div v-for="r in recent" :key="r.id" class="pair">
-          <button :disabled="busy" @click="replay(r.id)">{{r.label}} · {{r.period}}<br/>{{new Date(r.createdAt).toLocaleTimeString()}}</button>
-          <button :disabled="busy" @click="forget(r.id)">删除</button>
+  <section class="dc-page agent-screen" aria-label="报送指引">
+    <div class="dc-container agent-page">
+      <header class="agent-head">
+        <div>
+          <span class="dc-eyebrow">✦ DATA INTELLIGENCE COPILOT</span>
+          <h1>DataAgent <span>智能工作台</span></h1>
         </div>
-      </aside>
+        <nav v-if="status.work && WorkPanel" aria-label="工作区">
+          <button v-if="status.available" :aria-pressed="!work" @click="work=false"><MessagesSquare :size="16"/>口径问答</button>
+          <button :aria-pressed="work" @click="work=true"><PanelsTopLeft :size="16"/>任务与成果</button>
+        </nav>
+      </header>
+      <p v-if="warning" class="warning" role="alert">{{ warning }}</p>
+      <div v-if="loading" role="status" class="dc-card empty">正在确认可用能力…</div>
+      <div v-else-if="!status.available && !(status.work && WorkPanel) && !warning" class="dc-card empty">
+        <ShieldCheck :size="36"/><h2>暂未开放智能指引</h2>
+        <p>当前账号或环境未开放智能指引。可到报送专题查询已发布口径。</p>
+      </div>
+      <component :is="WorkPanel" v-else-if="work && status.work && WorkPanel"
+        :dataset-id="binding?.datasetId || props.datasetId" :column-name="binding?.columnName"
+        :item-id="binding?.itemId" :period="binding ? answer?.period : undefined" />
+      <div v-else-if="status.available" class="agent-workspace dc-card" :class="{ expanded: historyOpen }">
+        <aside class="history-pane">
+          <div class="history-head">
+            <div class="history-meta">历史会话 <b>{{ recent.length }}</b>
+              <button class="mobile" aria-label="关闭历史会话" @click="historyOpen=false"><X :size="17"/></button>
+            </div>
+            <button class="history-new" :disabled="busy" @click="reset"><Plus :size="18"/>新建对话</button>
+            <label class="history-search"><Search :size="16"/>
+              <input v-model.trim="search" type="search" aria-label="筛选核对记录" placeholder="搜索核对类型或日期" />
+            </label>
+          </div>
+          <div class="history-scroll">
+            <h3>24 小时内的核对</h3>
+            <div v-for="r in filtered" :key="r.id" class="history-item" :class="{active:answer?.id===r.id}">
+              <button class="history-select" :disabled="busy" :aria-label="r.label+' · '+r.period+' · '+clock(r.createdAt)" @click="replay(r.id)">
+                <MessageSquare :size="16"/><span>{{ r.label }}<small>{{r.period}} · {{clock(r.createdAt)}}</small></span>
+              </button>
+              <button class="remove" title="删除记录，保留审计" aria-label="删除" :disabled="busy" @click="forget(r.id)"><Trash2 :size="15"/></button>
+            </div>
+            <p v-if="!filtered.length" class="muted">{{search?'没有匹配的记录':'暂无记录'}}</p>
+          </div>
+          <footer><ShieldCheck :size="15"/>打开时重验授权和版本</footer>
+        </aside>
+        <section class="chat-shell">
+          <header class="chat-model-bar">
+            <button class="mobile" aria-label="查看历史会话" @click="historyOpen=true"><History :size="18"/></button>
+            <strong><span class="model-mark"><Sparkles :size="19"/></span>DataAgent</strong>
+            <span class="mode"><i/>{{status.model?'已开放模型协助':'已发布口径检索'}}</span>
+            <button class="clear" :disabled="busy" aria-label="清空当前页面" @click="reset"><Eraser :size="15"/>清空当前页面</button>
+          </header>
+          <div ref="messages" class="messages">
+            <div v-if="!answer && !busy" class="welcome">
+              <div class="welcome-constellation" aria-hidden="true">
+                <span class="constellation-orbit"></span><span class="constellation-orbit orbit-second"></span>
+                <i class="dot-a"></i><i class="dot-b"></i><i class="dot-c"></i>
+              </div>
+              <div class="welcome-icon"><Sparkles :size="36"/></div>
+              <span class="welcome-label">YOUR DATA COPILOT</span>
+              <h2>今天，想探索什么数据？</h2>
+              <p>选择统计日期，查找适用的报表、口径和取数字段。</p>
+              <template v-if="prompts.length">
+                <div class="prompt-heading">从这些问题开始 <small>来自当期已发布表项 · 可编辑</small></div>
+                <div class="prompt-grid">
+                  <button v-for="item in prompts" :key="item.intent" @click="usePrompt(item)">
+                    <span class="prompt-icon"><component :is="item.icon" :size="22"/></span>
+                    <span>{{item.text}}</span><ArrowUpRight :size="16"/>
+                  </button>
+                </div>
+              </template>
+            </div>
+            <div v-if="submitted" class="user-message">{{submitted}}</div>
+            <div v-if="busy" class="working" role="status"><LoaderCircle :size="18"/>正在核验授权与适用版本…</div>
+            <article v-if="answer" class="response" aria-live="polite">
+              <header><Sparkles :size="16"/>{{answer.label}} · {{answer.period}}
+                <span v-if="answer.rightPeriod!==answer.period">对照 {{answer.rightPeriod}}</span>
+              </header>
+              <h3 :class="{focus: answer.focus==='summary'}">{{answer.summary}}</h3>
+              <div v-if="answer.state==='clarify'" class="clarify">
+                <button v-for="choice in answer.choices" :key="choice.itemId" :disabled="busy" @click="choose(choice.itemId)">
+                  <FileText :size="17"/>{{choice.reportCode}} · {{choice.reportName}} · {{choice.geography}} · v{{choice.version}}
+                  <ArrowUpRight :size="16"/>
+                </button>
+              </div>
+              <template v-else>
+                <div :class="{focus: answer.focus==='notes'}"><p v-for="note in answer.notes" :key="note">{{note}}</p></div>
+                <div v-if="answer.dimensions.length" class="dc-table-wrap" :class="{focus:answer.focus==='dimensions'}">
+                  <table class="dc-table">
+                    <thead><tr><th>核对维度</th><th>基准</th><th>对照</th><th>结果</th></tr></thead>
+                    <tbody><tr v-for="d in answer.dimensions" :key="d.key">
+                      <th>{{d.label}}</th><td>{{d.left||'未说明'}}</td><td>{{d.right||'未说明'}}</td>
+                      <td :class="{warn:d.status!=='same'}">{{states[d.status]}}</td></tr></tbody>
+                  </table>
+                </div>
+                <div :class="{focus:answer.focus==='related'}">
+                  <p v-for="r in answer.related" :key="r.itemId">{{r.reportCode}} · {{r.position}} · {{r.name}} · {{r.columnName}}</p>
+                </div>
+                <div :class="{focus:answer.focus==='evidence'}">
+                  <section v-for="(e,i) in answer.evidence" :key="i" class="evidence">
+                    <strong><FileCheck2 :size="17"/>{{e.reportCode}} · {{e.itemCode}} · {{e.name}} · v{{e.version}}</strong>
+                    <p>{{e.sourceTitle}}　{{e.sourceClause}}</p>
+                    <p class="mapping">{{e.tableName}}.{{e.columnName}} · {{e.geography}} · {{e.unit}}</p>
+                    <small>{{e.citation}}</small>
+                    <div class="actions">
+                      <button :disabled="busy" @click="bind(e,i)"><MessageSquarePlus :size="15"/>继续核对这一项</button>
+                      <button v-if="status.work && WorkPanel && binding" class="primary" :disabled="busy" @click="work=true">
+                        <PanelsTopLeft :size="15"/>起草取数方案
+                      </button>
+                    </div>
+                  </section>
+                </div>
+                <button v-if="status.model" :disabled="busy" @click="assist">请模型标出核对重点</button>
+                <p v-if="answer.focus">已依据本次工具结果标出重点。内容以发布记录为准。</p>
+                <small>未读取业务数据，未执行 SQL。</small>
+              </template>
+            </article>
+          </div>
+          <form class="composer-wrap" aria-label="核对报送依据" @submit.prevent="ask">
+            <fieldset :disabled="busy">
+              <div class="options">
+                <label>统计日期<input v-model="period" type="date" required /></label>
+                <label>核对内容<select v-model="intent">
+                  <option value="auto">根据问题选择</option>
+                  <option v-for="[key, title] in choices" :key="key" :value="key">{{title}}</option>
+                </select></label>
+                <label v-if="intent==='compare' && selected">对照日期<input type="date" v-model="other" required /></label>
+                <button v-if="selected" class="linked" type="button" aria-label="取消绑定表项" @click="unbind">
+                  {{selectedName||'已绑定表项'}}<X :size="14"/>
+                </button>
+              </div>
+              <small v-if="intent==='compare'">{{selected ? '比较当前表项在两个统计日期的依据。' : '输入同名表项，系统会核对当期两份报表。'}}</small>
+              <div class="composer">
+                <textarea ref="composer" v-model="question" aria-label="问题或表项名称" maxlength="500" :required="!selected"
+                  rows="2" @keydown.enter.exact="submitKey"
+                  :placeholder="selected ? '已带入报送表项，可直接核对或追问依据' : '输入问题或表项名称，例如：地区贷款余额的口径是什么？'" />
+                <button type="submit" class="primary" :disabled="!selected && !question.trim()">
+                  <Send :size="16"/>{{ busy ? '正在核验…' : '核对依据' }}
+                </button>
+              </div>
+              <div class="composer-hint"><span><ShieldCheck :size="14"/>请勿输入客户资料、真实数据或密钥。</span><span>Enter 发送 · Shift + Enter 换行</span></div>
+            </fieldset>
+          </form>
+        </section>
+      </div>
     </div>
   </section>
 </template>
+
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref, type Component } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch, type Component } from 'vue'
 import { isAxiosError } from 'axios'
+import { ArrowUpRight, BookOpenCheck, Database, Eraser, FileCheck2, FileText, History, LoaderCircle,
+  MessageSquare, MessageSquarePlus, MessagesSquare, PanelsTopLeft, Plus, Search, Send, ShieldCheck,
+  Sparkles, Trash2, Waypoints, X } from 'lucide-vue-next'
 import { http } from '@/api/client'
-import { reportError, type Comparison, type Report } from '@/api/scopedReports'
+import { reportApi, reportError, type Comparison, type Report } from '@/api/scopedReports'
+
 const module = Object.values(import.meta.glob<{default: Component}>('./ScopedWorkPanel.vue'))[0]
 const WorkPanel = module ? defineAsyncComponent(module) : undefined
 interface Answer {
@@ -93,21 +163,60 @@ interface Answer {
   choices:Report[]; evidence:Report[]; dimensions:Comparison['dimensions']; related:Report[]; notes:string[]; focus?:string
 }
 type Recent = Pick<Answer,'id'|'label'|'period'> & {createdAt:string}
-const props=defineProps<{itemId?:string;asOf?:string}>()
+const props=defineProps<{itemId?:string;asOf?:string;initialQuery?:string;runId?:string;datasetId?:string}>()
 const root='/scoped/guidance'
 const loading=ref(true), busy=ref(false), warning=ref(''), work=ref(false)
 const status=ref({available:false,work:false,model:false})
-const question=ref(''), selected=ref(props.itemId || ''), intent=ref('auto')
+const question=ref(props.initialQuery?.slice(0,500)||''), selected=ref(props.itemId || ''), intent=ref('auto')
 const period=ref(props.asOf || new Date().toLocaleDateString('sv-SE')), other=ref('')
 const answer=ref<Answer|null>(null), recent=ref<Recent[]>([])
 const states={same:'一致', different:'不同',unknown:'待核',incomparable:'不可比'}
 const choices=[['lookup','查找适用表项'],['source','核对制度出处'],['compare','比较统计口径'],['mapping','核对取数字段'],
   ['join','核对关联约束'],['reconcile','核对勾稽关系'],['impact','核对同源表项'],['gaps','识别依据缺口']]
 const binding=computed(()=>answer.value?.evidence.length===1 ? answer.value.evidence[0] : undefined)
-function reset(){question.value='';selected.value='';answer.value=null;warning.value='';intent.value='auto';other.value=''}
+const messages=ref<HTMLElement>(), composer=ref<HTMLTextAreaElement>()
+const selectedName=ref(''), submitted=ref(''), historyOpen=ref(false), search=ref('')
+const filtered=computed(()=>recent.value.filter(r=>(r.label+' '+r.period).includes(search.value)))
+const clock=(at:string)=>new Date(at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
+
+// Only the short-lived guidance index is used as history. Never cache raw question text on disk.
+const published = ref<string[]>([])
+watch([period,()=>status.value.available,work],async ([day,allowed,onTask],_,cancel)=>{
+  published.value=[]
+  if(!allowed || onTask || !day)return
+  let expired=false
+  cancel(()=>{expired=true})
+  try {
+    const page=await reportApi.items({period:day},0,12)
+    if(!expired) published.value=Array.from(new Set(page.data.map(r=>r.name))).filter(name=>name.length<=120)
+  } catch { /* A suggestion failure must not block a direct question. */ }
+},{immediate:true})
+const prompts=computed(()=>{
+  const names=published.value
+  if(!names.length)return []
+  return [
+    {icon:Database,intent:'mapping',text:names[0]+'的取数字段是什么？'},
+    {icon:BookOpenCheck,intent:'lookup',text:names[1%names.length]+'的口径是什么？'},
+    {icon:FileText,intent:'source',text:names[2%names.length]+'的依据是什么？'},
+    {icon:Waypoints,intent:'reconcile',text:names[3%names.length]+'如何勾稽？'},
+  ]
+})
+function usePrompt(item:{intent:string;text:string}){
+  intent.value=item.intent
+  question.value=item.text
+  composer.value?.focus()
+}
+function submitKey(event:KeyboardEvent){
+  if(event.isComposing)return
+  event.preventDefault()
+  composer.value?.form?.requestSubmit()
+}
+function unbind(){ selected.value='';selectedName.value='';other.value='';answer.value=null;submitted.value='' }
+function reset(){unbind();question.value='';warning.value='';intent.value='auto';historyOpen.value=false}
 function bind(row:Report,i:number){
   period.value=(i ? answer.value?.rightPeriod : answer.value?.period) || period.value
-  selected.value=row.itemId;question.value='';intent.value='source';warning.value=''
+  selected.value=row.itemId;selectedName.value=row.name;question.value='';intent.value='source';warning.value=''
+  composer.value?.focus()
 }
 async function update(run:()=>Promise<Answer|null>){
   if(busy.value)return
@@ -121,56 +230,187 @@ async function update(run:()=>Promise<Answer|null>){
     if(code===401 || code===403){reset();recent.value=[];status.value={available:false,model:false,work:false}}
     const detail=isAxiosError(e)?e.response?.data?.detail:null
     warning.value=typeof detail==='string'?detail:reportError(e)
-  } finally {busy.value=false}
+  } finally {
+    busy.value=false
+    await nextTick()
+    if(messages.value)messages.value.scrollTop=0
+  }
 }
-function ask(){
+async function ask(){
+  if(busy.value)return
   answer.value=null
-  return update(async()=> (await http.post(root,{requestKey:crypto.randomUUID(), period:period.value, question:question.value,
-    intent:intent.value, itemId:selected.value || undefined,
-    rightPeriod:intent.value==='compare' && selected.value ? other.value : undefined})).data.data)
+  submitted.value=question.value.trim()
+  await update(async()=>{
+    const result:Answer=(await http.post(root,{requestKey:crypto.randomUUID(),period:period.value,question:question.value,
+      intent:intent.value,itemId:selected.value||undefined,
+      rightPeriod:intent.value==='compare' && selected.value ? other.value : undefined})).data.data
+    question.value=''
+    if(selected.value)selectedName.value=result.evidence[0]?.name||''
+    return result
+  })
+  if(!answer.value)submitted.value=''
 }
 function choose(itemId:string){
   const row=answer.value!
   return update(async()=> (await http.post(root+'/'+row.id+'/decisions',
     {requestKey:crypto.randomUUID(),revision:row.revision,itemId})).data.data)
 }
-function replay(id:string){ reset();return update(async()=> (await http.get(root+'/'+id)).data.data) }
+function replay(id:string){
+  reset()
+  return update(async()=>{
+    const result:Answer=(await http.get(root+'/'+encodeURIComponent(id))).data.data
+    period.value=result.period
+    return result
+  })
+}
 function assist(){ return update(async()=> (await http.post(root+'/'+answer.value!.id+'/assist')).data.data) }
 function forget(id:string){
-  return update(async()=>{await http.delete(root+'/'+id);return answer.value?.id===id?null:answer.value})
+  return update(async()=>{
+    await http.delete(root+'/'+id)
+    if(answer.value?.id===id)reset()
+    return answer.value
+  })
 }
 onMounted(async()=>{
   try {
     status.value=(await http.get(root+'/status')).data.data
-    work.value=status.value.work && !status.value.available
+    work.value=status.value.work && (!status.value.available || !!props.datasetId && !props.itemId)
     if(status.value.available){
-      if(selected.value)await ask()
+      if(props.runId && /^[a-f0-9-]{36}$/i.test(props.runId))await replay(props.runId)
+      else if(selected.value)await ask()
       else await update(async()=>null)
     }
   }catch(e){warning.value=reportError(e)}finally{loading.value=false}
 })
 </script>
 <style scoped>
-.guide{padding:0 0 24px;color:#193453;overflow-wrap:anywhere}
-.area{display:grid;grid-template-columns:minmax(0,1fr) 282px;gap:16px;align-items:start}
-.dc-card{padding:20px;margin:12px 0;background:white;border-radius:14px}
-h2,h3{margin:0 0 12px;font-size:18px;line-height:1.6}
-p,small{color:#506681;line-height:1.65}
-fieldset,.pair,nav{display:flex;flex-wrap:wrap;align-items:end;gap:10px;border:0;padding:0;margin:0}
-label{display:grid;gap:6px;font-weight:500}
-input,select,button{font:inherit;border:1px solid #c8d7eb;border-radius:8px;background:white;padding:9px;color:inherit;min-width:0}
-.line{flex:1 1 260px;min-width:0}
-button{color:#175ba6;cursor:pointer;margin:3px 4px 3px 0}
-button:hover,.focus{background:#eaf3ff}
-button:disabled{opacity:.55;cursor:wait}
-.primary,[aria-pressed=true]{color:white;background:#175fc1}
-.pair{align-items:center;justify-content:space-between;gap:0}
-.pair button{border:0;font-size:13px;text-align:left}
-header{color:#1e68b1;margin-bottom:12px}
-table{width:100%;border-collapse:collapse;table-layout:fixed}
-td,th{text-align:left;border-bottom:1px solid #dfe7f2;padding:9px}
-.warn,[role=alert]{color:#a44c0a}
-.evidence{padding:16px;border-left:3px solid #4e8edc;background:#f5f9fe;margin:14px 0}
-.focus{outline:2px solid #3d79ce}
-@media(max-width:1020px){.area{grid-template-columns:1fr}}
+.agent-screen{height:calc(100dvh - var(--dc-topbar));min-height:625px;padding:15px 0 17px;background:radial-gradient(ellipse 820px 550px at 89% -10%,rgba(109,169,255,.2),transparent 76%),linear-gradient(165deg,#edf4ff,#f2f6ff 60%,#edf5ff)}
+.agent-page{width:min(calc(100% - 34px),1540px);height:100%;display:flex;flex-direction:column}
+.agent-head,.history-meta,.chat-model-bar,.prompt-heading,.options,.composer-hint,.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.agent-head{justify-content:space-between;padding:0 4px 13px}
+.agent-head .dc-eyebrow{font-size:12px;letter-spacing:.105em;color:#4b7fd2}
+.agent-head h1{font-size:28px;letter-spacing:-.03em;line-height:1.3;font-weight:790;color:#1a3969;margin:2px 0}
+.agent-head h1 span{color:#396ed1}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;color:#31598d;cursor:pointer;background:none;border:0;border-radius:8px;padding:8px;font-size:13px;font-weight:600}
+button:hover{background:#e9f2ff;color:var(--dc-primary-strong)}
+button:disabled{opacity:.55;cursor:not-allowed}
+button svg,.model-mark{flex:none}
+nav{display:flex;background:#e2edff;border:1px solid #c9dcf8;border-radius:11px;padding:4px;gap:2px}
+nav button{border:1px solid transparent;padding:7px 13px}
+nav [aria-pressed=true]{background:white;border-color:#c4d6f3;color:var(--dc-primary);box-shadow:0 3px 9px #2157a71c}
+.agent-workspace{flex:1;min-height:0;display:grid;grid-template-columns:clamp(215px,19vw,248px) minmax(0,1fr);border:1px solid #b7ceee;border-radius:16px;box-shadow:0 15px 42px #1b478f1f,0 2px 12px #1e60c612;overflow:hidden;position:relative}
+.history-pane,.chat-shell{min-height:0;min-width:0;display:flex;flex-direction:column}
+.history-pane{background:linear-gradient(160deg,#f5f9ff,#ecf4ff);border-right:1px solid #d0e0f5}
+.history-head{padding:17px 14px 14px;border-bottom:1px solid #d9e5f6}
+.history-meta{justify-content:space-between;color:#34547d;font-size:16px;font-weight:780;margin-bottom:10px}
+.history-meta b{background:#e1edff;color:#2868d9;font-size:13px;border-radius:30px;padding:1px 9px}
+.history-new,.primary{color:white;background:linear-gradient(105deg,#2b68e5,#4a90f8);box-shadow:0 6px 15px #2d68d129;border-radius:10px;font-size:14px;font-weight:700;padding:9px 14px}
+.history-new{width:100%}
+.history-new:hover,.primary:hover{color:white;background:#1e60db}
+.history-search{display:flex;align-items:center;gap:7px;margin-top:12px;padding:8px 10px;color:#648597;background:white;border:1px solid #cfdef3;border-radius:9px}
+.history-search input{width:100%;min-width:0;border:0;outline:0;color:#26426d;font-size:13px}
+.history-scroll,.messages{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+.history-scroll{padding:12px 9px}
+.history-scroll h3,.muted{font-size:12px;color:#667f9f;margin:4px 10px 8px}
+.history-item{display:flex;align-items:center;gap:3px;border:1px solid transparent;border-radius:10px;margin-bottom:5px}
+.history-item:hover{background:#e7f1ff;border-color:#c9dcfa}
+.history-item.active{background:#dbeaff;border-color:#adcbf4;box-shadow:inset 4px 0 #3776e9}
+.history-select{flex:1;justify-content:flex-start;text-align:left;color:#375476;padding:10px 5px 10px 10px}
+.history-select small{display:block;font-size:11px;color:#627f9f;font-weight:500;margin-top:2px}
+.remove{margin-right:5px;color:#788ea9}
+.remove:hover{background:white;color:var(--dc-danger)}
+.history-pane footer,.composer-hint span,.mode,.chat-model-bar strong,.evidence strong,.response header,.working{display:flex;align-items:center;gap:7px}
+.history-pane footer{border-top:1px solid #d9e7fa;justify-content:center;color:#627b9d;font-size:12px;padding:12px}
+.chat-model-bar{padding:11px 19px;background:linear-gradient(110deg,#f0f6ff,#fff);border-bottom:1px solid #cfe0f5}
+.chat-model-bar strong{color:#2b63d1;font-size:16px}
+.model-mark{display:grid;place-items:center;width:32px;height:32px;border-radius:10px;background:linear-gradient(135deg,#2e6ce4,#7ca9ff);color:white;box-shadow:0 5px 16px #2659d62c}
+.mode{color:#537499;font-size:12px;margin-left:5px}
+.mode i{width:7px;height:7px;border-radius:50%;background:#2eaa87;box-shadow:0 0 0 3px #e2f4ed}
+.clear{margin-left:auto;color:#587398}
+.messages{container-type:size;background:radial-gradient(ellipse 600px 430px at 52% 0,#f5f9ff 0%,#fff 80%);padding:20px clamp(16px,2.4vw,40px);overflow-wrap:anywhere}
+.welcome{position:relative;isolation:isolate;max-width:820px;margin:clamp(0px,calc(6vh - 44px),34px) auto 0;padding:8px 0 12px;text-align:center}
+.welcome:before{content:'';position:absolute;z-index:-1;left:10%;right:10%;top:-18px;height:210px;background:radial-gradient(ellipse at 50% 48%,#4a86e62b,transparent 75%);pointer-events:none}
+.welcome-constellation{position:absolute;z-index:-1;pointer-events:none;width:300px;height:155px;top:-10px;left:calc(50% - 150px)}
+.constellation-orbit{position:absolute;border:1px dashed #387be32e;border-radius:50%;inset:3px 12px}
+.orbit-second{inset:18px 51px;border-style:solid;border-color:#4b8ee826}
+.welcome-constellation i{position:absolute;width:9px;height:9px;border:2px solid #f6faff;border-radius:50%;background:#68a7ed;box-shadow:0 0 0 5px #dceaff}
+.dot-a{left:14px;top:74px}.dot-b{right:25px;top:31px}.dot-c{right:58px;bottom:12px;background:#8c83e9}
+.welcome-icon{display:grid;place-items:center;margin:0 auto 14px;color:white;width:74px;height:74px;border-radius:23px;background:linear-gradient(135deg,#205bd7 0%,#4a85f4 57%,#80c7fd 100%);box-shadow:0 16px 40px #2d6bd54a,inset 0 1px 3px #ffffff91;transform:rotate(-3deg)}
+.welcome-label{letter-spacing:.14em;color:#477bd2;font-size:12px;font-weight:800}
+.welcome h2{color:#183967;font-size:30px;letter-spacing:-.025em;font-weight:800;margin:3px 0}
+.welcome>p{color:#607b9e;margin:5px 0 18px}
+.prompt-heading{justify-content:space-between;text-align:left;margin:11px 1px;color:#36567e;font-size:14px;font-weight:770}
+.prompt-heading small{font-weight:500;color:#6884a7}
+.prompt-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.prompt-grid button{--color:#3477e2;--soft:#e6f0ff;position:relative;min-height:76px;gap:12px;text-align:left;padding:15px;border-radius:13px;background:linear-gradient(145deg,#fff,#f7faff);border:1px solid #c7daf5;box-shadow:0 7px 23px #215db418;overflow:hidden;color:#304f76;font-size:14px;font-weight:660}
+.prompt-grid button:before{content:'';position:absolute;inset:0 0 auto;height:3px;background:linear-gradient(90deg,var(--color),var(--soft));opacity:.7}
+.prompt-grid button:hover{border-color:var(--color);background:#f2f7ff;box-shadow:0 10px 22px #2664b722}
+.prompt-grid button>span:nth-child(2){flex:1}
+.prompt-icon{display:grid;place-items:center;width:42px;height:42px;flex:none;border-radius:12px;background:var(--soft);color:var(--color)}
+.prompt-grid button:nth-child(2){--soft:#efeaff;--color:#7d65d2}
+.prompt-grid button:nth-child(3){--soft:#e3f7ff;--color:#1486b7}
+.prompt-grid button:nth-child(4){--soft:#e4f7ef;--color:#0e8c6a}
+.user-message{margin:0 0 18px auto;width:fit-content;max-width:88%;padding:10px 17px;background:#e9f2ff;border-radius:14px 14px 3px 14px;white-space:pre-wrap;color:#234d8c}
+.response,.working{margin:auto;max-width:930px}
+.response header,.working{color:#316cd7;font-size:14px;font-weight:680;flex-wrap:wrap}
+.response h3{font-size:19px;line-height:1.6;margin:9px 0}
+.response p,.response small{color:#4c6589;line-height:1.75;margin:6px 0}
+.clarify{display:grid;gap:9px}
+.clarify button{justify-content:flex-start;text-align:left}
+.clarify button svg:last-child{margin-left:auto}
+.clarify button,.actions button:not(.primary){border:1px solid #c7daf5;padding:9px 12px}
+.dc-table{min-width:475px}
+.dc-table td,.dc-table th{font-size:13px;padding:9px 12px}
+.dc-table .warn,.warning{color:#974308}
+.evidence{padding:15px 18px;border:1px solid #cedff6;background:linear-gradient(100deg,#f1f7ff,#fafcff);border-radius:13px;margin:16px 0}
+.evidence strong{color:#254f90}
+.evidence .mapping{font:13px/1.65 var(--dc-mono);color:#27589e}
+.actions{margin-top:12px}
+.focus,.history-search:focus-within{outline:2px solid #3d79ce;outline-offset:2px}
+.composer-wrap{padding:11px 21px 10px;border-top:1px solid #dce7f8;background:linear-gradient(180deg,#fff,#f9fbff)}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+.options{gap:8px 13px;margin-bottom:9px;font-size:13px;color:#4f6787}
+.options label{display:inline-flex;align-items:center;gap:7px}
+.options input,.options select,.linked{font:inherit;color:#274c7e;border:1px solid #ccdef6;border-radius:8px;padding:5px 8px;background:white;min-height:33px}
+.linked{color:#1a58b8;background:#edf5ff;max-width:100%;overflow-wrap:anywhere}
+fieldset>small{display:block;color:#586f92;margin:0 0 9px}
+.composer{display:flex;align-items:flex-end;gap:8px;padding:9px 10px 9px 14px;border:1px solid #9cbef0;border-radius:14px;background:white;box-shadow:0 7px 25px #2b6bd31b}
+.composer:focus-within{border-color:#5590ef;box-shadow:0 0 0 4px #2563eb14,0 9px 25px #2458a31a}
+.composer textarea{flex:1;min-width:0;border:0;outline:0;resize:none;color:#213e68;line-height:1.6;background:transparent}
+.composer textarea::placeholder{color:#8094b0}
+.composer-hint{justify-content:space-between;color:#647e9f;font-size:12px;margin:7px 1px 0}
+.warning{margin:0 0 10px;padding:9px 15px;background:#fffaea;border-radius:8px}
+.empty{text-align:center;padding:65px 12px;color:#506681}
+.empty h2{color:#224474;margin:10px}
+.mobile{display:none}
+@media(max-height:815px){
+  .messages{padding-top:13px}.welcome{padding-top:4px}.welcome-icon{width:58px;height:58px;border-radius:18px;margin-bottom:9px}
+  .welcome h2{font-size:25px}.welcome>p{font-size:14px;margin-bottom:14px}.welcome-constellation{height:123px}
+  .prompt-grid button{min-height:65px;padding:10px}.prompt-icon{width:35px;height:35px}
+}
+@media(max-width:920px){
+  .agent-workspace{grid-template-columns:1fr}.history-pane{display:none}
+  .expanded .history-pane{display:flex;position:absolute;inset:0 auto 0 0;width:min(290px,93%);z-index:2;box-shadow:0 6px 25px #133b7226}
+  .mobile{display:grid}.agent-head .dc-eyebrow,.mode{display:none}
+}
+@media(max-width:675px){
+  .agent-screen{padding:8px 0;min-height:675px}.agent-page{width:calc(100% - 16px)}.agent-head h1{font-size:20px}
+  .agent-head{padding-bottom:9px}.chat-model-bar{padding:7px;gap:4px}.messages{padding:11px}
+  .prompt-grid{gap:8px}.prompt-grid button{flex-direction:column;align-items:flex-start;font-size:12px;padding:10px;gap:6px}
+  .prompt-grid button>svg,.composer-hint span:last-child,.prompt-heading small{display:none}
+  .welcome h2{font-size:22px}.welcome-icon{width:55px;height:55px;margin-bottom:9px;border-radius:16px}
+  .composer-wrap{padding:9px}.composer textarea{font-size:14px}.composer .primary{padding:8px 10px}
+  .options{font-size:12px}.options label{gap:4px}.options input,.options select{max-width:130px}
+}
+@container (max-height:440px){
+  .welcome{margin-top:0;padding:4px 0}.welcome-icon{width:51px;height:51px;border-radius:15px;margin-bottom:6px}
+  .welcome-constellation{height:107px}.welcome h2{font-size:22px;margin:2px 0}
+  .welcome>p{font-size:13px;margin:3px 0 10px}.prompt-heading{margin:8px 1px}
+  .prompt-grid{gap:8px}.prompt-grid button{padding:9px;min-height:57px}.prompt-icon{width:32px;height:32px;border-radius:9px}
+}
+@container (max-height:320px){
+  .welcome-label,.welcome>p{display:none}.welcome-constellation{height:85px}
+  .welcome-icon{width:45px;height:45px}.welcome-icon>svg{width:29px}
+  .prompt-heading{margin:8px 1px}.prompt-grid button{min-height:54px;padding:8px}
+}
 </style>
