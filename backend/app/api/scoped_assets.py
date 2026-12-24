@@ -8,7 +8,9 @@ from sqlalchemy.orm import Session, aliased, joinedload, load_only
 from backend.app.api.assets import get_db
 from backend.app.api.auth import get_current_user
 from backend.app.core import access_policy, scoped_permissions as policy
-from backend.app.db.models import Catalog, Column, Dataset, TableLineage, User
+from backend.app.db.models import Catalog, Column, Dataset, Favorite, TableLineage, User
+from backend.app.core import scoped_detail
+from sqlalchemy.exc import IntegrityError
 from backend.app.db.organization_models import AssetScope, ScopedKnowledgeRule
 
 router = APIRouter(prefix="/api/v1/scoped", tags=["scoped-assets"])
@@ -28,7 +30,7 @@ def query(db, user):
     departments = policy.readable_departments(user.id, member.tenant_id)
     owner = Dataset.owner_tenant_id == AssetScope.tenant_id
     return (select(Dataset).join(AssetScope, AssetScope.dataset_id == Dataset.asset_id)
-            .where(owner, AssetScope.tenant_id == member.tenant_id,
+            .where(owner, Dataset.status == "ONLINE", AssetScope.tenant_id == member.tenant_id,
                    AssetScope.department_id.in_(departments))
             .execution_options(populate_existing=True))
 
@@ -162,10 +164,35 @@ def dataset(asset_id: str, user: User = Depends(get_current_user), db: Session =
     row = db.execute(stmt).unique().scalar_one_or_none()
     if not row:
         raise HTTPException(404, "Asset not found")
-    columns = sorted(row.columns, key=lambda c: (c.ordinal_no, c.asset_id))
-    return {"code": "OK", "data": {**payload(row), "columns": [
-        {"assetId": c.asset_id, "columnName": c.column_name, "cnName": c.cn_name,
-         "dataType": c.data_type, "description": c.biz_definition} for c in columns]}}
+    allowed = query(db, user).with_only_columns(Dataset.asset_id)
+    return {"code": "OK", "data": {**payload(row), **scoped_detail.project(db, user, row, allowed)}}
+
+
+@router.get("/favorites")
+def favorites(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    stmt = (query(db, user).join(Favorite, Favorite.asset_id == Dataset.asset_id)
+            .where(Favorite.user_id == user.id, Favorite.asset_type == "TABLE")
+            .order_by(Favorite.created_at.desc(), Dataset.asset_id).limit(100))
+    return {"code": "OK", "data": [payload(row) for row in db.scalars(stmt)]}
+
+
+@router.put("/datasets/{asset_id}/favorite")
+def set_favorite(asset_id: str, enabled: bool, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if not db.scalar(query(db, user).where(Dataset.asset_id == asset_id)):
+        raise HTTPException(404, "Asset not found")
+    key = (user.id, "TABLE", asset_id)
+    saved = db.get(Favorite, key)
+    if enabled and not saved:
+        db.add(Favorite(user_id=user.id, asset_type="TABLE", asset_id=asset_id))
+    if not enabled and saved:
+        db.delete(saved)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if not enabled or not db.get(Favorite, key):
+            raise
+    return {"code": "OK", "data": {"favorited": enabled}}
 
 
 @router.get("/datasets/{asset_id}/lineage")

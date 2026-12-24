@@ -133,3 +133,29 @@ def test_scoped_catalog_counts_filters_and_field_lookup_never_include_other_depa
     result = assets.datasets("green_balance", 20, 0, reader, db, catalog="green", layer="DWS")
     assert result["total"] and all(row["catalogCode"] == "green" and row["layerCode"] == "DWS"
                                    and row["workspaceCode"] for row in result["data"])
+
+
+def test_full_scoped_detail_bindings_and_saved_tables_recheck_access(demo, monkeypatch):
+    db, _, _ = demo
+    monkeypatch.setenv("DATACONTROL_DESKTOP_FIXTURE", "1")
+    actor = db.get(User, 1)
+    key = "demo-green"
+    row = assets.dataset(key, actor, db)["data"]
+    assert row["grain"] and row["scheduleDesc"] and row["changes"]
+    assert row["fieldLinks"] and "hidden" not in str(row)
+    assert all(c["ordinalNo"] and c["standardNo"] for c in row["columns"])
+    assert any(c["codeValues"] for c in row["columns"])
+    for _ in range(2):
+        assert assets.set_favorite(key, True, actor, db)["data"]["favorited"]
+    assert [r["assetId"] for r in assets.favorites(actor, db)["data"]] == [key]
+    assert assets.favorites(db.get(User, 5), db)["data"] == []
+    db.get(Dataset, key).status = "OFFLINE"
+    db.commit()
+    assert assets.favorites(actor, db)["data"] == []
+    for asset_id in (key, "hidden-101", "hidden-111"):
+        with pytest.raises(HTTPException) as err:
+            assets.set_favorite(asset_id, True, actor, db)
+        assert err.value.status_code == 404
+        with pytest.raises(HTTPException) as err:
+            assets.dataset(asset_id, actor, db)
+        assert err.value.status_code == 404
