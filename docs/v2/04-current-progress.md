@@ -1,8 +1,16 @@
 # DataControl 2.1 当前项目进度
 
+## 2026-12-24 原生版分支
+
+从 `feature/p1.3-business-rule-governance` 的 `58b0342` 建立 `feature/native-production-phase1-20261224`。阶段 1A、1B、1C 已提交工程实现和合成复验。CI 以候选提交的 Actions 记录为准。生产关闭，尚无现场签收。下一阶段为治理对象、表项版本、来源绑定和审批。
+
+[统一计划与依赖](native-implementation.md) · [阶段一验收](native-phase1-acceptance.md) · [预发布部署](../../deploy/linux/portal-staging.md)
+
+## 历史快照
+
 > 状态快照：2026-12-10
 > 代码基线：`feature/p1.3-business-rule-governance` @ `5eb1ad4fae3eaa2a91528beab449b343c8ad1c22`
-> 本文是当前进度快照；后续代码提交后应更新本文件和 `02-development-roadmap.md`。代码已实现、自动化 CI 通过、本机验收、真实模型验收、正式发布是五种不同状态。
+> 下文为历史进度快照，后续代码提交后应更新本文件和 `02-development-roadmap.md`。代码已实现、自动化 CI 通过、本机验收、真实模型验收、正式发布是五种不同状态。
 
 ## 1. 仓库与验证基线
 

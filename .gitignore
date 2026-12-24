@@ -28,3 +28,8 @@ dist/
 !.env.example
 web/test-results/
 web/playwright-report/
+
+# Installer metadata and Admin browser reports
+*.egg-info/
+admin-web/test-results/
+admin-web/playwright-report/

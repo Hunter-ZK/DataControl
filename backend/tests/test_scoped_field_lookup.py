@@ -51,43 +51,49 @@ def session_factory(request, tmp_path):
         engine.dispose()
 
 
+def seed_synthetic_directory(db):
+    """Shared data for API tests and the private browser review database."""
+    user = User(id=1, username="reader", role="SCOPED", display_name="Reader", status="ENABLED")
+    db.add_all([Tenant(id="a", name="Unit A"), Tenant(id="b", name="Unit B"),
+                Catalog(catalog_code="test", catalog_name="Synthetic"), user])
+    db.flush()
+    db.add_all([Membership(user_id=1, tenant_id="a"),
+                Department(id="a1", tenant_id="a", name="Statistics"),
+                Department(id="a2", tenant_id="a", name="Technology"),
+                Department(id="b1", tenant_id="b", name="Statistics")])
+    for tenant in ("a", "b"):
+        policy.initialize_roles(db, tenant)
+    for code, dept in (("BASIC", "a1"), ("AUTHOR", "a2"), ("AGENT", "a2")):
+        db.add(RoleBinding(id=code, user_id=1, tenant_id="a", role_code=code, department_id=dept))
+    scopes = []
+    for i in range(120):
+        dept = "a1" if i < 100 else "a2" if i < 110 else "b1"
+        key = f"visible-{i:03}" if i < 100 else f"hidden-{i:03}"
+        table = "REGION" if i in (99, 111) else f"source{i}"
+        row = Dataset(asset_id=key, table_name=table, biz_name=f"地区贷款 {i+1:03}",
+                      workspace_code="s", layer_code="ODS", catalog_code="test",
+                      owner_tenant_id=dept[0])
+        db.add(row)
+        scopes.append(AssetScope(dataset_id=key, tenant_id=dept[0], department_id=dept))
+        names = ["org_region", "client_region", "old_region", "region"]
+        if i == 0:
+            names += ["rate%growth", "orgXregion"]
+        if i >= 100:
+            names.append("hidden-only")
+        for ordinal, name in enumerate(names):
+            db.add(Column(asset_id=f"{key}-{ordinal}", dataset_id=key, column_name=name,
+                          cn_name="地区代码" if ordinal < 4 else None,
+                          ordinal_no=ordinal, data_type="STRING"))
+    db.flush()
+    db.add_all(scopes)
+    return user
+
+
 @pytest.fixture
 def directory(session_factory, monkeypatch):
     factory = session_factory
     with factory() as db:
-        user = User(id=1, username="reader", role="SCOPED", display_name="Reader", status="ENABLED")
-        db.add_all([Tenant(id="a", name="Unit A"), Tenant(id="b", name="Unit B"),
-                    Catalog(catalog_code="test", catalog_name="Synthetic"), user])
-        db.flush()
-        db.add_all([Membership(user_id=1, tenant_id="a"),
-                    Department(id="a1", tenant_id="a", name="Statistics"),
-                    Department(id="a2", tenant_id="a", name="Technology"),
-                    Department(id="b1", tenant_id="b", name="Statistics")])
-        for tenant in ("a", "b"):
-            policy.initialize_roles(db, tenant)
-        for code, dept in (("BASIC", "a1"), ("AUTHOR", "a2"), ("AGENT", "a2")):
-            db.add(RoleBinding(id=code, user_id=1, tenant_id="a", role_code=code, department_id=dept))
-        scopes = []
-        for i in range(120):
-            dept = "a1" if i < 100 else "a2" if i < 110 else "b1"
-            key = f"visible-{i:03}" if i < 100 else f"hidden-{i:03}"
-            table = "REGION" if i in (99, 111) else f"source{i}"
-            row = Dataset(asset_id=key, table_name=table, biz_name="地区贷款",
-                          workspace_code="s", layer_code="ODS", catalog_code="test",
-                          owner_tenant_id=dept[0])
-            db.add(row)
-            scopes.append(AssetScope(dataset_id=key, tenant_id=dept[0], department_id=dept))
-            names = ["org_region", "client_region", "old_region", "region"]
-            if i == 0:
-                names += ["rate%growth", "orgXregion"]
-            if i >= 100:
-                names.append("hidden-only")
-            for ordinal, name in enumerate(names):
-                db.add(Column(asset_id=f"{key}-{ordinal}", dataset_id=key, column_name=name,
-                              cn_name="地区代码" if ordinal < 4 else None,
-                              ordinal_no=ordinal, data_type="STRING"))
-        db.flush()
-        db.add_all(scopes)
+        user = seed_synthetic_directory(db)
         token = auth_sessions.issue(db, user)
 
     def override():

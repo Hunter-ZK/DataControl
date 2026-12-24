@@ -1,10 +1,12 @@
 # DataControl 2.1 开发路线图与 P0–P4 推进计划
 
+> **2026-12-24 更新**　原生版增量按[六阶段统一计划](native-implementation.md)推进。[阶段一验收](native-phase1-acceptance.md)记录本分支的验证边界。下文用于追溯 12 月 10 日的 P0–P4 基线。
+
 > 版本：2.1-draft.1 | 日期：2026-12-10 | 状态：按当前代码更新，待项目负责人评审；阶段 Gate 尚未全部签收
 >
 > 配套：[项目架构基线](01-architecture.md) · [行业标杆对标](03-industry-benchmark.md) · [当前项目进度](04-current-progress.md)。
 > 当前代码基线：`feature/p1.3-business-rule-governance` @ `5eb1ad4fae3eaa2a91528beab449b343c8ad1c22`。
-> P0–P4 仍是 **DataControl 2.0 新周期的唯一阶段路线**，与历史 [10-plan.md](../10-plan.md) 的 P0–P4 区分。此次修订只补充成熟产品参考、技术决策、实现状态和验收缺口，不另起路线、不改变阶段定义、不代表阶段 Gate 已通过。
+> P0–P4 是当时的 DataControl 2.0 阶段路线，与历史 [10-plan.md](../10-plan.md) 的 P0–P4 区分。此次修订只补充成熟产品参考、技术决策、实现状态和验收缺口，不另起路线、不改变阶段定义、不代表阶段 Gate 已通过。
 
 ## 0. 当前基线与进度摘要（2026-12-10）
 

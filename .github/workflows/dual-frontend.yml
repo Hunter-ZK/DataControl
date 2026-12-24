@@ -54,7 +54,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: python -m pip install -e .
+      - run: python -m pip install -e ".[dev]"
       - name: Prepare isolated synthetic account database
         shell: bash
         run: |
@@ -85,3 +85,5 @@ jobs:
         run: npx playwright install --with-deps chromium
       - working-directory: web
         run: npx playwright test --config playwright.live-auth.config.ts
+      - name: Check scoped directory with a fresh synthetic database and real cookie sessions
+        run: python scripts/verify_native_phase1.py --portal

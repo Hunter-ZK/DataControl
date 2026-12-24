@@ -11,7 +11,7 @@
     <AccountPasswordForm v-if="mustChange" @changed="changed"/>
     <template v-else>
       <el-alert v-if="error" :title="error" type="error" :closable="false"/>
-      <div class="dc-card content">
+      <div ref="resultsPanel" class="dc-card content" tabindex="-1" aria-label="授权检索结果">
         <details>
           <summary>我的有效权限</summary>
           <p>标记为“尚未开放”的能力暂不可使用。</p>
@@ -31,7 +31,7 @@
           {{ applied ? '“' + applied + '”匹配' : '当前范围共有' }} {{ total }} 张授权表
           <span v-if="applied"> · 每张表最多预览 3 个匹配字段</span>
         </p>
-        <el-table :data="rows" v-loading="busy" :empty-text="busy ? '正在检索' : error ? '结果不可用' : '当前范围内未找到匹配项'"
+        <el-table :data="rows" max-height="48vh" v-loading="busy" :empty-text="busy ? '正在检索' : error ? '结果不可用' : '当前范围内未找到匹配项'"
           @row-click="selectRow">
           <el-table-column label="业务名称">
             <template #default="{ row }">
@@ -49,12 +49,16 @@
             </template>
           </el-table-column>
         </el-table>
+        <span v-if="rows.length" class="range">第 {{ offset + 1 }}–{{ offset + rows.length }} 张</span>
         <el-button :disabled="busy || offset === 0" @click="load(Math.max(0,offset-50))">上一页</el-button>
         <el-button :disabled="busy || nextOffset === null" @click="nextOffset !== null && load(nextOffset)">下一页</el-button>
       </div>
       <p v-if="opening" role="status">正在读取资产详情</p>
       <section v-if="detail" class="dc-card content">
-        <h2>{{detail.bizName}}</h2>
+        <header class="detail-title">
+          <h2 ref="detailTitle" tabindex="-1">{{detail.bizName}}</h2>
+          <el-button @click="backToResults">返回检索结果</el-button>
+        </header>
         <p>{{detail.tableName}}</p>
         <p>{{detail.description}}</p>
         <el-table :data="detail.columns">
@@ -90,7 +94,7 @@
   </main>
 </template>
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { nextTick, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { authApi, scopedAssetApi, type ScopedDataset, type ScopedDatasetDetail, type ScopedLineage,
@@ -98,6 +102,12 @@ import { authApi, scopedAssetApi, type ScopedDataset, type ScopedDatasetDetail, 
 import AccountPasswordForm from '@/components/AccountPasswordForm.vue'
 
 const router = useRouter()
+const resultsPanel = ref<HTMLElement>()
+const detailTitle = ref<HTMLElement>()
+function backToResults() {
+  resultsPanel.value?.focus({ preventScroll: true })
+  resultsPanel.value?.scrollIntoView({ block: 'start' })
+}
 const q = ref(''), applied = ref(''), offset = ref(0), nextOffset = ref<number | null>(null)
 const total = ref<number>(), rows = ref<ScopedDataset[]>([]), detail = ref<ScopedDatasetDetail | null>(null)
 const busy = ref(false), opening = ref(false), error = ref(''), mustChange = ref(false)
@@ -187,6 +197,11 @@ async function selectRow(row: ScopedDataset) {
     detail.value = asset
     void loadSection('lineage')
     void loadSection('rules')
+    await nextTick()
+    if (id === detailRequestId) {
+      detailTitle.value?.focus({ preventScroll: true })
+      detailTitle.value?.scrollIntoView({ block: 'start' })
+    }
   } catch (cause) {
     if (id === detailRequestId && !unavailable(cause)) error.value = '详情读取失败，请重新选择该表。'
   } finally {
@@ -224,5 +239,8 @@ onMounted(async () => {
 .content .el-table { margin: 15px 0 }
 .content .el-input { margin-top: 14px }
 .rule-body { white-space: pre-wrap }
+.detail-title { display: flex; justify-content: space-between; align-items: center; gap: 16px }
+.detail-title h2 { margin: 0; scroll-margin-top: 32px }
+.range { margin-right: 18px; color: var(--dc-text-2) }
 .content .el-button.is-link { white-space: normal; text-align: left; line-height: 1.6 }
 </style>
