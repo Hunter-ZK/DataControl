@@ -23,6 +23,25 @@ jobs:
       - run: npm --prefix admin-web install --no-audit --no-fund
       - run: npm --prefix web run build
       - run: npm --prefix admin-web run build
+      - name: Cold and cached desktop launcher on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          DC_DEMO_HOME: ${{ runner.temp }}/DataControl 验收
+        run: |
+          ./Start-Mac.command --smoke
+          HTTPS_PROXY=http://127.0.0.1:1 ./Start-Mac.command --check
+      - name: Cold and cached desktop launcher on Windows
+        if: runner.os == 'Windows'
+        shell: cmd
+        env:
+          DC_DEMO_HOME: ${{ runner.temp }}/DataControl 验收
+        run: |
+          call Start-Windows.cmd --smoke
+          if errorlevel 1 exit /b 1
+          set HTTPS_PROXY=http://127.0.0.1:1
+          call Start-Windows.cmd --check
+          if errorlevel 1 exit /b 1
   browser:
     runs-on: ubuntu-24.04
     steps:
