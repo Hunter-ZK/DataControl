@@ -13,11 +13,11 @@
       </div>
     </template>
     <ScopedCatalog v-else-if="page==='assets' || page==='search'" :key="navId" :mode="page"
-      :initial-query="request.q" :initial-asset="request.assetId" :initial-catalog="request.catalog"
+      :context="request" :initial-query="request.q" :initial-asset="request.assetId" :initial-catalog="request.catalog"
       @asset="rememberAsset" @navigate="navigate" @unavailable="forget"/>
     <template v-else-if="page==='agent'">
       <AgentPanel v-if="AgentPanel" :key="navId" :item-id="request.itemId" :as-of="request.period"
-        :run-id="request.runId" :dataset-id="request.datasetId" :initial-query="request.q"/>
+        :run-id="request.runId" :dataset-id="request.datasetId" :context="request" :initial-query="request.q"/>
       <div v-else class="dc-page dc-container"><p class="dc-empty">当前环境尚未开放智能问数。</p></div>
     </template>
     <OverviewView v-else-if="page==='overview'" scoped-portal @catalog="code=>navigate('assets',{catalog:code})"/>
@@ -32,7 +32,7 @@
         <button class="guide" @click="navigate('agent',{q:request.q})"><Sparkles :size="16"/>智能指引<ArrowUpRight :size="16"/></button>
       </header>
       <ReportWorkspace :key="navId" :mode="page" :initial="request" @navigate="navigate"
-        @asset="id=>navigate('assets',{assetId:id})" @unavailable="forget"/>
+        @asset="(id,context)=>navigate('assets',{...context,assetId:id})" @unavailable="forget"/>
     </div>
   </AppShell>
 </template>

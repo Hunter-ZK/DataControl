@@ -151,6 +151,9 @@ export function reportError(cause: unknown) {
 }
 
 export interface WorkspaceRequest {
+  asOf?: string
+  originItemId?: string
+  originVersionId?: string
   period?: string
   itemId?: string
   datasetId?: string

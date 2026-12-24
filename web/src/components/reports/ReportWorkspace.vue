@@ -94,8 +94,8 @@
           <el-button v-if="!applied.asOf" :disabled="acting" @click="feedback = !feedback">提交纠错</el-button>
         </div>
         <div class="dc-toolbar">
-          <el-button link type="primary" @click="emit('asset', selected.datasetId)">查看来源表</el-button>
-          <el-button link type="primary" v-if="!applied.asOf" @click="emit('navigate','reports',{ datasetId: selected.datasetId, period: applied.period })">查看影响</el-button>
+          <el-button link type="primary" @click="emit('asset', selected.datasetId, sourceContext(selected))">查看来源表</el-button>
+          <el-button link type="primary" @click="emit('navigate','reports',sourceContext(selected))">查看影响</el-button>
           <el-button link type="primary" v-if="!applied.asOf" @click="emit('navigate','agent',{ itemId: selected.itemId, period: applied.period })">交给 Data Agent</el-button>
         </div>
         <p v-if="notice" role="status" class="notice">{{ notice }}</p>
@@ -122,13 +122,19 @@ import ReportComparison from './ReportComparison.vue'
 const props = defineProps<{ mode: 'home' | 'reports' | 'definitions' | 'standards'; initial: WorkspaceRequest }>()
 const emit = defineEmits<{
   navigate: [page: 'reports' | 'agent', context: WorkspaceRequest]
-  asset: [id: string]
+  asset: [id: string, context: WorkspaceRequest]
   unavailable: []
 }>()
 const q = ref(props.initial.q || ''), period = ref(props.initial.period || today())
 const topic = ref(''), datasetId = ref(props.initial.datasetId || '')
-const historical = ref(false), recorded = ref('')
-const applied = ref<Lookup>({ period: period.value, datasetId: props.initial.datasetId })
+const cutoff = props.initial.asOf ? new Date(props.initial.asOf) : null
+const historical = ref(!!cutoff)
+const recorded = ref(cutoff ? new Date(+cutoff - cutoff.getTimezoneOffset()*60000).toISOString().slice(0,16) : '')
+const applied = ref<Lookup>({ period: period.value, datasetId: props.initial.datasetId, asOf:props.initial.asOf, q:q.value||undefined })
+function sourceContext(row: Report):WorkspaceRequest {
+  return { period: applied.value.period, asOf: applied.value.asOf, originItemId: row.itemId,
+    originVersionId: row.versionId, datasetId: row.datasetId }
+}
 const page = ref<ReportPage<Report>>(), offset = ref(0)
 const loading = ref(false), acting = ref(false), error = ref(''), notice = ref(''), copyText = ref('')
 const feedback = ref(false), reason = ref('')
@@ -192,7 +198,18 @@ async function load(start: number, focusId?: string) {
   offset.value = start
   loading.value = true
   try {
-    const result = await api.items(applied.value, start)
+    const {originItemId,originVersionId}=props.initial
+    const lookup=applied.value
+    if (originItemId && lookup.datasetId===props.initial.datasetId && lookup.period===props.initial.period && lookup.asOf===props.initial.asOf) {
+      const origin=await api.detail(originItemId,lookup.period,lookup.asOf)
+      if (id!==epoch) return
+      if(origin.versionId!==originVersionId || origin.datasetId!==lookup.datasetId) {
+        error.value='来源表项已变更，请重新检索当期版本。'
+        cancelBaseline()
+        return
+      }
+    }
+    const result = await api.items(lookup, start)
     if (id !== epoch) return
     page.value = result
     if (focusId) await open(focusId)

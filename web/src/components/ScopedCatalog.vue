@@ -163,7 +163,8 @@
             </h2><code class="dc-tech">{{detail.tableName}}</code></div>
           </div>
           <p v-if="detail.description">{{detail.description}}</p>
-          <button class="impact" @click="emit('navigate','reports',{datasetId:detail.assetId})">
+          <p v-if="context?.period">统计日 {{context.period}} {{context.asOf?'· 历史资料，只读':''}}</p>
+          <button class="impact" @click="emit('navigate','reports',{...context,datasetId:detail.assetId})">
             <Files :size="16"/>查看受影响的报送表项<ArrowUpRight :size="15"/>
           </button>
         </section>
@@ -234,6 +235,7 @@ const props = defineProps<{
   initialQuery?:string
   initialCatalog?:string
   initialAsset?:string
+  context?:NavigationRequest
 }>()
 const emit = defineEmits<{
   navigate:[page:'assets'|'search'|'reports', request:NavigationRequest]
