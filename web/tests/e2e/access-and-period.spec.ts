@@ -23,7 +23,7 @@ async function setup(page: Page, historical = false) {
   await page.route('**/api/v1/**', route => {
     const {pathname: path, searchParams: params} = new URL(route.request().url())
     const ok = (data: unknown) => route.fulfill({json: {code: 'OK', data, total: Array.isArray(data) ? data.length : undefined, nextOffset: null}})
-    if (path.endsWith('/auth/me')) return ok({role: 'SCOPED', scopedPilot: true, mustChangePassword: false})
+    if (path.endsWith('/auth/me')) return ok({id:19, role: 'SCOPED', scopedPilot: true, mustChangePassword: false})
     if (path.endsWith('/permissions')) return ok({tenantId: 'a', grants: []})
     if (path.endsWith('/guidance/status')) {
       if (state.revoked) return route.fulfill({status: 403})
@@ -73,6 +73,27 @@ async function checkAccess(page: Page, guidance: boolean, work: boolean) {
   if (guidance || work) await expect(nav).toBeVisible()
   else await expect(nav).toHaveCount(0)
 }
+
+test('F01 | 返回报送查询和浏览器后退保留已提交的历史查证，换版后阻止重开原表项', async ({page}) => {
+  const {state,details,asOf}=await setup(page,true)
+  for(const viaButton of [true,false]){
+    await page.getByLabel('统计日期').fill('2026-12-01')
+    await button(page,'查看来源表').click()
+    await expect(button(page,'返回报送查询')).toBeVisible()
+    if(viaButton) await button(page,'返回报送查询').click()
+    else {await page.reload();await expect(button(page,'返回原表项')).toBeVisible();await page.goBack()}
+    await expect(page.getByLabel('统计日期')).toHaveValue(period)
+    await expect(page.getByText('统计日 '+period,{exact:true})).toBeVisible()
+    expect(details.at(-1)?.get('asOf')).toBe(asOf)
+    await expect(button(page,'提交纠错')).toHaveCount(0)
+  }
+  await button(page,'查看来源表').click()
+  await expect(button(page,'返回原表项')).toBeVisible()
+  state.origin='changed'
+  await button(page,'返回原表项').click()
+  await expect(page.getByText('来源表项已变更，请重新检索当期版本。')).toBeVisible()
+  await expect(button(page,'查看来源表')).toHaveCount(0)
+})
 
 test('F06 | 聚焦后同步指引和工作权限，撤权保留已查表项', async ({page}) => {
   const {state} = await setup(page)

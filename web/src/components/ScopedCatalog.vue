@@ -14,7 +14,8 @@
         <span class="dc-eyebrow">REPORTS</span><h3>报送引用</h3>
         <p>仅核对已授权、同一来源表的生效表项。</p>
         <el-button type="primary" plain @click="impact">查看受影响的报送表项</el-button>
-        <el-button v-if="access.work && !context?.asOf" text @click="emit('navigate','agent',{datasetId:detail.assetId,period:context?.period})">起草字段定位草案</el-button>
+        <el-button v-if="access.work && !context?.asOf && !context?.originItemId" text @click="emit('navigate','agent',{datasetId:detail.assetId,period:context?.period})">起草字段定位草案</el-button>
+        <p v-else-if="access.work && context?.originItemId && !context.asOf">需按报送口径起草时，请返回原表项核对版本。</p>
       </section>
     </template>
     <template #relations="{openField,focusField,clearFocus}">
@@ -323,7 +324,8 @@ const visiblePages=computed(()=>{
 const {access}=useCapabilities()
 const full=ref(false),initialField=ref<string>()
 function backToReport(){
-  emit('navigate','reports',{itemId:props.context?.originItemId,period:props.context?.period,asOf:props.context?.asOf})
+  const {originItemId,originVersionId,datasetId,period,asOf}=props.context||{}
+  emit('navigate','reports',{itemId:originItemId,originItemId,originVersionId,originDatasetId:datasetId,period,asOf})
 }
 function impact(){
   const context=props.context||{}

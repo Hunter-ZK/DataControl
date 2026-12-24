@@ -161,6 +161,9 @@ export function reportError(cause: unknown) {
 }
 
 export interface WorkspaceRequest {
+  topic?: string
+  resumeOffset?: number
+  originDatasetId?: string
   asOf?: string
   originItemId?: string
   originVersionId?: string

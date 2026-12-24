@@ -117,7 +117,7 @@
           <el-button v-if="!applied.asOf" :disabled="acting" @click="feedback = !feedback">提交纠错</el-button>
         </div>
         <div class="dc-toolbar">
-          <el-button link type="primary" @click="emit('asset', selected.datasetId, sourceContext(selected))">查看来源表</el-button>
+          <el-button link type="primary" @click="visitSource(selected)">查看来源表</el-button>
           <el-button link type="primary" @click="emit('navigate','reports',sourceContext(selected))">查看影响</el-button>
           <el-button link type="primary" v-if="!applied.asOf && access.available" :disabled="selected.underReview" @click="emit('navigate','agent',{ itemId: selected.itemId, period: applied.period })">交给 Data Agent</el-button>
         </div>
@@ -176,17 +176,23 @@ const props = defineProps<{ mode: 'home' | 'reports' | 'definitions' | 'standard
 const emit = defineEmits<{
   navigate: [page: 'reports' | 'agent', context: WorkspaceRequest]
   asset: [id: string, context: WorkspaceRequest]
+  remember: [context: WorkspaceRequest]
   unavailable: []
 }>()
 const q = ref(props.initial.q || ''), period = ref(props.initial.period || today())
-const topic = ref(''), datasetId = ref(props.initial.datasetId || '')
+const topic = ref(props.initial.topic || ''), datasetId = ref(props.initial.datasetId || '')
 const cutoff = props.initial.asOf ? new Date(props.initial.asOf) : null
 const historical = ref(!!cutoff)
 const recorded = ref(cutoff ? new Date(+cutoff - cutoff.getTimezoneOffset()*60000).toISOString().slice(0,16) : '')
-const applied = ref<Lookup>({ period: period.value, datasetId: props.initial.datasetId, asOf:props.initial.asOf, q:q.value||undefined })
+const applied = ref<Lookup>({ period: period.value, datasetId: props.initial.datasetId, asOf:props.initial.asOf, topic:topic.value||undefined, q:q.value||undefined })
 function sourceContext(row: Report):WorkspaceRequest {
   return { period: applied.value.period, asOf: applied.value.asOf, originItemId: row.itemId,
     originVersionId: row.versionId, datasetId: row.datasetId }
+}
+function visitSource(row: Report) {
+  emit('remember', {...applied.value, itemId:row.itemId, resumeOffset:offset.value,
+    originItemId:row.itemId, originVersionId:row.versionId, originDatasetId:row.datasetId})
+  emit('asset', row.datasetId, sourceContext(row))
 }
 const page = ref<ReportPage<Report>>(), offset = ref(0)
 const loading = ref(false), acting = ref(false), error = ref(''), notice = ref(''), copyText = ref('')
@@ -257,7 +263,7 @@ async function load(start: number, focusId?: string) {
     if (originItemId && lookup.datasetId===props.initial.datasetId && lookup.period===props.initial.period && lookup.asOf===props.initial.asOf) {
       const origin=await api.detail(originItemId,lookup.period,lookup.asOf)
       if (id!==epoch) return
-      if(origin.versionId!==originVersionId || origin.datasetId!==lookup.datasetId) {
+      if(origin.versionId!==originVersionId || origin.datasetId!==(props.initial.originDatasetId || lookup.datasetId)) {
         error.value='来源表项已变更，请重新检索当期版本。'
         cancelBaseline()
         return
@@ -327,6 +333,13 @@ async function open(itemId: string) {
   try {
     const item = await api.detail(itemId, applied.value.period, applied.value.asOf)
     if (id !== epoch) return
+    if (itemId===props.initial.originItemId && applied.value.period===props.initial.period &&
+        applied.value.asOf===props.initial.asOf && (item.versionId!==props.initial.originVersionId ||
+        item.datasetId!==(props.initial.originDatasetId || props.initial.datasetId))) {
+      error.value='来源表项已变更，请重新检索当期版本。'
+      cancelBaseline()
+      return
+    }
     selected.value = item
     await nextTick()
     preview.value?.focus({ preventScroll: true })
@@ -423,7 +436,7 @@ async function sendFeedback() {
 }
 onMounted(() => {
   if (props.mode === 'home') void loadIssues(0)
-  else void load(0, props.initial.itemId)
+  else void load(props.initial.resumeOffset || 0, props.initial.itemId)
 })
 onBeforeUnmount(() => { ++epoch; ++ticketsEpoch })
 </script>

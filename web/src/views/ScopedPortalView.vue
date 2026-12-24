@@ -33,7 +33,7 @@
         </div>
       </header>
       <ReportWorkspace :key="navId" :mode="page" :initial="request" @navigate="navigate"
-        @asset="(id,context)=>navigate('assets',{...context,assetId:id})" @unavailable="forget"/>
+        @remember="rememberReport" @asset="(id,context)=>navigate('assets',{...context,assetId:id})" @unavailable="forget"/>
     </div>
   </AppShell>
 </template>
@@ -77,8 +77,15 @@ const newKey=()=>crypto.getRandomValues(new Uint32Array(3)).join('-')
 function rememberList(context:NavigationRequest){
   views.set(navId.value,{...context})
 }
+function rememberReport(context:NavigationRequest){
+  rememberList(context)
+  window.history.replaceState({...window.history.state,dcDetail:locators(context)},'')
+}
 function locators(v:NavigationRequest){
-  if(!v.assetId||!user.value?.id)return null
+  if(!user.value?.id)return null
+  if(v.itemId && v.period)return {owner:user.value.id,itemId:v.itemId,period:v.period,asOf:v.asOf,
+    originItemId:v.originItemId,originVersionId:v.originVersionId,originDatasetId:v.originDatasetId,datasetId:v.datasetId}
+  if(!v.assetId)return null
   return {owner:user.value.id,assetId:v.assetId,detailTab:v.detailTab,fieldId:v.fieldId,
     period:v.period,asOf:v.asOf,originItemId:v.originItemId,originVersionId:v.originVersionId,
     datasetId:v.datasetId,returnTo:v.returnTo}
@@ -105,8 +112,10 @@ function restoreView(){
   if(!state.dcNav)window.history.replaceState({...state,dcNav:key},'')
   navId.value=key
   const saved=state.dcDetail
-  const restore=(page.value==='assets'||page.value==='search')&&user.value?.id
-    &&saved?.owner===user.value.id&&typeof saved.assetId==='string'&&saved.assetId.length<=40
+  const restore=user.value?.id && saved?.owner===user.value.id && (
+    ((page.value==='assets'||page.value==='search') && typeof saved.assetId==='string' && saved.assetId.length<=40)
+    || (['reports','definitions','standards'].includes(page.value) && typeof saved.itemId==='string' && !!saved.period)
+  )
   request.value=views.get(key) || (restore?{...saved}:{})
   document.title=(request.value.assetId?'数据集详情':sections[page.value].label)+' · DataControl'
 }
