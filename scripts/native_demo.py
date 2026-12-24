@@ -26,7 +26,7 @@ PORTS = (5173, 5174)
 ORIGIN = f"http://{HOST}:{PORTS[0]}"
 EDITION = "2026.12.24-2"
 ROLES = {5173: ("reader", "basic", "analyst", "external"),
-         5174: ("author", "reviewer", "publisher", "manager")}
+         5174: ("author", "reviewer", "publisher", "manager", "successor", "supervisor")}
 
 
 def isolate():
@@ -137,8 +137,12 @@ def prepare(home, refresh=False):
         command.upgrade(config, "head")
         from backend.app.db.session import SessionLocal
         from backend.app.demo_detail import enrich
+        from backend.app.demo_directory import upgrade_accounts
+        from backend.app.core.security import hash_password
         with SessionLocal.begin() as db:
             enrich(db)
+            upgrade_accounts(db, hash_password(sample["password"]))
+            sample["initial"]["users"] += 2
         save(folder / "sample.json", sample)
         print("已升级样本副本，原目录保留在", source, flush=True)
     elif fresh:

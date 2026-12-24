@@ -37,7 +37,7 @@ def test_seed_counts_match_database_and_refuses_existing_data(demo):
     assert run(factory)["status"] == "ok"
     for model, key, expected in (
         (Dataset, "datasets", 204), (Column, "fields", 2098), (TableLineage, "lineage", 86),
-        (User, "users", 8), (ScopedKnowledgeRule, "rules", 16),
+        (User, "users", 10), (ScopedKnowledgeRule, "rules", 16),
     ):
         assert db.scalar(select(func.count()).select_from(model)) == info[key] == expected
     assert db.scalar(select(AuthSession)) is None

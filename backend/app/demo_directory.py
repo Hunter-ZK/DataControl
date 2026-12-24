@@ -162,7 +162,25 @@ ACCOUNTS = (
     ("analyst", "技术部查询员", "a2", ("BASIC",)),
     ("external", "乙单位查询员", "b1", ("BASIC",)),
     ("manager", "甲单位管理员", "a", ("UNIT_ADMIN",)),
+    ("successor", "接替编制员", "a1", ("BASIC", "AUTHOR")),
+    ("supervisor", "口径核定人", "a1", ("BASIC", "PUBLISHER")),
 )
+
+
+def upgrade_accounts(db, password_hash):
+    """Add only the two synthetic successors to the independent upgrade copy."""
+    for name, label, department, roles in ACCOUNTS[8:]:
+        if db.scalar(select(User.id).where(User.username == name)):
+            raise RuntimeError("演练账号重名，已停止升级，旧样本保持原状。")
+        person = User(username=name, role="SCOPED", display_name=label, status="ENABLED", password_hash=password_hash)
+        db.add(person)
+        db.flush()
+        db.add(Membership(user_id=person.id, tenant_id=department[0]))
+        db.flush()
+        for role in roles:
+            db.add(RoleBinding(id=f"{name}-{role}", user_id=person.id, tenant_id=department[0],
+                               role_code=role, department_id=department))
+        db.flush()
 
 
 def _accounts(db, password_hash):

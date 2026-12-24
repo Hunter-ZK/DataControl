@@ -33,7 +33,8 @@ p{font-size:14px;color:#586c87;margin:0}
 <button data-role="analyst">其他部门</button><button data-role="external">其他机构</button></nav>
 <h2>管理中心</h2>
 <nav><button data-role="author">编制员</button><button data-role="reviewer">审核员</button>
-<button data-role="publisher">发布员</button><button data-role="manager">机构管理员</button></nav>
+<button data-role="publisher">发布员</button><button data-role="manager">机构管理员</button>
+<button data-role="successor">接替编制员</button><button data-role="supervisor">口径核定人</button></nav>
 </main>
 <script>
 const [key,role='reader']=location.hash.slice(1).split('/')
@@ -59,7 +60,7 @@ if(switcher){
   document.querySelectorAll('button[data-role]').forEach(btn=>{
     btn.onclick=()=>{
       const selected=btn.dataset.role
-      const port=['author','reviewer','publisher','manager'].includes(selected)?5174:5173
+      const port=['author','reviewer','publisher','manager','successor','supervisor'].includes(selected)?5174:5173
       window.open('http://127.0.0.1:'+port+'/__demo#/'+selected,'_blank','noopener,noreferrer')
     }
   })
