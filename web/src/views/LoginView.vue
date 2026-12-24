@@ -2,7 +2,7 @@
   <div class="login-page">
     <div class="login-shell">
       <section class="login-brand"><span class="brand-mark">D</span><div><span class="dc-eyebrow">DATA ASSET PORTAL</span><h1>DataControl</h1><p>统一的数据资产服务入口。搜索、理解、追踪并安全使用数据资产。</p></div></section>
-      <section class="login-card dc-card"><span class="dc-eyebrow">SIGN IN</span><h2>登录数据资产服务平台</h2><p>仅供验证使用。请使用管理员分配的账号登录。</p><el-form label-position="top" @submit.prevent="submit"><el-form-item label="用户名"><el-input v-model="username" autocomplete="username"/></el-form-item><el-form-item label="密码"><el-input v-model="password" type="password" show-password autocomplete="current-password" @keyup.enter="submit"/></el-form-item><el-button type="primary" class="submit" :loading="loading" @click="submit">登录</el-button></el-form></section>
+      <section class="login-card dc-card"><span class="dc-eyebrow">SIGN IN</span><h2>登录数据资产服务平台</h2><p>请使用管理员分配的工作账号登录。</p><el-form label-position="top" @submit.prevent="submit"><el-form-item label="用户名"><el-input v-model="username" autocomplete="username"/></el-form-item><el-form-item label="密码"><el-input v-model="password" type="password" show-password autocomplete="current-password" @keyup.enter="submit"/></el-form-item><el-button type="primary" class="submit" :loading="loading" @click="submit">登录</el-button></el-form></section>
     </div>
   </div>
 </template>

@@ -1,14 +1,14 @@
 <template>
   <div class="workspace">
-    <section class="dc-card filters">
+    <section v-if="mode !== 'home'" class="dc-card filters">
       <form class="criteria" @submit.prevent="search()">
         <label>统计日期<input type="date" v-model="period" required></label>
         <label class="query">查找表项<input type="search" v-model="q" placeholder="表项、报表、制度或字段" maxlength="128"></label>
-        <label v-if="mode !== 'home'">报送专题<input v-model="topic" placeholder="全部专题" maxlength="128"></label>
+        <label >报送专题<input v-model="topic" placeholder="全部专题" maxlength="128"></label>
         <el-button type="primary" native-type="submit" :loading="loading">查询表项</el-button>
         <el-button @click="reset">重置</el-button>
       </form>
-      <div class="options" v-if="mode !== 'home'">
+      <div class="options">
         <label><input type="checkbox" :checked="historical" @change="toggleHistory"> 按当时已知的资料回看</label>
         <label v-if="historical">记录截止时间 <input type="datetime-local" v-model="recorded"></label>
         <el-button link type="primary" @click="recentMonth(0)">上月末</el-button>
@@ -24,8 +24,8 @@
       <span>可更改统计日期或选择另一份报表。</span>
       <el-button link @click="cancelBaseline">取消基准</el-button>
     </div>
-    <div class="grid" :class="{ split: mode === 'home' || selected }">
-      <section class="dc-card results" ref="results" tabindex="-1" v-loading="loading">
+    <div class="grid" :class="{ split: !!selected }">
+      <section v-if="mode !== 'home'" class="dc-card results" ref="results" tabindex="-1" v-loading="loading">
         <header>
           <h2>{{ sectionTitle }}</h2>
           <small v-if="page">{{ applied.period }} · {{ page.total }} 项</small>
@@ -37,7 +37,7 @@
             <thead><tr>
               <th>{{ mode === 'standards' ? '绑定字段' : '表项与版本' }}</th>
               <th>{{ mode === 'definitions' ? '制度条款' : mode === 'standards' ? '标准与码表' : '报表位置' }}</th>
-              <th v-if="!selected && mode !== 'home'">口径与单位</th>
+              <th v-if="!selected">口径与单位</th>
               <th>操作</th>
             </tr></thead>
             <tbody>
@@ -46,12 +46,11 @@
                   <strong>{{ mode === 'standards' ? item.columnName : item.name }}</strong>
                   <small>{{ item.reportCode }} · {{ item.itemCode }} · v{{ item.version }}</small>
                   <small v-if="item.matchReason">匹配依据　{{ item.matchReason }}</small>
-                  <small v-if="mode === 'home' && item.publishedAt">发布于 {{ new Date(item.publishedAt).toLocaleDateString('zh-CN') }}</small>
                 </td>
                 <td v-if="mode === 'definitions'">{{ item.sourceTitle }}<small class="clamp">{{ item.sourceClause }}</small></td>
                 <td v-else-if="mode === 'standards'">{{ item.standardNo || '未绑定标准' }}<small>{{ item.codeTableNo || '未绑定码表' }}</small></td>
                 <td v-else>{{ item.reportName }}<small>{{ item.position }} · 表样 {{ item.formVersion }}</small></td>
-                <td v-if="!selected && mode !== 'home'">{{ item.geography }}<small>{{ item.grain }} · {{ item.unit }}</small></td>
+                <td v-if="!selected">{{ item.geography }}<small>{{ item.grain }} · {{ item.unit }}</small></td>
                 <td><button type="button" class="inspect" :aria-label="'查看 ' + item.reportCode + ' · ' + item.itemCode"
                   :aria-pressed="selected?.versionId === item.versionId" @click="inspect(item, $event)">查看</button></td>
               </tr>
@@ -352,8 +351,8 @@ async function sendFeedback() {
   }
 }
 onMounted(() => {
-  void load(0, props.initial.itemId)
   if (props.mode === 'home') void loadIssues(0)
+  else void load(0, props.initial.itemId)
 })
 onBeforeUnmount(() => { ++epoch; ++ticketsEpoch })
 </script>

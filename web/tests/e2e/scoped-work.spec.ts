@@ -50,7 +50,7 @@ test('choose a table, clarify fields, review a draft, clear it on revocation', a
     }
     return route.fulfill({status:404})
   })
-  await page.goto('/scoped')
+  await page.goto('/scoped/assets')
   const click = (name:string) => page.getByRole('button',{name,exact:true}).click()
   await click('Data Agent')
   await page.getByLabel('任务名称').fill(job.question)

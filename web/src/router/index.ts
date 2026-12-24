@@ -24,7 +24,7 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/login', name: 'login', component: LoginView },
-    { path: '/scoped', name: 'scoped', component: ScopedPortalView, meta: {title:'部门授权资产'} },
+    { path: '/scoped/:section?', name: 'scoped', component: ScopedPortalView, meta: {title:'部门授权资产'} },
     {
       path: '/', component: AppShell, children: [
         { path: '', name: 'home', component: HomeView, meta: { title: '首页' } },

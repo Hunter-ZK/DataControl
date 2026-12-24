@@ -33,7 +33,7 @@ async function setup(page: Page) {
     })
     return route.fulfill({ status:404 })
   })
-  await page.goto('/scoped')
+  await page.goto('/scoped/assets')
   const click = (name:string) => page.getByRole('button',{name,exact:true}).click()
   await click('报送专题')
   return {click,requests,revoke:() => {revoke=true} }

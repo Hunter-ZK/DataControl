@@ -1,13 +1,25 @@
 <template>
   <div class="shell" :class="{ 'is-collapsed': navCollapsed }">
     <aside class="sidebar">
-      <RouterLink class="brand" to="/">
+      <RouterLink class="brand" :to="portal ? '/scoped' : '/'">
         <span class="brand-mark"><Layers3 :size="21" :stroke-width="2.2"/></span>
         <span class="brand-copy"><b>DataControl</b><small>数据资产与智能工作台</small></span>
       </RouterLink>
 
       <button class="collapse-nav" :aria-label="navCollapsed ? '展开侧边栏' : '折叠侧边栏'" :title="navCollapsed ? '展开导航' : '收起导航'" @click="navCollapsed=!navCollapsed"><PanelLeftClose :size="16"/></button>
-      <nav class="nav" aria-label="主导航">
+      <nav v-if="portal" class="nav" aria-label="主导航">
+        <div v-for="group in groups" :key="group.title" class="nav-group">
+          <div class="nav-section">{{group.title}}</div>
+          <button v-for="entry in group.items" :key="entry.key" type="button" class="nav-item"
+            :title="entry.label" :aria-label="entry.label" :aria-current="portal===entry.key?'page':undefined"
+            :class="{'router-link-exact-active': portal===entry.key}" @click="navigate(entry.key)">
+            <AssetIcon v-if="'type' in entry" :type="entry.type" :size="21" mode="inline"/>
+            <component v-else :is="entry.icon" :size="21" :stroke-width="1.9"/>
+            <span>{{ entry.label }}</span>
+          </button>
+        </div>
+      </nav>
+      <nav v-else class="nav" aria-label="主导航">
         <div v-for="group in navGroups" :key="group.title" class="nav-group">
           <div class="nav-section">{{ group.title }}</div>
           <RouterLink v-for="item in group.items" :key="item.to" :to="item.to"
@@ -21,7 +33,7 @@
 
       <div class="sidebar-foot">
         <span class="status-dot" :class="{offline:serviceAvailable===false}" />
-        <div><b>{{serviceAvailable===false?'服务异常':'本地数据服务'}}</b>
+        <div><b>{{serviceAvailable===false?'服务异常':portal?'资产服务在线':'本地数据服务'}}</b>
           <small>{{serviceAvailable===false?'请检查服务日志':'DataControl'}}</small></div>
       </div>
     </aside>
@@ -30,42 +42,58 @@
       <header class="topbar">
         <div class="top-left">
           <button class="icon-button mobile-menu" aria-label="展开导航" @click="mobileNavOpen=true"><Menu :size="18"/></button>
-          <button v-if="route.name !== 'home'" class="icon-button" @click="router.back()"><ArrowLeft :size="18" /></button>
+          <button v-if="portal ? portal !== 'home' : route.name !== 'home'" class="icon-button" aria-label="返回" @click="back"><ArrowLeft :size="18" /></button>
           <AssetIcon :type="breadcrumbType" :size="17" mode="inline"/>
-          <span class="crumb">{{ route.meta.title || '工作台' }}</span>
+          <span class="crumb">{{ portal ? sections[portal].label : route.meta.title || '工作台' }}</span>
         </div>
         <button class="command" aria-label="打开全局资产搜索" @click="commandOpen=true">
           <Search :size="17" /><span>搜索数据集、字段、指标、标准…</span><kbd>{{ isMac ? '⌘ K' : 'Ctrl K' }}</kbd>
         </button>
         <div class="top-actions">
-          <RouterLink to="/agent" class="soft-action"><Sparkles :size="17" />智能问数</RouterLink>
-          <a class="icon-button help-link" title="使用说明" aria-label="使用说明" href="https://github.com/Hunter-ZK/DataControl/blob/main/README.md" target="_blank" rel="noopener noreferrer"><CircleHelp :size="17"/></a>
+          <button v-if="portal" class="soft-action" @click="navigate('agent')"><Sparkles :size="17" />智能问数</button>
+          <RouterLink v-else to="/agent" class="soft-action"><Sparkles :size="17" />智能问数</RouterLink>
+          <button v-if="portal" class="icon-button help-link" title="使用说明" aria-label="使用说明" @click="help=true"><CircleHelp :size="17"/></button>
+          <a v-else class="icon-button help-link" title="使用说明" aria-label="使用说明" href="https://github.com/Hunter-ZK/DataControl/blob/main/README.md" target="_blank" rel="noopener noreferrer"><CircleHelp :size="17"/></a>
           <el-dropdown>
-            <button class="avatar user-trigger" aria-label="用户菜单">{{userInitial}}</button>
+            <button class="avatar user-trigger" aria-label="用户菜单">{{initial || userInitial}}</button>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item @click="router.push('/profile')">个人中心</el-dropdown-item>
+                <el-dropdown-item @click="portal ? navigate('profile') : router.push('/profile')">个人中心</el-dropdown-item>
+                <el-dropdown-item v-if="portal && desktop" @click="switchAccount">切换身份</el-dropdown-item>
                 <el-dropdown-item @click="logout">退出登录</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
         </div>
       </header>
-      <main><RouterView /></main>
-      <AssetAgentDrawer/>
+      <main ref="main"><slot><RouterView /></slot></main>
+      <AssetAgentDrawer v-if="!portal"/>
     </div>
     <el-drawer v-model="mobileNavOpen" title="DataControl 导航" direction="ltr" size="min(300px,85vw)">
-      <div class="mobile-links">
+      <div v-if="portal" class="mobile-links">
+        <button v-for="entry in groups.flatMap(g=>g.items)" :key="entry.key" class="nav-item" @click="navigate(entry.key)">
+          <component :is="entry.icon" :size="18"/>{{entry.label}}
+        </button>
+      </div>
+      <div v-else class="mobile-links">
         <RouterLink v-for="item in mobileLinks" :key="item.to" :to="item.to" @click="mobileNavOpen=false">
           <AssetIcon v-if="'assetType' in item && item.assetType" :type="String(item.assetType)" :size="18" mode="inline"/>
           <component :is="item.icon" v-else :size="18"/>{{item.label}}
         </RouterLink>
       </div>
     </el-drawer>
+    <el-dialog v-if="portal" v-model="help" title="使用说明" width="min(520px,94vw)">
+      <div class="help-rows">
+        <p><b>找表与字段</b>按 {{ isMac ? '⌘ K' : 'Ctrl K' }} 搜索中文名称或物理字段名。打开资产可查看字段、直接血缘和业务规则。</p>
+        <p><b>查报送口径</b>选择统计日期，打开一个表项并设为比较基准，再核对其他表项或另一统计期。</p>
+        <p><b>核对取数依据</b>在表项详情中选择“交给 Data Agent”，继续核对映射或准备取数草案。</p>
+        <p v-if="desktop"><b>当前使用合成数据</b>在头像菜单中切换工作身份。数据仅保存在本机，取数草案不会执行。</p>
+      </div>
+    </el-dialog>
     <el-dialog v-model="commandOpen" title="快速查找数据资产" width="min(620px,95vw)" class="command-dialog">
       <el-input v-model="commandQuery" autofocus placeholder="数据集、指标、字段或标准名称"
         @input="loadCommandSuggestions" @keydown.enter="openCommandSearch"/>
-      <div v-if="availableAssetCommands.length" class="command-asset-actions">
+      <div v-if="!portal && availableAssetCommands.length" class="command-asset-actions">
         <div class="command-asset-heading">当前资产 · {{ activeAssetOperations?.label }}</div>
         <button v-for="item in availableAssetCommands" :key="item.id" @click="runAssetOperation(item.id)">
           <Sparkles v-if="item.group==='问 Agent'" :size="15"/>
@@ -83,15 +111,33 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { activeAssetOperations } from '@/composables/assetOperations'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, BarChart3, BookOpenCheck, Boxes, CircleGauge, CircleHelp, Database, FileText, Hash, Layers3, Menu, PanelLeftClose, Search, Sparkles, UserRound } from 'lucide-vue-next'
-import { assetApi, authApi, type SearchSuggestion } from '@/api/client'
+import { assetApi, authApi, http, type ScopedDataset, type SearchSuggestion } from '@/api/client'
 import AssetIcon from '@/components/AssetIcon.vue'
 import AssetAgentDrawer from '@/components/AssetAgentDrawer.vue'
 
+import { reportApi, today } from '@/api/scopedReports'
+import { groups, sections, type NavigationRequest, type Section } from '@/api/portalNavigation'
+
+const props=defineProps<{portal?:Section; initial?:string; desktop?: boolean}>()
+const emit=defineEmits<{navigate:[page:Section, request?:NavigationRequest]}>()
+const main=ref<HTMLElement>()
+const help=ref(false)
+function back(){
+  if(props.portal && !String(window.history.state?.back||'').startsWith('/scoped')) navigate('home')
+  else router.back()
+}
+function navigate(page: Section, request:NavigationRequest={}){
+  mobileNavOpen.value=false
+  commandOpen.value=false
+  emit('navigate',page,request)
+}
+function switchAccount(){window.location.assign('/__demo/roles')}
 const router = useRouter()
+const route = useRoute()
 const mobileNavOpen=ref(false)
 const navCollapsed=ref(false)
 const isMac=typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
@@ -115,6 +161,32 @@ function runAssetOperation(id:string) {
 }
 const serviceAvailable=ref<boolean|null>(null)
 let commandEpoch=0
+let lookupTimer:ReturnType<typeof setTimeout>|undefined
+watch(commandOpen, open=>{
+  if(!open && props.portal){
+    ++commandEpoch
+    clearTimeout(lookupTimer)
+    commandSuggestions.value=[]
+    commandQuery.value=''
+  }
+})
+watch(()=>route.fullPath,()=>{
+  if(props.portal){main.value?.scrollTo(0,0);window.scrollTo(0,0)}
+})
+async function scopedSuggestions(q:string,epoch:number){
+  const [data,items] = await Promise.allSettled([
+    http.get<{data:ScopedDataset[]}>('/scoped/datasets',{params:{q,limit:5}}),
+    reportApi.items({q,period:today()},0,3),
+  ])
+  if(epoch!==commandEpoch)return
+  const tables = data.status==='fulfilled' ? data.value.data.data.map(t=>({
+    assetId:t.assetId,assetType:'TABLE',title:t.bizName,technicalName:t.tableName
+  })) : []
+  const reports = items.status==='fulfilled' ? items.value.data.map(t=>({
+    assetId:t.itemId,assetType:'METRIC',title:t.name,technicalName:t.reportCode+' · '+t.itemCode
+  })) : []
+  commandSuggestions.value=[...tables,...reports]
+}
 const userInitial=computed(()=>{
   try {const u=JSON.parse(localStorage.getItem('datacontrol_user')||'{}') as {displayName?:string;username?:string};
     return (u.displayName||u.username||'U').slice(0,1).toUpperCase()}catch{return 'U'}
@@ -122,11 +194,22 @@ const userInitial=computed(()=>{
 async function loadCommandSuggestions(){
   const q=commandQuery.value.trim(),epoch=++commandEpoch
   if(!q){commandSuggestions.value=[];return}
+  if(props.portal){
+    clearTimeout(lookupTimer)
+    commandSuggestions.value=[]
+    if(q.length<=128)lookupTimer=setTimeout(()=>void scopedSuggestions(q,epoch),180)
+    return
+  }
   try{const rows=await assetApi.suggest(q,7);if(epoch===commandEpoch)commandSuggestions.value=rows}
   catch{if(epoch===commandEpoch)commandSuggestions.value=[]}
 }
 function chooseCommand(item:SearchSuggestion){
   commandOpen.value=false
+  if(props.portal){
+    if(item.assetType==='TABLE')navigate('assets',{assetId:item.assetId})
+    else navigate('reports',{itemId:item.assetId,period:today()})
+    return
+  }
   const code=item.technicalName||item.assetId
   const names:Record<string,string>={TABLE:'dataset',COLUMN:'field',METRIC:'metric',CODE_TABLE:'codeTable',STANDARD:'standard',WORD_ROOT:'wordRoot',STAT_SYSTEM:'statSystem'}
   const key:Record<string,string>={TABLE:'id',COLUMN:'id',METRIC:'code',CODE_TABLE:'no',STANDARD:'no',WORD_ROOT:'root',STAT_SYSTEM:'code'}
@@ -134,10 +217,11 @@ function chooseCommand(item:SearchSuggestion){
   if(!name){router.push({name:'search',query:{q:code}});return}
   router.push({name,params:{[key[item.assetType]]:item.assetType==='TABLE'||item.assetType==='COLUMN'?item.assetId:code}})
 }
-function openCommandSearch(){commandOpen.value=false;router.push({name:'search',query:{q:commandQuery.value.trim()}})}
+function openCommandSearch(){
+  if(props.portal)return navigate('search',{q:commandQuery.value.trim().slice(0,128)})
+  commandOpen.value=false;router.push({name:'search',query:{q:commandQuery.value.trim()}})}
 async function logout(){try{await authApi.logout()}catch{window.alert('服务端退出未确认，请检查连接后重试。');return}localStorage.removeItem('datacontrol_token');localStorage.removeItem('datacontrol_user');router.push({name:'login'})}
 
-const route = useRoute()
 const primary = [
   { to: '/', label: '首页', icon: CircleGauge },
   { to: '/catalog', label: '资产目录', icon: Database, assetType: 'TABLE' },
@@ -175,7 +259,7 @@ onMounted(async() => {
   window.addEventListener('keydown', shortcut)
   try { const response=await fetch('/health');serviceAvailable.value=response.ok } catch {serviceAvailable.value=false}
 })
-onBeforeUnmount(() => window.removeEventListener('keydown', shortcut))
+onBeforeUnmount(() => {clearTimeout(lookupTimer); window.removeEventListener('keydown', shortcut)})
 </script>
 
 <style scoped>
@@ -261,4 +345,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', shortcut))
 .sidebar-foot{background:rgba(240,246,255,.67);border-radius:10px}
 
 .nav{overflow-y:auto;scrollbar-width:thin;scrollbar-color:#d0dff4 transparent;min-height:0}.sidebar{min-height:0}.mobile-links a{font-size:14px}.command-results button{font-size:14px}.command-results code{font-size:12px}
+button.nav-item{background:none;border:none;cursor:pointer;width:100%;text-align:left}
+button.nav-item:hover{background:#eaf3ff}
+button.nav-item.router-link-exact-active{background:linear-gradient(95deg,#e7f1ff,#f1f7ff)}
+button.soft-action{cursor:pointer}
+.help-rows b{display:block;margin-bottom:3px;color:var(--dc-text)}
+.help-rows p{margin:0 0 16px;line-height:1.7;color:var(--dc-text-2)}
 </style>

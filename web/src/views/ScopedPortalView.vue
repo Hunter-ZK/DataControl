@@ -1,326 +1,119 @@
 <template>
-  <main class="dc-container dc-page">
-    <header class="dc-page-head">
-      <div>
-        <span class="dc-eyebrow">DATA ASSET PORTAL</span>
-        <h1 class="dc-title">{{ mustChange ? '修改初始密码' : current.title }}</h1>
-        <p v-if="!mustChange" class="dc-subtitle">{{ current.hint }}</p>
+  <div v-if="!user" class="opening" role="status">正在进入 DataControl…</div>
+  <div v-else-if="user.mustChangePassword" class="dc-container dc-page">
+    <h1 class="dc-title">修改初始密码</h1>
+    <AccountPasswordForm @changed="changed"/>
+  </div>
+  <AppShell v-else :portal="page" :initial="(user.displayName || user.username || 'U').slice(0,1)"
+    :desktop="desktop" @navigate="navigate">
+    <template v-if="page==='home'">
+      <ScopedHome @navigate="navigate"/>
+      <div class="dc-container follow-up">
+        <ReportWorkspace mode="home" :initial="{}" @navigate="navigate"/>
       </div>
-      <el-button @click="logout">退出登录</el-button>
-    </header>
-    <AccountPasswordForm v-if="mustChange" @changed="changed"/>
-    <template v-else-if="ready">
-      <nav class="portal-nav" aria-label="数据资产工作台">
-        <button v-for="entry in navigation" :key="entry.id" :aria-current="active === entry.id ? 'page' : undefined"
-          @click="go(entry.id)">
-          <component :is="entry.icon" :size="17" aria-hidden="true"/>{{ entry.label }}
-        </button>
-      </nav>
-      <el-alert v-if="error" :title="error" type="error" :closable="false"/>
-      <template v-if="active === 'assets'">
-        <div ref="resultsPanel" class="dc-card content" tabindex="-1" aria-label="授权检索结果">
-          <details>
-            <summary>我的有效权限</summary>
-            <p>标记为“尚未开放”的能力暂不可使用。</p>
-            <el-table :data="grants">
-              <el-table-column prop="departmentId" label="部门 ID"/>
-              <el-table-column prop="permission" label="权限"/>
-              <el-table-column label="运行状态">
-                <template #default="{row}">{{row.implemented?'已开放':'尚未开放'}}</template>
-              </el-table-column>
-            </el-table>
-          </details>
-          <el-input v-model="q" placeholder="检索表名、字段名或中文名称" :maxlength="128" clearable
-            @keyup.enter="search" @clear="search">
-            <template #append><el-button @click="search">检索</el-button></template>
-          </el-input>
-          <p v-if="!busy && total !== undefined" aria-live="polite">
-            {{ applied ? '“' + applied + '”匹配' : '当前范围共有' }} {{ total }} 张授权表
-            <span v-if="applied"> · 每张表最多预览 3 个匹配字段</span>
-          </p>
-          <el-table :data="rows" max-height="48vh" v-loading="busy" :empty-text="busy ? '正在检索' : error ? '结果不可用' : '当前范围内未找到匹配项'"
-            @row-click="selectRow">
-            <el-table-column label="业务名称">
-              <template #default="{ row }">
-                <el-button link type="primary" @click.stop="selectRow(row)">{{row.bizName || row.tableName}}</el-button>
-              </template>
-            </el-table-column>
-            <el-table-column prop="tableName" label="表名"/>
-            <el-table-column prop="layerCode" label="分层" width="85"/>
-            <el-table-column v-if="applied" label="匹配依据" min-width="170">
-              <template #default="{row}">
-                <span v-if="row.matchReason === 'table' || row.matchReason === 'both'">表名或业务名称</span>
-                <div v-for="field in row.matchedFields" :key="field.assetId">
-                  <code>{{field.columnName}}</code><span v-if="field.cnName"> · {{field.cnName}}</span>
-                </div>
-              </template>
-            </el-table-column>
-          </el-table>
-          <span v-if="rows.length" class="range">第 {{ offset + 1 }}–{{ offset + rows.length }} 张</span>
-          <el-button :disabled="busy || offset === 0" @click="load(Math.max(0,offset-50))">上一页</el-button>
-          <el-button :disabled="busy || nextOffset === null" @click="nextOffset !== null && load(nextOffset)">下一页</el-button>
-        </div>
-        <p v-if="opening" role="status">正在读取资产详情</p>
-        <section v-if="detail" class="dc-card content">
-          <header class="detail-title">
-            <h2 ref="detailTitle" tabindex="-1">{{detail.bizName}}</h2>
-            <el-button @click="backToResults">返回检索结果</el-button>
-          </header>
-          <p>{{detail.tableName}}</p>
-          <p>{{detail.description}}</p>
-          <el-button type="primary" plain @click="go('reports', { datasetId: detail.assetId })">查看受影响的报送表项</el-button>
-          <el-table :data="detail.columns">
-            <el-table-column prop="columnName" label="字段"/>
-            <el-table-column prop="cnName" label="中文名称"/>
-            <el-table-column prop="dataType" label="类型"/>
-            <el-table-column prop="description" label="描述"/>
-          </el-table>
-          <h3>直接关联表（仅授权范围）</h3>
-          <p>最多展示 50 条直接血缘，排除跨越未授权资产的路径。</p>
-          <p v-if="sectionState.lineage === 'loading'" role="status">正在读取关联表</p>
-          <p v-else-if="sectionState.lineage === 'error'" role="alert">
-            关联表加载失败 <el-button @click="loadSection('lineage')">重试关联表</el-button>
-          </p>
-          <el-table v-else :data="lineage" empty-text="暂无可见直接关联">
-            <el-table-column prop="sourceName" label="来源表"/>
-            <el-table-column prop="targetName" label="目标表"/>
-            <el-table-column prop="evidence" label="证据状态"/>
-          </el-table>
-          <h3>已发布业务规则</h3>
-          <p>最多展示 50 条当前发布规则，未发布版本不可见。</p>
-          <p v-if="sectionState.rules === 'loading'" role="status">正在读取规则</p>
-          <p v-else-if="sectionState.rules === 'error'" role="alert">
-            业务规则加载失败 <el-button @click="loadSection('rules')">重试业务规则</el-button>
-          </p>
-          <el-empty v-else-if="!published.length" description="暂无已发布规则"/>
-          <details v-else v-for="rule in published" :key="rule.code">
-            <summary>{{rule.name}} · v{{rule.version}}</summary>
-            <p class="rule-body">{{rule.content}}</p>
-          </details>
-        </section>
-      </template>
-      <template v-else-if="active === 'agent'">
-        <AgentPanel v-if="AgentPanel" :item-id="request.itemId" :as-of="request.period" />
-        <p v-else class="dc-card content" role="status">当前环境未部署 Data Agent。仍可在报送专题中核对口径与来源。</p>
-      </template>
-      <ReportWorkspace v-else :key="workspaceKey" :mode="active" :initial="request"
-        @navigate="go" @asset="showAsset" @unavailable="resetContext" />
     </template>
-    <p v-else role="status">正在确认当前账号的部门授权…</p>
-  </main>
+    <ScopedCatalog v-else-if="page==='assets' || page==='search'" :key="navId" :mode="page"
+      :initial-query="request.q" :initial-asset="request.assetId" :initial-catalog="request.catalog"
+      @asset="rememberAsset" @navigate="navigate" @unavailable="forget"/>
+    <template v-else-if="page==='agent'">
+      <AgentPanel v-if="AgentPanel" :key="navId" :item-id="request.itemId" :as-of="request.period"
+        :run-id="request.runId" :dataset-id="request.datasetId" :initial-query="request.q"/>
+      <div v-else class="dc-page dc-container"><p class="dc-empty">当前环境尚未开放智能问数。</p></div>
+    </template>
+    <OverviewView v-else-if="page==='overview'" scoped-portal @catalog="code=>navigate('assets',{catalog:code})"/>
+    <ScopedProfile v-else-if="page==='profile'" :user="user" :desktop="desktop"/>
+    <div v-else class="dc-page dc-container reference">
+      <header class="dc-page-head">
+        <div>
+          <span class="dc-eyebrow">{{ reference[page].section }}</span>
+          <h1 class="dc-title">{{ sections[page].label }}</h1>
+          <p class="dc-subtitle">{{ reference[page].hint }}</p>
+        </div>
+        <button class="guide" @click="navigate('agent',{q:request.q})"><Sparkles :size="16"/>智能指引<ArrowUpRight :size="16"/></button>
+      </header>
+      <ReportWorkspace :key="navId" :mode="page" :initial="request" @navigate="navigate"
+        @asset="id=>navigate('assets',{assetId:id})" @unavailable="forget"/>
+    </div>
+  </AppShell>
 </template>
+
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, reactive, ref, type Component } from 'vue'
-import { useRouter } from 'vue-router'
-import { isAxiosError } from 'axios'
-import { authApi, scopedAssetApi, type ScopedDataset, type ScopedDatasetDetail, type ScopedLineage,
-  scopedKnowledgeApi, type ScopedPublishedRule } from '@/api/client'
+import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, watch, type Component } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ArrowUpRight, Sparkles } from 'lucide-vue-next'
+import { authApi } from '@/api/client'
+import { sections, type Section, type NavigationRequest } from '@/api/portalNavigation'
+import AppShell from '@/layouts/AppShell.vue'
 import AccountPasswordForm from '@/components/AccountPasswordForm.vue'
+import ScopedHome from '@/components/ScopedHome.vue'
 
-import { BookOpen, Bot, Database, Files, House, ListChecks } from 'lucide-vue-next'
-import type { WorkspaceRequest } from '@/api/scopedReports'
-
-const ReportWorkspace = defineAsyncComponent(() => import('@/components/reports/ReportWorkspace.vue'))
+const OverviewView = defineAsyncComponent(()=>import('./OverviewView.vue'))
+const ScopedCatalog = defineAsyncComponent(()=>import('@/components/ScopedCatalog.vue'))
+const ScopedProfile = defineAsyncComponent(()=>import('@/components/ScopedProfile.vue'))
+const ReportWorkspace = defineAsyncComponent(()=>import('@/components/reports/ReportWorkspace.vue'))
 const agentModule = Object.values(import.meta.glob<{default: Component}>('../components/ScopedAgentPanel.vue'))[0]
 const AgentPanel = agentModule ? defineAsyncComponent(agentModule) : undefined
-const navigation = [
-  { id: 'home', label: '首页', icon: House, title: '报送工作台', hint: '跟进本期已发布的表项和我提交的纠错工单。' },
-  { id: 'reports', label: '报送专题', icon: Files, title: '报送专题', hint: '选择统计期，定位报表行列，核对口径与制度依据。' },
-  { id: 'assets', label: '资产目录', icon: Database, title: '部门授权数据资产', hint: '按表名、字段名或中文名称查找已授权的数据集。' },
-  { id: 'definitions', label: '指标与制度', icon: BookOpen, title: '指标与制度', hint: '按指标名称或制度条款查找已发布的业务定义，支持跨期、跨表核对。' },
-  { id: 'standards', label: '数据标准', icon: ListChecks, title: '数据标准', hint: '查看已发布报送表项采用的字段、单位、粒度和处理规则。' },
-  { id: 'agent', label: 'Data Agent', icon: Bot, title: 'Data Agent', hint: '依据当前授权和已发布的元数据提供指引。' },
-] as const
-type Page = typeof navigation[number]['id']
-const ready = ref(false)
-const active = ref<Page>('assets')
-const current = computed(() => navigation.find(entry => entry.id === active.value)!)
-const request = ref<WorkspaceRequest>({})
-const workspaceKey = ref(0)
-const router = useRouter()
-const resultsPanel = ref<HTMLElement>()
-const detailTitle = ref<HTMLElement>()
-function backToResults() {
-  resultsPanel.value?.focus({ preventScroll: true })
-  resultsPanel.value?.scrollIntoView({ block: 'start' })
+const reference = {
+  reports:{section:'REPORT DIRECTORY',hint:'按统计日期查看报送表项，核对来源字段与历史版本。'},
+  definitions:{section:'METRICS & POLICIES',hint:'对照指标定义、业务口径与适用的制度条款。'},
+  standards:{section:'DATA STANDARDS',hint:'从报送字段查看标准、码表、计量单位与处理规则。'},
 }
-const q = ref(''), applied = ref(''), offset = ref(0), nextOffset = ref<number | null>(null)
-const total = ref<number>(), rows = ref<ScopedDataset[]>([]), detail = ref<ScopedDatasetDetail | null>(null)
-const busy = ref(false), opening = ref(false), error = ref(''), mustChange = ref(false)
-const grants = ref<{departmentId:string|null;permission:string;implemented:boolean}[]>([])
-const lineage = ref<ScopedLineage[]>([]), published = ref<ScopedPublishedRule[]>([])
-type Section = 'lineage' | 'rules'
-const sectionState = reactive<Record<Section, 'loading' | 'error' | 'ready'>>({ lineage: 'loading', rules: 'loading' })
-let requestId = 0, detailRequestId = 0
-
-function clearDetail() {
-  ++detailRequestId
-  opening.value = false
-  detail.value = null
-  lineage.value = []
-  published.value = []
+const router=useRouter(), route=useRoute()
+const user=ref<{id:number;displayName?:string; username?:string;mustChangePassword:boolean}>()
+const desktop = document.querySelector('meta[name="dc-desktop"]') !== null
+const page = computed<Section>(()=>{
+  const key=String(route.params.section || '')
+  return Object.prototype.hasOwnProperty.call(sections,key) ? key as Section : 'home'
+})
+// Only the navigation key is placed in history. Do not put questions or evidence in URLs.
+const views = new Map<number, NavigationRequest>()
+const request=ref<NavigationRequest>({})
+let serial=0
+const navId=ref(0)
+function forget(){
+  views.clear()
+  request.value={}
 }
-
-function clearPage() {
-  clearDetail()
-  rows.value = []
-  total.value = undefined
-  nextOffset.value = null
+function rememberAsset(assetId:string) {
+  if(navId.value)views.set(navId.value,{...request.value,assetId})
 }
-
-function resetContext() {
-  request.value = {}
-  ++requestId
-  clearPage()
-  grants.value = []
-  offset.value = 0
-  busy.value = false
+async function navigate(next:Section, context:NavigationRequest={}){
+  const id=++serial
+  views.set(id,{...context})
+  if(views.size>64)views.delete(views.keys().next().value!)
+  await router.push({name:'scoped',params:{section:next==='home'?'':next},state:{dcNav:id},force:true})
 }
-
-async function go(page: Page, context: WorkspaceRequest = {}) {
-  resetContext()
-  active.value = page
-  request.value = context
-  workspaceKey.value++
-  error.value = ''
-  if (page === 'assets') {
-    const id = ++requestId
-    busy.value = true
-    try {
-      const access = await scopedAssetApi.permissions()
-      if (id !== requestId) return
-      grants.value = access.grants
-      await load(0)
-    } catch (cause) {
-      if (id === requestId) {
-        busy.value = false
-        if (!unavailable(cause)) error.value = '无法确认访问权限，请重新打开资产目录。'
-      }
-    }
-  }
-}
-
-async function showAsset(assetId: string) {
-  q.value = applied.value = ''
-  const key = workspaceKey.value+1
-  await go('assets')
-  if (workspaceKey.value === key && active.value === 'assets' && !error.value) await selectRow({ assetId })
-}
-
-function unavailable(cause: unknown) {
-  if (!isAxiosError(cause) || ![401, 403, 404, 410].includes(cause.response?.status ?? 0)) return false
-  resetContext()
-  error.value = '访问权限或资产状态已变化，请刷新页面确认当前授权。'
-  return true
-}
-
-async function load(start: number) {
-  const id = ++requestId
-  clearPage()
-  busy.value = true
-  error.value = ''
-  offset.value = start
-  try {
-    const result = await scopedAssetApi.list(applied.value, start)
-    if (id !== requestId) return
-    rows.value = result.rows
-    total.value = result.total
-    nextOffset.value = result.nextOffset
-  } catch (cause) {
-    if (id === requestId && !unavailable(cause)) error.value = '检索失败，请重新检索。'
-  } finally {
-    if (id === requestId) busy.value = false
-  }
-}
-
-function search() {
-  applied.value = q.value.trim()
-  void load(0)
-}
-
-async function loadSection(section: Section) {
-  const id = detailRequestId
-  const assetId = detail.value?.assetId
-  if (!assetId) return
-  sectionState[section] = 'loading'
-  try {
-    if (section === 'lineage') {
-      const edges = await scopedAssetApi.lineage(assetId)
-      if (id !== detailRequestId) return
-      lineage.value = edges
-    } else {
-      const rules = await scopedKnowledgeApi.published(assetId)
-      if (id !== detailRequestId) return
-      published.value = rules
-    }
-    sectionState[section] = 'ready'
-  } catch (cause) {
-    if (id === detailRequestId && !unavailable(cause)) sectionState[section] = 'error'
-  }
-}
-
-async function selectRow(row: Pick<ScopedDataset, 'assetId'>) {
-  clearDetail()
-  const id = detailRequestId
-  opening.value = true
-  error.value = ''
-  try {
-    const asset = await scopedAssetApi.detail(row.assetId)
-    if (id !== detailRequestId) return
-    detail.value = asset
-    void loadSection('lineage')
-    void loadSection('rules')
-    await nextTick()
-    if (id === detailRequestId) {
-      detailTitle.value?.focus({ preventScroll: true })
-      detailTitle.value?.scrollIntoView({ block: 'start' })
-    }
-  } catch (cause) {
-    if (id === detailRequestId && !unavailable(cause)) error.value = '详情读取失败，请重新选择该表。'
-  } finally {
-    if (id === detailRequestId) opening.value = false
-  }
-}
-
-function changed() {
-  ++requestId
-  clearPage()
-  grants.value = []
+watch(router.currentRoute, to=>{
+  if(to.name!=='scoped')return
+  const key=window.history.state?.dcNav
+  navId.value=Number(key)||0
+  request.value=views.get(key) || {}
+  document.title=sections[page.value].label+' · DataControl'
+},{immediate:true})
+function changed(){
+  forget()
   localStorage.removeItem('datacontrol_token')
   localStorage.removeItem('datacontrol_user')
   void router.replace('/login')
 }
-
-async function logout() {
-  try { await authApi.logout(); changed() }
-  catch { error.value = '退出未确认，请检查连接' }
+function onAccountChange(e:StorageEvent){
+  if(e.key==='datacontrol_user' || e.key===null) {
+    user.value=undefined
+    forget()
+    location.reload()
+  }
 }
-
-onMounted(async () => {
-  try {
-    const user = await authApi.me()
-    mustChange.value = !!user.mustChangePassword
-    ready.value = true
-    if (!mustChange.value) {
-      await go('assets')
-    }
-  } catch { void router.replace('/login') }
+onMounted(async()=>{
+  window.addEventListener('storage',onAccountChange)
+  try { user.value=await authApi.me() }
+  catch { void router.replace('/login') }
 })
+onBeforeUnmount(()=>window.removeEventListener('storage',onAccountChange))
 </script>
 <style scoped>
-.portal-nav { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; border-bottom: 1px solid var(--dc-border-strong) }
-.portal-nav button { display: flex; align-items: center; gap: 7px; border: 0; color: var(--dc-text-2); background: transparent;
-  padding: 12px 18px; border-bottom: 3px solid transparent; cursor: pointer; font: inherit; font-weight: 600 }
-.portal-nav button:hover, .portal-nav button[aria-current] { color: var(--dc-primary-strong); background: #ffffffa6; border-radius: 8px 8px 0 0 }
-.portal-nav button[aria-current] { border-bottom-color: var(--dc-primary) }
-@media (max-width: 720px) { .portal-nav button { padding: 8px 9px; font-size: 14px } }
-
-.content { padding: 20px; margin: 16px 0; overflow-wrap: anywhere }
-.content .el-table { margin: 15px 0 }
-.content .el-input { margin-top: 14px }
-.rule-body { white-space: pre-wrap }
-.detail-title { display: flex; justify-content: space-between; align-items: center; gap: 16px }
-.detail-title h2 { margin: 0; scroll-margin-top: 32px }
-.range { margin-right: 18px; color: var(--dc-text-2) }
-.content .el-button.is-link { white-space: normal; text-align: left; line-height: 1.6 }
+.opening{min-height:75vh;display:grid;place-items:center;color:var(--dc-text-2)}
+.follow-up{padding-bottom:36px}
+.guide{background:#fff;border:1px solid var(--dc-border);color:var(--dc-primary-strong);display:flex;align-items:center;gap:7px;border-radius:10px;padding:10px 14px;white-space:nowrap;cursor:pointer;font-weight:650}
+.guide:hover{background:var(--dc-primary-soft)}
+.reference :deep(.dc-card){border-radius:16px}
 </style>
