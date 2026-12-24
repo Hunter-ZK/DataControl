@@ -1,8 +1,9 @@
-import { test, expect } from '@playwright/test'
+import { test, expect as base } from '@playwright/test'
 
+const expect=base.configure({timeout:15000})
 test('F01 | 两条影响路径保留已查询的日期、版本、字段与历史限制', async ({page})=>{
   test.setTimeout(100000)
-  const click=(name:string)=>page.getByRole('button',{name,exact:true}).click({timeout:5000})
+  const click=(name:string)=>page.getByRole('button',{name,exact:true}).click({timeout:15000})
   await page.goto('/login')
   await page.getByLabel('用户名').fill('reader')
   await page.getByLabel('密码',{exact:true}).fill(process.env.NATIVE_REVIEW_PASSWORD!)

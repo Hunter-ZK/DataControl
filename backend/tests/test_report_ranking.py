@@ -45,3 +45,14 @@ def test_approved_alias_only_enters_search_on_publication(directory):  # noqa: F
     hit = _get(clients["reader"], path, **query)["data"][0]
     assert hit["itemCode"] == "OTHER" and "批准别名" in hit["matchReason"]
     assert _get(clients["reader"], path, period=NOV, q="M01/OTHER")["total"] == 1
+
+
+def test_citation_requires_current_grant_and_resolves_original_period(directory):  # noqa: F811
+    clients, ids = directory
+    reader = clients["reader"]
+    old = _get(reader, PORTAL + "/items/" + ids["monthly"], period="2026-09-30")["data"]
+    url = PORTAL + "/citations/" + old["versionId"]
+    assert _get(reader, url, period="2026-09-30")["data"]["sameVersion"]
+    updated = _get(reader, url, period=NOV)["data"]
+    assert not updated["sameVersion"] and updated["current"]["version"] == 2
+    assert clients["other"].get(url, params={"period": NOV}).status_code == 404

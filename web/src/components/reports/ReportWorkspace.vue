@@ -16,6 +16,15 @@
         <span v-if="!historical">采用当前已发布且适用于统计日的版本</span>
         <el-button v-if="datasetId" link type="primary" @click="datasetId=''; search()">取消来源表筛选</el-button>
       </div>
+      <p class="note" v-if="applied.datasetId">影响范围仅含当前授权部门内直接引用此表的生效表项。未登记下游和外部副本不在范围内。</p>
+      <details v-if="mode==='reports' && !applied.asOf" class="recheck">
+        <summary>核对已有引用</summary>
+        <p>粘贴原引用，按其中的统计日和版本编号重新查证。已复制到外部的文字无法远程撤销。</p>
+        <el-input v-model="citation" @input="clearVerification" maxlength="6000" placeholder="粘贴带有统计日和版本编号的引用" clearable/>
+        <el-button :disabled="!citation.trim()" @click="recheck">核对当前版本</el-button>
+        <p role="status">{{verification}}</p>
+        <el-button link type="primary" v-if="verified" @click="emit('navigate','reports',verified)">查看当前适用条款</el-button>
+      </details>
     </section>
     <el-alert v-if="error" type="error" :title="error" :closable="false"/>
     <div v-if="baseline" class="baseline dc-toolbar">
@@ -45,6 +54,8 @@
                 <td>
                   <strong>{{ mode === 'standards' ? item.columnName : item.name }}</strong>
                   <small>{{ item.reportCode }} · {{ item.itemCode }} · v{{ item.version }}</small>
+                  <small>{{item.reportName}} · {{item.position}} · {{item.geography}}</small>
+                  <small>{{item.validFrom}} 起{{item.validTo?' 至 '+item.validTo+' 前':''}} <b v-if="item.underReview">· 争议核定中</b></small>
                   <small v-if="item.matchReason">匹配依据　{{ item.matchReason }}</small>
                 </td>
                 <td v-if="mode === 'definitions'">{{ item.sourceTitle }}<small class="clamp">{{ item.sourceClause }}</small></td>
@@ -69,10 +80,20 @@
         <p v-else-if="!tickets.data.length" class="dc-empty">暂无工单。发现差异时，可在表项详情中提交纠错。</p>
         <article v-for="ticket in tickets?.data" :key="ticket.id">
           <header><strong>{{ ticket.name }} · {{ ticket.period }}</strong>
-            <el-tag :type="ticket.status === 'OPEN' ? 'warning' : 'success'">{{ ticket.status === 'OPEN' ? '待处理' : '已解决' }}</el-tag>
+            <el-tag :type="ticket.status === 'OPEN' ? 'warning' : 'success'">{{ ticket.stage ? stages[ticket.stage] : ticket.status==='OPEN'?'待处理':'已解决' }}</el-tag>
           </header>
           <p>{{ ticket.reason }}</p>
-          <p v-if="ticket.resolution">处理说明　{{ ticket.resolution }}</p>
+          <p v-if="ticket.resolution && !ticket.events?.length">处理说明　{{ ticket.resolution }}</p>
+          <section v-for="event in ticket.events" :key="event.revision" class="outcome">
+            <b>{{stages[event.action]}}</b> · {{new Date(event.recordedAt).toLocaleString('zh-CN')}}
+            <p>{{event.note}}</p><p v-if="event.clause">依据　{{event.clause}}</p>
+            <p v-if="event.review">复核意见　{{event.review}}</p><p v-if="event.dueDate">处理期限　{{event.dueDate}}</p>
+          </section>
+          <details v-if="ticket.status==='RESOLVED'" class="recheck">
+            <summary>对处理结果提出异议</summary>
+            <el-input v-model="objections[ticket.id]" maxlength="2000" placeholder="说明仍有疑问的地方，至少 5 个字"/>
+            <el-button @click="object(ticket)" :disabled="sending || (objections[ticket.id]||'').trim().length<5">提交异议</el-button>
+          </details>
           <el-button link type="primary" @click="emit('navigate','reports',{ itemId: ticket.itemId, period: ticket.period })">复核当期口径</el-button>
         </article>
         <footer v-if="tickets && (ticketOffset || tickets.nextOffset != null)">
@@ -90,13 +111,13 @@
         <div class="dc-toolbar">
           <el-button :disabled="acting" @click="pin">{{ baseline ? '更换比较基准' : '设为比较基准' }}</el-button>
           <el-button v-if="baseline" type="primary" :disabled="acting || same" @click="compare">比较口径</el-button>
-          <el-button v-if="!applied.asOf" :disabled="acting || !selected.citation" @click="cite">核验并复制引用</el-button>
+          <el-button v-if="!applied.asOf" :disabled="acting || !selected.citation || selected.underReview" @click="cite">核验并复制引用</el-button>
           <el-button v-if="!applied.asOf" :disabled="acting" @click="feedback = !feedback">提交纠错</el-button>
         </div>
         <div class="dc-toolbar">
           <el-button link type="primary" @click="emit('asset', selected.datasetId, sourceContext(selected))">查看来源表</el-button>
           <el-button link type="primary" @click="emit('navigate','reports',sourceContext(selected))">查看影响</el-button>
-          <el-button link type="primary" v-if="!applied.asOf" @click="emit('navigate','agent',{ itemId: selected.itemId, period: applied.period })">交给 Data Agent</el-button>
+          <el-button link type="primary" v-if="!applied.asOf && access.available" @click="emit('navigate','agent',{ itemId: selected.itemId, period: applied.period })">交给 Data Agent</el-button>
         </div>
         <p v-if="notice" role="status" class="notice">{{ notice }}</p>
         <textarea v-if="copyText" aria-label="已核验引用" readonly :value="copyText" @focus="selectText"></textarea>
@@ -119,6 +140,36 @@ import { reportApi as api, isUnavailable, isConflict, reportError, today,
 import ReportFacts from './ReportFacts.vue'
 import ReportComparison from './ReportComparison.vue'
 
+import { useCapabilities } from '@/api/portalCapabilities'
+const {access}=useCapabilities()
+const stages={OPEN:'待处理',ESCALATED:'已转主管核定',OBJECTED:'异议复核中',EXPLAINED:'已说明，无需修订',CORRECTED:'已发布更正'}
+const objections=ref<Record<string,string>>({}),sending=ref(false)
+const citation=ref(''),verification=ref(''),verified=ref<WorkspaceRequest>()
+let verificationSeq=0
+function clearVerification(){++verificationSeq;verification.value='';verified.value=undefined}
+async function recheck(){
+  clearVerification()
+  const seq=verificationSeq
+  const day=citation.value.match(/统计日\s*(\d{4}-\d{2}-\d{2})/)?.[1]
+  const key=citation.value.match(/版本\s+([\da-f-]{36})\s*$/i)?.[1]
+  if(!key||!day){verification.value='未识别到完整统计日和版本编号，请重新复制。';return}
+  try{
+    const result=await api.recheck(key,day)
+    if(seq!==verificationSeq)return
+    const row=result.current
+    verification.value=day+' · '+row.reportCode+' · '+row.position+' · '+(row.underReview?'正在核定':(result.sameVersion?(citation.value.trim()===row.citation?'与当前引用一致':'版本相同，文字有差异，请核对原文'):'已变更为 v'+row.version))
+    verified.value={period:day,itemId:row.itemId}
+  }catch(cause){if(seq===verificationSeq){if(isUnavailable(cause))failed(cause);verification.value='引用不可用，请重新检索并核实授权。'}}
+}
+async function object(ticket:Issue){
+  if(sending.value)return
+  sending.value=true
+  try{
+    await api.object(ticket.id,ticket.revision,objections.value[ticket.id].trim())
+    delete objections.value[ticket.id]
+    await loadIssues(ticketOffset.value)
+  }catch(cause){failed(cause)}finally{sending.value=false}
+}
 const props = defineProps<{ mode: 'home' | 'reports' | 'definitions' | 'standards'; initial: WorkspaceRequest }>()
 const emit = defineEmits<{
   navigate: [page: 'reports' | 'agent', context: WorkspaceRequest]
@@ -151,6 +202,7 @@ let returnTo: HTMLElement | null = null
 
 function cancelBaseline() { baseline.value = undefined; comparison.value = null }
 function clearDetail() {
+  clearVerification()
   selected.value = null
   comparison.value = null
   acting.value = feedback.value = false
@@ -330,7 +382,7 @@ async function cite() {
   try {
     const latest = await api.detail(item.itemId, applied.value.period)
     if (id !== epoch) return
-    if (latest.versionId !== item.versionId || !latest.citation) {
+    if (latest.versionId !== item.versionId || latest.underReview || !latest.citation) {
       clearDetail()
       cancelBaseline()
       error.value = '口径已变化或缺少引用，请重新检索。'
@@ -374,6 +426,9 @@ onMounted(() => {
 onBeforeUnmount(() => { ++epoch; ++ticketsEpoch })
 </script>
 <style scoped>
+.recheck,.note,.outcome{margin-top:12px;font-size:13px;color:var(--dc-text-2);line-height:1.7}
+.recheck summary{color:var(--dc-primary-strong);cursor:pointer}.recheck .el-input{max-width:540px;margin:10px 10px 8px 0}
+.outcome{background:#f4f8ff;padding:10px 14px;border-radius:8px}
 .workspace { display: grid; gap: 16px; overflow-wrap: anywhere }
 .dc-card { padding: 20px; min-width: 0 }
 .criteria { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px }

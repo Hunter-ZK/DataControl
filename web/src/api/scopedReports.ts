@@ -56,7 +56,10 @@ export interface AdminReport extends Report {
   changes: Record<string, [unknown, unknown]>
 }
 
+export type TicketStage='OPEN'|'ESCALATED'|'OBJECTED'|'EXPLAINED'|'CORRECTED'
 export interface Issue {
+  stage?:TicketStage
+  events?:{revision:number;action:TicketStage;note:string;clause?:string;review?:string;dueDate?:string;recordedAt:string}[]
   id: string
   itemId: string
   versionId: string
@@ -96,6 +99,10 @@ const portal = '/scoped/reports'
 const admin = '/admin/organization/reports'
 const versionPath = (id: string) => admin + '/versions/' + encodeURIComponent(id)
 export const reportApi = {
+  object:async(id:string,revision:number,reason:string)=>
+    (await http.post<Envelope<Issue>>(portal+'/issues/'+encodeURIComponent(id)+'/object',{revision,reason})).data.data,
+  recheck:async(id:string,period:string)=>
+    (await http.get<Envelope<{current:Report;sameVersion:boolean}>>(portal+'/citations/'+encodeURIComponent(id),{params:{period}})).data.data,
   items: async (filters: Lookup, offset = 0, limit = 30) =>
     (await http.get<ReportPage<Report>>(portal + '/items', { params: { ...filters, offset, limit } })).data,
   detail: async (itemId: string, period: string, asOf?: string) =>

@@ -6,6 +6,7 @@
   </div>
   <AppShell v-else :portal="page" :initial="(user.displayName || user.username || 'U').slice(0,1)"
     :desktop="desktop" @navigate="navigate">
+    <el-alert v-if="notice" :title="notice" type="info" @close="notice=''"/>
     <template v-if="page==='home'">
       <ScopedHome @navigate="navigate"/>
       <div class="dc-container follow-up">
@@ -21,7 +22,7 @@
       <div v-else class="dc-page dc-container"><p class="dc-empty">当前环境尚未开放智能问数。</p></div>
     </template>
     <OverviewView v-else-if="page==='overview'" scoped-portal @catalog="code=>navigate('assets',{catalog:code})"/>
-    <ScopedProfile v-else-if="page==='profile'" :user="user" :desktop="desktop"/>
+    <ScopedProfile v-else-if="page==='profile'" @open="id=>navigate('assets',{assetId:id})" :user="user" :desktop="desktop"/>
     <div v-else class="dc-page dc-container reference">
       <header class="dc-page-head">
         <div>
@@ -29,7 +30,7 @@
           <h1 class="dc-title">{{ sections[page].label }}</h1>
           <p class="dc-subtitle">{{ reference[page].hint }}</p>
         </div>
-        <button class="guide" @click="navigate('agent',{q:request.q})"><Sparkles :size="16"/>智能指引<ArrowUpRight :size="16"/></button>
+        <button v-if="access.available && !request.asOf" class="guide" @click="navigate('agent',{q:request.q})"><Sparkles :size="16"/>智能指引<ArrowUpRight :size="16"/></button>
       </header>
       <ReportWorkspace :key="navId" :mode="page" :initial="request" @navigate="navigate"
         @asset="(id,context)=>navigate('assets',{...context,assetId:id})" @unavailable="forget"/>
@@ -41,6 +42,7 @@
 import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowUpRight, Sparkles } from 'lucide-vue-next'
+import { provideCapabilities } from '@/api/portalCapabilities'
 import { authApi } from '@/api/client'
 import { sections, type Section, type NavigationRequest } from '@/api/portalNavigation'
 import AppShell from '@/layouts/AppShell.vue'
@@ -58,6 +60,8 @@ const reference = {
   definitions:{section:'METRICS & POLICIES',hint:'对照指标定义、业务口径与适用的制度条款。'},
   standards:{section:'DATA STANDARDS',hint:'从报送字段查看标准、码表、计量单位与处理规则。'},
 }
+const {access,refresh}=provideCapabilities()
+const notice=ref('')
 const router=useRouter(), route=useRoute()
 const user=ref<{id:number;displayName?:string; username?:string;mustChangePassword:boolean}>()
 const desktop = document.querySelector('meta[name="dc-desktop"]') !== null
@@ -78,6 +82,14 @@ function rememberAsset(assetId:string) {
   if(navId.value)views.set(navId.value,{...request.value,assetId})
 }
 async function navigate(next:Section, context:NavigationRequest={}){
+  notice.value=''
+  if(next==='agent'){
+    const enabled=await refresh()
+    if(context.asOf || !(enabled.available || (enabled.work && !context.itemId && !context.q))){
+      notice.value='当前账号的智能功能不可用，已保留当前查询。'
+      return
+    }
+  }
   const id=++serial
   views.set(id,{...context})
   if(views.size>64)views.delete(views.keys().next().value!)

@@ -139,7 +139,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useCapabilities } from '@/api/portalCapabilities'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowRight, ArrowUpRight, BookOpenCheck, ChartNoAxesCombined, Database, Files, Search, Sparkles, X } from 'lucide-vue-next'
 import { http, scopedAssetApi, type ScopedCatalogIndex, type ScopedDataset } from '@/api/client'
 import { reportApi, today, type Report, type ReportPage, type WorkspaceRequest } from '@/api/scopedReports'
@@ -154,7 +155,7 @@ function navigate(page:Page, request?:Request) { emit('navigate', page, request)
 
 const keyword = ref('')
 const overview = ref<ScopedCatalogIndex>()
-const agent = ref({ available: false, work: false })
+const {access:agent}=useCapabilities()
 const chats = ref<Chat[]>([])
 const period = today()
 const reports = ref<ReportPage<Report>>()
@@ -237,12 +238,12 @@ async function lookup(full:boolean) {
 }
 async function loadAgent() {
   try {
-    const {data} = await http.get<{data: {available:boolean; work:boolean}}>('/scoped/guidance/status')
-    if (!data?.data) return
-    agent.value = data.data
-    if (agent.value.available) chats.value = (await http.get<{data:Chat[]}>('/scoped/guidance')).data.data.slice(0,3)
+    if(!agent.value.available){chats.value=[];return}
+    const rows=(await http.get<{data:Chat[]}>('/scoped/guidance')).data.data
+    if (agent.value.available) chats.value=rows.slice(0,3)
   } catch { chats.value = [] }
 }
+watch(()=>agent.value.available,loadAgent)
 onMounted(() => {
   void scopedAssetApi.catalogs().then(r=>{overview.value = r}).catch(()=>{overview.value=undefined})
   void reportApi.items({period},0,8).then(page=>{reports.value = page}).catch(()=>{reportError.value=true})

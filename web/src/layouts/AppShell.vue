@@ -50,8 +50,8 @@
           <Search :size="17" /><span>搜索数据集、字段、指标、标准…</span><kbd>{{ isMac ? '⌘ K' : 'Ctrl K' }}</kbd>
         </button>
         <div class="top-actions">
-          <button v-if="portal" class="soft-action" @click="navigate('agent')"><Sparkles :size="17" />智能问数</button>
-          <RouterLink v-else to="/agent" class="soft-action"><Sparkles :size="17" />智能问数</RouterLink>
+          <button v-if="portal && access.available" class="soft-action" @click="navigate('agent')"><Sparkles :size="17" />智能问数</button>
+          <RouterLink v-else-if="!portal" to="/agent" class="soft-action"><Sparkles :size="17" />智能问数</RouterLink>
           <button v-if="portal" class="icon-button help-link" title="使用说明" aria-label="使用说明" @click="help=true"><CircleHelp :size="17"/></button>
           <a v-else class="icon-button help-link" title="使用说明" aria-label="使用说明" href="https://github.com/Hunter-ZK/DataControl/blob/main/README.md" target="_blank" rel="noopener noreferrer"><CircleHelp :size="17"/></a>
           <el-dropdown>
@@ -120,9 +120,12 @@ import AssetIcon from '@/components/AssetIcon.vue'
 import AssetAgentDrawer from '@/components/AssetAgentDrawer.vue'
 
 import { reportApi, today } from '@/api/scopedReports'
-import { groups, sections, type NavigationRequest, type Section } from '@/api/portalNavigation'
+import { useCapabilities } from '@/api/portalCapabilities'
+import { groups as allGroups, sections, type NavigationRequest, type Section } from '@/api/portalNavigation'
 
 const props=defineProps<{portal?:Section; initial?:string; desktop?: boolean}>()
+const {access}=useCapabilities()
+const groups=computed(()=>allGroups.map(g=>({...g,items:g.items.filter(i=>i.key!=='agent'||access.value.available||access.value.work)})))
 const emit=defineEmits<{navigate:[page:Section, request?:NavigationRequest]}>()
 const main=ref<HTMLElement>()
 const help=ref(false)

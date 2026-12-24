@@ -133,6 +133,21 @@ def detail(item_id: str, period: date, actor: Actor, db: DB, asOf: datetime | No
     return envelope(service.resolve(db, actor, item_id, period, asOf))
 
 
+@router.get("/citations/{version_id}")
+def recheck(version_id: str, period: date, actor: Actor, db: DB):
+    """The old text is never accepted or returned. Apply current grants before resolving again."""
+    item_id = db.scalar(select(Item.id).join(Version, Version.item_id == Item.id)
+                        .join(AssetScope, AssetScope.dataset_id == Version.dataset_id)
+                        .join(Dataset, Dataset.asset_id == Version.dataset_id)
+                        .where(service.readable(db, actor), service.owner(), Dataset.status == "ONLINE",
+                               Version.id == version_id, Version.published_at.is_not(None),
+                               Version.status.in_(("PUBLISHED", "SUPERSEDED")), Version.withdrawn_at.is_(None)))
+    if not item_id:
+        raise HTTPException(404, "请重新检索当期适用的授权表项")
+    current = service.resolve(db, actor, item_id, period)
+    return envelope({"current": current, "sameVersion": current["versionId"] == version_id})
+
+
 @router.post("/comparisons")
 def comparisons(body: Compare, actor: Actor, db: DB):
     return envelope(service.compare(db, actor, body.leftId, body.rightId, body.period, body.rightPeriod,
