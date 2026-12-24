@@ -21,7 +21,9 @@
   <span v-if="!c.standardNo && !c.codeTableNo">—</span>
 </div></td></tr></tbody></table></div></el-tab-pane>
           <el-tab-pane label="关系与血缘" name="relations"><slot v-if="scoped" name="relations" :open-field="openField"/><DatasetRelationPanel v-else :dataset-id="data.assetId" /></el-tab-pane>
-          <el-tab-pane label="常用 SQL" name="sql"><div v-if="sqlRows.length" class="sql-list"><article v-for="x in sqlRows" :key="x.sqlCode"><div><span class="dc-chip">{{x.dialect}}</span><h3>{{x.title}}</h3><p>{{x.question}}</p></div><pre>{{x.sqlText}}</pre></article></div><div v-else class="dc-empty">{{scoped?(readOnly?'历史查证仅供只读复核。':'没有可用模板，请检查字段名称、类型和完整性。'):'暂无常用 SQL。'}}</div></el-tab-pane>
+          <el-tab-pane label="常用 SQL" name="sql">
+          <ScopedSqlTemplates v-if="scoped" :row="scoped" :read-only="readOnly" :validate="validate"/>
+          <div v-else-if="sqlRows.length" class="sql-list"><article v-for="x in sqlRows" :key="x.sqlCode"><div><span class="dc-chip">{{x.dialect}}</span><h3>{{x.title}}</h3><p>{{x.question}}</p></div><pre>{{x.sqlText}}</pre></article></div><div v-else class="dc-empty">暂无常用 SQL。</div></el-tab-pane>
           <el-tab-pane label="变更记录" name="changes"><p v-if="scoped?.changesTruncated" class="dc-muted">当前列出最近 50 条变更。</p><div class="timeline" v-if="changes.length"><article v-for="x in changes" :key="x.id"><span>{{formatTime(x.changeDate)}}</span><div><b>{{x.changeType}}</b><p>{{x.content}}</p><small>{{x.changedBy||'系统'}}</small></div></article></div><div v-else class="dc-empty">暂无变更记录。</div></el-tab-pane>
           <el-tab-pane label="调度与运行" name="schedule"><div class="schedule-grid"><div><span>更新频率</span><b>{{data.updateFreq||'—'}}</b></div><div><span>调度计划</span><b>{{data.scheduleDesc||'—'}}</b></div><div><span>调度节点</span><code class="dc-tech">{{data.scheduleNode||'—'}}</code></div><div><span>最近数据更新时间</span><b>{{formatTime(data.dataUpdatedAt)}}</b></div></div></el-tab-pane>
         </el-tabs>
@@ -106,7 +108,7 @@ import DatasetRelationPanel from '@/components/DatasetRelationPanel.vue'
 import { activityApi, assetApi } from '@/api/client'
 import { useCapabilities } from '@/api/portalCapabilities'
 import ScopedTableAssistant from '@/components/ScopedTableAssistant.vue'
-import { createSelectDraft } from '@/utils/assetExport'
+import ScopedSqlTemplates from '@/components/ScopedSqlTemplates.vue'
 import type { ScopedDatasetDetail,ScopedColumn } from '@/api/client'
 const {access,refresh}=useCapabilities()
 const consulting=ref(false),askField=ref<ScopedColumn>()
@@ -121,7 +123,8 @@ function openField(id:string){
 }
 async function operation(op:string){
   const field=columnOpen.value?column.value:undefined
-  if(op==='naming')naming.value=true
+  if(op==='sql'&&!props.readOnly)tab.value='sql'
+  else if(op==='naming')naming.value=true
   else if(op==='lineage'){columnOpen.value=false;tab.value='relations'}
   else if(op==='parent')columnOpen.value=false
   else if(op==='sameName'&&field)emit('find',field.columnName)
@@ -191,11 +194,6 @@ watch(()=>route.params.id,async(value)=>{
     columnsLoaded.value=true
     tags.value=row.tags||[]
     changes.value=row.changes||[]
-    if(!props.readOnly){
-      try{
-        sqlRows.value=[{sqlCode:'projection',dialect:'SQL · 未执行',title:'全字段查询模板',question:'按本表已登记字段生成。请补充统计期和过滤条件，再交由人工复核。',sqlText:createSelectDraft(row.tableName,row.columns,true)}]
-      }catch{sqlRows.value=[]}
-    }
     if(props.initialField){tab.value='columns';openField(props.initialField)}
     return
   }

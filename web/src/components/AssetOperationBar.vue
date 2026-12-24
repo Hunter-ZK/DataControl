@@ -76,7 +76,7 @@ const label = computed(() => String(props.asset.bizName || props.asset.cnName ||
 const actions=computed(()=>allActions.value.filter(x=>{
   if(!props.scoped)return true
   if(props.readOnly && ['favorite','ask','explain','select','sql','dictionary','ddl'].includes(x.id))return false
-  if(x.id==='sql')return false
+  if(x.id==='sql')return props.kind==='TABLE'
   if(x.group==='问 Agent')return access.value.available
   return true
 }))
@@ -87,7 +87,7 @@ const allActions = computed<AssetOperation[]>(() => {
     case 'TABLE': return [...common,action('copy','复制表名','常用'),action('favorite','收藏','常用'),
       action('ddl','预览建表 DDL 草案','导出'),action('dictionary','导出字段字典 CSV','导出'),
       action('select','生成全字段查询模板','生成'),action('naming','检查本表字段命名','生成'),action('lineage','查看完整血缘','分析'),
-      action('explain','解释这张表','问 Agent'),action('sql','基于这张表生成 SQL','问 Agent')]
+      action('explain','解释这张表','问 Agent'),props.scoped?action('sql','按字段生成 SQL','生成'):action('sql','基于这张表生成 SQL','问 Agent')]
     case 'COLUMN': return [...common,action('copy','复制字段名','常用'),action('parent','查看所属数据集','常用'),
       action('lineage','查看字段血缘','分析'),action('sameName','搜索字段名','分析'),action('explain','解释这个字段','问 Agent')]
     case 'METRIC': return [...common,action('copy','复制指标编码','常用'),
@@ -165,7 +165,7 @@ async function execute(operation:string) {
   try {
     if(props.scoped){
       if(!actions.value.some(x=>x.id===operation)||!props.validate||!await props.validate())return
-      if(['ask','explain','lineage','naming','sameName','parent'].includes(operation)){
+      if(['ask','explain','lineage','naming','sameName','parent','sql'].includes(operation)){
         emit('operation',operation);return
       }
     }
