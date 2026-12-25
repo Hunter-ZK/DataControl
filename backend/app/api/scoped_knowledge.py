@@ -102,7 +102,7 @@ def context(actor: User = Depends(get_current_user), db: Session = Depends(get_d
     entries = set(policy.grants(db, actor.id))
     rows = db.scalars(select(Department).where(Department.tenant_id == member.tenant_id,
                                                Department.id.in_(departments)).order_by(Department.name))
-    return envelope({"userId": actor.id, "departments": [
+    return envelope({"userId": actor.id, "metricsEnabled": access_policy.metrics_enabled(), "departments": [
         {"id": d.id, "name": d.name, "actions": sorted(p.removeprefix("knowledge:") for p in policy.KNOWLEDGE_PERMISSIONS
                                                        if (d.id, p) in entries)} for d in rows]})
 

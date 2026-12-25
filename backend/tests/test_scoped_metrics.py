@@ -1,0 +1,132 @@
+# ruff: noqa: F811
+"""Exercise the browser API with separate portal/admin tickets on SQLite and PostgreSQL."""
+import pytest
+import backend.app.main  # noqa: F401 - register scoped models before fixture initialization.
+from backend.app.db.models import Dataset, Column
+from backend.tests.test_scoped_reports import directory, factory, NOV, SEP  # noqa: F401
+
+URL = "/api/v1/scoped/metrics"
+ADMIN = "/api/v1/admin/organization/metrics"
+
+
+@pytest.fixture
+def users(directory, factory):
+    with factory.begin() as db:
+        db.get(Dataset, "a1").layer_code = "ADS"
+    return directory[0]
+
+
+def spec(code="LOAN", **extra):
+    cell = dict(datasetId="a1", columnId="a1org", formCode="M01", itemCode="LOAN", position="B12",
+                formVersion="2026.1", frequency="MONTH", dimensions=["地区"], additiveDimensions=["地区"],
+                conditions="取本月最终批次，按报表编号和表项定位。")
+    return dict(code=code, name="地区贷款余额", kind="BASE", topic="金融统计", unit="万元",
+                definition="期末余额。", geography="机构所在地", timeBehavior="SNAPSHOT", validFrom="2026-01-01",
+                filters="期末有效贷款", nullPolicy="空值单列", aggregation="同一时点汇总",
+                sourceTitle="演练", sourceClause="第二条", results=[cell]) | extra
+
+
+def ok(response):
+    assert response.status_code == 200, response.text
+    return response.json()["data"]
+
+
+def create(users, body, previous=None):
+    return users["author_admin"].post(ADMIN, json={"departmentId": "a1", "spec": body, "baseVersionId": previous})
+
+
+def change(users, row, action, who):
+    return users[who + "_admin"].post(f"{ADMIN}/{row['versionId']}/actions", json=dict(
+        action=action, revision=row["revision"], note="测试意见，已经复核报表和指标定义。"))
+
+
+def publish(users, body, previous=None):
+    row = ok(create(users, body, previous))
+    for step, who in (("submit", "author"), ("approve", "review"), ("publish", "publish")):
+        row = ok(change(users, row, step, who))
+    return row
+
+
+def read(users, date=SEP, **params):
+    return ok(users["reader"].get(URL, params=dict(period=date, **params)))
+
+
+def test_lifecycle_and_reuse_checks(users, monkeypatch):
+    c = users["reader"]
+    assert ok(users["author_admin"].get(ADMIN + "/assets?departmentId=a1"))[0]["columns"]
+    assert users["hidden_admin"].get(ADMIN + "?departmentId=a1").status_code == 404
+    row = ok(create(users, spec()))
+    assert not read(users)
+    pending = ok(change(users, row, "submit", "author"))
+    assert change(users, row, "submit", "author").status_code == 409
+    assert change(users, pending, "approve", "author").status_code == 403
+    approved = ok(change(users, pending, "approve", "review"))
+    assert change(users, approved, "publish", "review").status_code == 403
+    assert not read(users)
+    published = ok(change(users, approved, "publish", "publish"))
+    assert published["version"] == 1
+    first, = read(users, q="m01", datasetId="a1")
+    assert first["references"][0]["position"] == "B12"
+    assert read(users, reportVersionId=first["references"][0]["versionId"]) == [first]
+    url = URL + "/" + first["id"]
+    for who in ("hidden", "other"):
+        assert not ok(users[who].get(URL, params={"period": SEP}))
+        assert users[who].get(url, params={"period": SEP}).status_code == 404
+    need = dict(versionId=first["versionId"], period=SEP, frequency="MONTH", unit="万元",
+                dimensions=["地区"], geography="机构所在地")
+    for earlier, outcome in (({}, "DIRECT"), ({"dimensions": []}, "AGGREGATE"), ({"unit": "元"}, "REJECT"),
+                             ({"frequency": "QUARTER"}, "REVIEW")):
+        assert ok(c.post(url + "/assess", json=need | earlier))[0]["decision"] == outcome
+    assert c.post(url + "/assess", json=need | {"period": NOV}).status_code == 409
+    assert read(users, NOV)[0]["underReview"]
+    assert c.post(url + "/assess", json=need | {"versionId": "expired"}).status_code == 409
+    monkeypatch.setenv("DATACONTROL_SCOPED_METRICS", "0")
+    assert c.get(URL, params={"period": SEP}).status_code == 404
+
+
+def test_oversight_reject_revise_and_drift(users, factory):
+    row = ok(create(users, spec()))
+    row = ok(change(users, row, "submit", "author"))
+    row = ok(change(users, row, "approve", "review"))
+    with factory.begin() as db:
+        db.get(Column, "a1org").data_type = "BIGINT"
+    assert change(users, row, "publish", "publish").status_code == 409
+    row = ok(change(users, row, "reject", "review"))
+    row = ok(users["author_admin"].put(ADMIN + "/" + row["versionId"],
+                                       json=dict(revision=row["revision"], spec=spec())))
+    assert row["status"] == "DRAFT" and row["reviewerId"] is None
+
+
+def test_validate_asset_and_cell(users):
+    for fields in ({"columnId": "b1org"}, {"datasetId": "a2"}, {"position": "D22"},
+                   {"itemCode": "INVALID"}, {"formVersion": "2026.2"}):
+        assert create(users, spec(results=[spec()["results"][0] | fields])).status_code == 409
+    assert create(users, spec(geography="客户所在地")).status_code == 409
+    assert create(users, spec(kind="DERIVED", dependencies=["OTHER"], formula="余额差")).status_code == 409
+    row = ok(create(users, spec()))
+    assert create(users, spec(), row["versionId"]).status_code == 409
+
+
+def test_graph_withdrawal_and_supersession(users):
+    source = publish(users, spec())
+    merged = publish(users, spec("CHANGE", results=[], kind="DERIVED", dependencies=["LOAN"], formula="期末减期初"))
+    assert read(users, q="CHANGE")[0]["inputs"][0]["code"] == "LOAN"
+    assert read(users, q="LOAN")[0]["dependents"][0]["id"] == merged["id"]
+    assert create(users, spec(kind="DERIVED", results=[], dependencies=["CHANGE"], formula="循环"),
+                  source["versionId"]).status_code == 409
+    new = publish(users, spec(validFrom="2026-11-01", results=[]), source["versionId"])
+    assert read(users, SEP, q="LOAN")[0]["version"] == 1
+    assert read(users, NOV, q="CHANGE")[0]["underReview"]
+    ok(change(users, new, "withdraw", "publish"))
+    assert not read(users, NOV, q="LOAN")
+    assert read(users, SEP, q="LOAN")[0]["version"] == 1
+
+
+def test_field_loss_masks_binding_search(users, factory):
+    publish(users, spec())
+    with factory.begin() as db:
+        db.get(Dataset, "a1").status = "OFFLINE"
+    item, = read(users)
+    assert item["underReview"] and not item["results"]
+    assert not read(users, datasetId="a1")
+    assert not read(users, q="same")

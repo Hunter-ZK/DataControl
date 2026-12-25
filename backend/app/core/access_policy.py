@@ -25,6 +25,11 @@ def scoped_pilot():
     return os.getenv("DATACONTROL_SCOPED_PILOT") == "1"
 
 
+def metrics_enabled():
+    default = "1" if ENV in {"development", "test"} else "0"
+    return scoped_pilot() and os.getenv("DATACONTROL_SCOPED_METRICS", default) == "1"
+
+
 def check_startup():
     if ENV == "staging":
         from backend.app.core.portal_runtime import validate

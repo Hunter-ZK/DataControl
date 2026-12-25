@@ -52,7 +52,7 @@ def _identity(db, user):
             "orgManage": org_manage, "knowledgeManage": knowledge_manage,
             "role": user.role, "tenantId": member.tenant_id if member else None,
             "mustChangePassword": bool(member and member.must_change_password),
-            "scopedPilot": access_policy.scoped_pilot()}
+            "scopedPilot": access_policy.scoped_pilot(), "metricsEnabled": access_policy.metrics_enabled()}
 
 
 def resolve_user(authorization, cookie, db, *, audience="portal"):
