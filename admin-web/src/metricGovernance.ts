@@ -11,7 +11,7 @@ export const actions = {
 }
 export type Action = keyof typeof actions
 export type Result = Omit<MetricResult, 'bizName' | 'columnName' | 'tableName'>
-export type Spec = Pick<Metric, 'code' | 'name' | 'topic' | 'kind' | 'definition' | 'unit' |
+export type Spec = Pick<Metric, 'code' | 'name' | 'systemCode' | 'topic' | 'kind' | 'definition' | 'unit' |
   'geography' | 'timeBehavior' | 'formula' | 'dependencies' | 'filters' | 'aggregation' |
   'nullPolicy' | 'sourceTitle' | 'sourceClause' | 'validFrom'> & { results: Result[] }
 export interface Version extends Omit<Spec, 'results'> {
@@ -33,14 +33,14 @@ export interface Asset {
   bizName: string
   columns: {columnId: string; columnName: string; cnName: string}[]
 }
-interface Page<T> { data: T[]; total: number }
+interface Page<T> { data: T[]; total: number; systems?: string[] }
 
 const path = '/admin/organization/metrics'
 const versionPath = (row: Version) => path + '/' + encodeURIComponent(row.versionId)
 export const limit = 50
 export const governance = {
-  list: async (departmentId: string, offset: number, signal: AbortSignal) =>
-    (await http.get<Page<Version>>(path, {params:{departmentId, offset, limit}, signal})).data,
+  list: async (departmentId: string, offset: number, signal: AbortSignal, filter:{q:string;systemCode:string;status:string}) =>
+    (await http.get<Page<Version>>(path, {params:{departmentId, offset, limit, ...filter}, signal})).data,
   assets: async (departmentId: string, q: string, offset: number, signal: AbortSignal) =>
     (await http.get<Page<Asset>>(path + '/assets', {params:{departmentId, q, offset, limit}, signal})).data,
   create: async (departmentId: string, spec: Spec, baseVersionId?: string) =>

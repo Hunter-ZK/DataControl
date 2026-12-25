@@ -46,6 +46,7 @@
             </button>
             <div v-if="submitted" class="see-more">
               <button class="link" @click="navigate('search',{ q: keyword.trim() })">完整资产检索 <ArrowUpRight :size="14"/></button>
+              <button v-if="metricsEnabled" class="link" @click="navigate('metrics',{q:keyword.trim(),period})">完整指标检索 <ArrowUpRight :size="14"/></button>
               <button class="link" @click="navigate('reports',{ q: keyword.trim(), period })">按统计日期查口径 <ArrowUpRight :size="14"/></button>
             </div>
           </section>
@@ -75,6 +76,24 @@
           <span class="cap-icon cap-violet"><Files :size="27"/></span>
           <span><b>报送专题</b><small>定位报表行列与适用版本</small></span><ArrowUpRight :size="19"/>
         </button>
+      </section>
+      <section v-if="metricsEnabled && discovery?.systems?.length" class="dc-card metric-start" aria-label="常用指标">
+        <div class="business-links">
+          <h3><ChartNoAxesCombined :size="17"/>指标体系</h3>
+          <div>
+            <button v-for="group in discovery.systems" :key="group.code"
+              @click="navigate('metrics',{period, metricSystem:group.code})">{{group.name}} <small>{{group.count}}</small></button>
+          </div>
+          <button class="link" @click="navigate('metrics',{period})">全部 {{discovery.total}} 项 <ArrowUpRight :size="14"/></button>
+        </div>
+        <div v-if="discovery.recent?.length || discovery.rankings?.length" class="business-links">
+          <h3>{{discovery.recent.length?'最近访问':'近 7 日热门'}}</h3>
+          <div>
+            <button v-for="item in (discovery.recent.length?discovery.recent:discovery.rankings).slice(0,4)" :key="item.id"
+              :title="item.code" @click="navigate('metrics',{period,metricId:item.id})">{{item.name}}</button>
+          </div>
+          <button class="link" @click="navigate('metrics',{period,metricView:'rankings'})">访问排名 <ArrowUpRight :size="14"/></button>
+        </div>
       </section>
       <div class="workspace-heading">
         <div><span class="dc-eyebrow">YOUR WORKSPACE</span><h2>继续你的工作</h2></div>
@@ -143,12 +162,15 @@ import { useCapabilities } from '@/api/portalCapabilities'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowRight, ArrowUpRight, BookOpenCheck, ChartNoAxesCombined, Database, Files, Search, Sparkles, X } from 'lucide-vue-next'
 import { http, scopedAssetApi, type ScopedCatalogIndex, type ScopedDataset } from '@/api/client'
-import { reportApi, today, type Report, type ReportPage, type WorkspaceRequest } from '@/api/scopedReports'
+import { reportApi, today, type Report, type ReportPage } from '@/api/scopedReports'
+import { metricApi, type MetricDiscovery } from '@/api/metricLibrary'
+import type { NavigationRequest as Request } from '@/api/portalNavigation'
 import AssetIcon from '@/components/AssetIcon.vue'
 
 const props=defineProps<{metricsEnabled?:boolean}>()
 type Page = 'metrics' | 'assets' | 'search' | 'reports' | 'agent' | 'definitions' | 'standards' | 'overview'
-type Request = WorkspaceRequest & { metricId?: string;  assetId?: string; runId?: string }
+const discovery=ref<MetricDiscovery>()
+const home=new AbortController()
 type Chat = { id:string; label:string; period:string }
 type Result = { id:string; name:string; meta:string; detail:string; type:'TABLE'|'METRIC'|'REPORT' }
 const emit = defineEmits<{ navigate: [page: Page, request?: Request] }>()
@@ -236,7 +258,7 @@ async function lookup(full:boolean) {
     metricMatches.value=indicators?.data.total
     const metrics=indicators?.data.data.map((row):Result=>({
       id:row.id, name:row.name, type:'METRIC', meta:'指标 · '+row.code,
-      detail:row.topic+' · '+row.geography+' · '+row.unit,
+      detail:[row.systemName,row.topic,row.geography,row.unit,row.matchReasons?.join('、')].filter(Boolean).join(' · '),
     })) || []
     results.value = [...metrics, ...tables, ...reportItems]
   } catch {
@@ -254,11 +276,14 @@ async function loadAgent() {
 }
 watch(()=>agent.value.available,loadAgent)
 onMounted(() => {
+  if(props.metricsEnabled)void metricApi.discovery(period,7,undefined,home.signal)
+    .then(data=>{if(!home.signal.aborted && data?.systems?.length)discovery.value=data})
+    .catch(()=>{discovery.value=undefined})
   void scopedAssetApi.catalogs().then(r=>{overview.value = r}).catch(()=>{overview.value=undefined})
   void reportApi.items({period},0,8).then(page=>{reports.value = page}).catch(()=>{reportError.value=true})
   void loadAgent()
 })
-onBeforeUnmount(clearResults)
+onBeforeUnmount(()=>{home.abort();clearResults()})
 </script>
 
 <style scoped src="../styles/atlas-home.css"></style>
@@ -293,4 +318,17 @@ onBeforeUnmount(clearResults)
 }
 @media(max-width:900px){.atlas-hero:after{display:none}}
 @media(max-width:480px){.hero-lead h1{font-size:24px}.hero-search input{font-size:15px}.hero-lead .dc-eyebrow{font-size:11px;letter-spacing:.08em}.search-mode button{padding:6px 7px}}
+</style>
+
+<style scoped>
+.metric-start{margin-top:16px;padding:10px 20px}
+.business-links{display:flex;align-items:center;gap:14px;padding:6px 0}
+.business-links+.business-links{border-top:1px solid var(--dc-border);padding-top:10px}
+.business-links h3{font-size:14px;display:flex;align-items:center;gap:7px;margin:0;min-width:88px}
+.business-links h3 svg{color:var(--dc-primary)}
+.business-links>div{display:flex;flex:1;align-items:center;gap:6px;flex-wrap:wrap}
+.business-links>div button{background:#f3f7fe;color:#426188;cursor:pointer;padding:6px 10px;border:none;border-radius:6px;font-size:13px;overflow-wrap:anywhere}
+.business-links>div button:hover{background:#e5efff;color:var(--dc-primary)}
+.business-links small{margin-left:4px;font-size:12px;font-variant-numeric:tabular-nums;color:#587799}
+@media(max-width:780px){.business-links{flex-wrap:wrap;gap:8px}.business-links>div{order:3;flex-basis:100%}.business-links .link{margin-left:auto}}
 </style>

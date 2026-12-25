@@ -2,7 +2,7 @@ import { http } from './client'
 
 export type MetricKind = 'BASE' | 'DERIVED' | 'COMPOSITE'
 export type MetricFrequency = 'DAY' | 'MONTH' | 'QUARTER' | 'YEAR'
-type TimeBehavior = 'SNAPSHOT' | 'FLOW' | 'RATIO' | 'AVERAGE'
+export type TimeBehavior = 'SNAPSHOT' | 'FLOW' | 'RATIO' | 'AVERAGE'
 export const metricKinds: Record<MetricKind, string> = {
   BASE: '基础指标', DERIVED: '派生指标', COMPOSITE: '复合指标',
 }
@@ -41,6 +41,10 @@ export interface MetricRef {
 }
 interface RelatedMetric { id: string; code: string; name: string }
 export interface Metric extends RelatedMetric {
+  systemCode?: string
+  systemName?: string
+  departmentName?: string
+  matchReasons?: string[]
   versionId: string
   version: number
   topic: string
@@ -70,6 +74,48 @@ export interface MetricQuery {
   q?: string
   kind?: MetricKind
   topic?: string
+  systemCode?: string
+  frequency?: MetricFrequency
+  timeBehavior?: TimeBehavior
+  hasResult?: 'yes' | 'no'
+}
+export type MetricView = 'search' | 'rankings' | 'recent'
+export type MetricDays = 7 | 30
+export interface MetricSystem {
+  code: string
+  name: string
+  count: number
+  topics: {name: string; count: number}[]
+}
+export interface MetricSummary extends RelatedMetric {
+  topic: string
+  systemCode: string
+  systemName: string
+  kind: MetricKind
+  views: number
+  visitors: number
+  lastViewedAt: string | null
+}
+export interface MetricDiscovery {
+  systems: MetricSystem[]
+  total: number
+  withResults: number
+  rankings: MetricSummary[]
+  recent: MetricSummary[]
+  days: MetricDays
+}
+export interface MetricVersion {
+  versionId: string
+  version: number
+  name: string
+  topic: string
+  systemCode: string
+  systemName: string
+  effectiveFrom: string
+  effectiveTo: string | null
+  definition: string
+  grain: string
+  unit: string
 }
 export interface MetricPage {
   data: Metric[]
@@ -95,6 +141,12 @@ export function resultKey(cell: FixedCell) {
 const portal = '/scoped/metrics'
 const path = (id: string) => portal + '/' + encodeURIComponent(id)
 export const metricApi = {
+  discovery: async (period: string, days: MetricDays, systemCode: string | undefined, signal: AbortSignal) =>
+    (await http.get<{data: MetricDiscovery}>(portal + '/discovery', {params:{period, days, systemCode}, signal})).data.data,
+  history: async (id: string, period: string, signal: AbortSignal) =>
+    (await http.get<{data: MetricVersion[]}>(path(id) + '/history', {params:{period}, signal})).data.data,
+  recordView: async (id: string, period: string, versionId: string, signal: AbortSignal) =>
+    http.post(path(id) + '/views', {period, versionId}, {signal}),
   list: async (filter: MetricQuery, offset: number, limit: number, signal: AbortSignal) =>
     (await http.get<MetricPage>(portal, {params: {...filter, offset, limit}, signal})).data,
   detail: async (id: string, period: string, signal: AbortSignal) =>

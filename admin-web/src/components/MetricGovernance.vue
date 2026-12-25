@@ -7,14 +7,25 @@
       </div>
       <el-button v-if="can('author')" type="primary" :disabled="busy" @click="editor={edit:false}">新增指标</el-button>
     </header>
+    <form class="metric-filters" aria-label="筛选指标版本" @submit.prevent="filterRows">
+      <el-input v-model="terms.q" clearable maxlength="128" aria-label="指标关键词" placeholder="指标名称、编码、主题或口径"/>
+      <select v-model="terms.systemCode" aria-label="业务体系筛选">
+        <option value="">全部业务体系</option><option v-for="name in systems" :key="name">{{name}}</option>
+      </select>
+      <select v-model="terms.status" aria-label="版本状态筛选">
+        <option value="">全部状态</option><option v-for="(name,key) in statuses" :key="key" :value="key">{{name}}</option>
+      </select>
+      <el-button type="primary" plain native-type="submit" :disabled="busy">筛选版本</el-button>
+      <el-button :disabled="busy" @click="reset">重置</el-button>
+    </form>
     <el-alert v-if="message" type="success" :title="message" @close="message=''"/>
     <el-alert v-if="error" type="error" :title="error" :closable="false"/>
     <el-table v-loading="busy" :data="rows" row-key="versionId" max-height="480" empty-text="本部门暂无指标版本">
       <el-table-column label="指标名称 / 编码" min-width="192">
         <template #default="{row}"><strong>{{row.name}}</strong><small>{{row.code}} · v{{row.version}}</small></template>
       </el-table-column>
-      <el-table-column label="主题 / 类型" min-width="130">
-        <template #default="{row}">{{row.topic}}<small>{{kind(row)}}</small></template>
+      <el-table-column label="体系 / 主题" min-width="165">
+        <template #default="{row}">{{row.systemCode||'未分类'}}<small>{{row.topic}} · {{kind(row)}}</small></template>
       </el-table-column>
       <el-table-column label="固定报表结果" min-width="150">
         <template #default="{row}">
@@ -53,6 +64,7 @@
       </div>
       <p>{{current.definition}}</p>
       <dl>
+        <div><dt>业务体系</dt><dd>{{current.systemCode||'未分类'}}</dd></div>
         <div><dt>业务主题</dt><dd>{{current.topic}}</dd></div>
         <div><dt>类型与时间属性</dt><dd>{{kind(current)}} · {{behaviors[current.timeBehavior]}}</dd></div>
         <div><dt>单位与归属</dt><dd>{{current.unit}} · {{current.geography}}</dd></div>
@@ -94,7 +106,7 @@
         <el-button v-if="withdrawable" type="danger" plain :disabled="busy || shortNote" @click="transition('withdraw')">撤回</el-button>
       </div>
     </article>
-    <MetricEditor v-if="editor" :department="department" :candidates="published" v-bind="editor"
+    <MetricEditor v-if="editor" :department="department" :candidates="published" :systems="systems" v-bind="editor"
       @cancel="editor=undefined" @saved="row=>finish(row,'指标草稿已保存')" @unavailable="unavailable"/>
   </div>
 </template>
@@ -110,6 +122,15 @@ import MetricEditor from './MetricEditor.vue'
 const props = defineProps<{department: string; actions: string[]; userId: number}>()
 const emit = defineEmits<{unavailable: []}>()
 const rows = ref<Version[]>([]), total = ref(0), offset = ref(0), busy = ref(false)
+const systems=ref<string[]>([])
+const empty=()=>({q:'',systemCode:'',status:''})
+const terms=ref(empty()), applied=ref(empty())
+function filterRows(){
+  if(busy.value)return
+  applied.value={...terms.value}
+  void load(0)
+}
+function reset(){terms.value=empty();filterRows()}
 const current = ref<Version>(), panel = ref<HTMLElement>()
 const note = ref(''), problem = ref(''), message = ref(''), error = ref('')
 const editor = ref<{edit: boolean; base?: Version}>()
@@ -156,9 +177,10 @@ async function load(start: number, selectedId?: string){
   void inspect()
   rows.value=[]
   try {
-    const page=await governance.list(props.department,start,scope.signal)
+    const page=await governance.list(props.department,start,scope.signal,applied.value)
     if(scope.signal.aborted)return
     if(!page.data.length && start>0){await load(0,selectedId);return}
+    systems.value=page.systems||[]
     rows.value=page.data
     total.value=page.total
     offset.value=start
@@ -173,7 +195,9 @@ async function load(start: number, selectedId?: string){
 async function finish(row:Version, text:string){
   editor.value=undefined
   message.value=text
-  await load(current.value?.versionId===row.versionId ? offset.value : 0,row.versionId)
+  applied.value={...empty(),q:row.code}
+  terms.value={...applied.value}
+  await load(0,row.versionId)
 }
 async function transition(action:Action) {
   const row=current.value
@@ -198,6 +222,10 @@ async function transition(action:Action) {
 </script>
 
 <style scoped>
+.metric-filters {display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}
+.metric-filters .el-input {flex:1;min-width:210px;max-width:430px}
+.metric-filters select {padding:6px 10px;background:white;color:#334155;font:inherit;border-radius:5px;border:1px solid #d6dfe9;max-width:200px}
+.metric-filters .el-button {margin:0}
 .registry { overflow-wrap:anywhere }
 .bar,.actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:12px 0 }
 .bar { justify-content:space-between }

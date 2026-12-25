@@ -8,6 +8,10 @@
         <div class="fields">
           <label>指标编码<input required v-model.trim="form.code" maxlength="64" :disabled="!!base" placeholder="例如 GREEN_BAL"/></label>
           <label>指标名称<input required v-model.trim="form.name" maxlength="160"/></label>
+          <label>业务体系<input v-model.trim="form.systemCode" maxlength="64" list="known-systems"
+            placeholder="选择已有体系或输入新名称"/>
+            <datalist id="known-systems"><option v-for="name in systems" :key="name" :value="name"/></datalist>
+          </label>
           <label>业务主题<input required v-model.trim="form.topic" maxlength="128"/></label>
           <label>指标类型<select v-model="form.kind">
             <option v-for="(title,key) in metricKinds" :key="key" :value="key">{{title}}</option>
@@ -121,11 +125,11 @@ import {today, isUnavailable} from '@/api/scopedReports'
 import {behaviors, metricKinds, frequencies, type MetricResult} from '@/api/metricLibrary'
 import {limit, governance, errorText, type Version, type Spec, type Asset, type Result} from '../metricGovernance'
 
-const props = defineProps<{department: string; edit: boolean; base?: Version; candidates: Version[]}>()
+const props = defineProps<{department: string; systems:string[]; edit: boolean; base?: Version; candidates: Version[]}>()
 const emit = defineEmits<{cancel: []; saved:[row:Version]; unavailable:[]}>()
 const base=props.base
 const form=reactive<Omit<Spec,'dependencies'|'results'>>({
-  code:base?.code||'', name:base?.name||'', topic:base?.topic||'', kind:base?.kind||'BASE',
+  systemCode:base?.systemCode||'', code:base?.code||'', name:base?.name||'', topic:base?.topic||'', kind:base?.kind||'BASE',
   definition:base?.definition||'', unit:base?.unit||'', geography:base?.geography||'',
   timeBehavior:base?.timeBehavior||'SNAPSHOT', formula:base?.formula||'',
   filters:base?.filters||'', aggregation:base?.aggregation||'', nullPolicy:base?.nullPolicy||'',
@@ -237,7 +241,7 @@ async function save(){
     frequency:cell.frequency, dimensions:split(cell.grain), conditions:cell.conditions,
     additiveDimensions:nonAdditive.value ? [] : cell.additiveDimensions.filter(d=>split(cell.grain).includes(d)),
   }))
-  const spec:Spec={...form, dependencies:form.kind==='BASE' ? [] : split(dependencies.value), results}
+  const spec:Spec={...form, systemCode:form.systemCode||'未分类', dependencies:form.kind==='BASE' ? [] : split(dependencies.value), results}
   error.value=validate(spec)
   if(error.value)return
   saving.value=true

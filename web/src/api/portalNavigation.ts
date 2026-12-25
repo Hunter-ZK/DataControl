@@ -1,4 +1,5 @@
 import { ChartNoAxesCombined, ListOrdered, BarChart3, BookOpenCheck, CircleGauge, Database, Files, Search, Sparkles, UserRound } from 'lucide-vue-next'
+import type { MetricDays, MetricFrequency, MetricView, TimeBehavior } from './metricLibrary'
 import type { WorkspaceRequest } from './scopedReports'
 
 export const sections = {
@@ -19,6 +20,12 @@ export type Section = keyof typeof sections
 export interface NavigationRequest extends WorkspaceRequest {
   metricId?: string
   metricPage?: number
+  metricView?: MetricView
+  metricDays?: MetricDays
+  metricSystem?: string
+  metricFrequency?: MetricFrequency
+  metricTimeBehavior?: TimeBehavior
+  metricHasResult?: 'yes'|'no'
   metricKind?: 'BASE'|'DERIVED'|'COMPOSITE'
   catalog?: string
   assetId?: string

@@ -4,6 +4,16 @@
       当前范围没有登记可用的 ADS 结果位置。请先核对统计口径与计算依赖。
     </div>
     <template v-else>
+      <section v-if="!goal && metric.results.length>1" class="compare" aria-label="结果位置对照">
+        <h3>结果位置对照</h3>
+        <p>同一指标可能同时有明细和合计。按需选用一处的粒度，避免重复汇总。</p>
+        <div v-for="{row, key} in entries" :key="key" class="grain">
+          <strong>{{ row.formCode }} · {{ row.position }}<small>{{ row.itemCode }} · {{ row.formVersion }}</small></strong>
+          <span>{{ grain(row) }}<small>可汇总维度 · {{ row.additiveDimensions.join('、') || '未登记' }}</small></span>
+          <button v-if="!metric.underReview" type="button" class="link" :aria-label="'采用 '+row.formCode+' '+row.position+' 的粒度'"
+            @click="adopt(row)">采用此粒度<ArrowRight :size="14"/></button>
+        </div>
+      </section>
       <form v-if="!metric.underReview" class="assessment" @submit.prevent="assess">
         <header>
           <h3><ListChecks :size="18"/>复用判断</h3>
@@ -63,7 +73,7 @@
               <code>{{ row.columnName }}</code> <ArrowUpRight :size="14"/>
             </button>
           </dd>
-          <dt>统计粒度</dt><dd>{{ [frequencies[row.frequency], ...row.dimensions].join(' × ') }}</dd>
+          <dt>统计粒度</dt><dd>{{ grain(row) }}</dd>
           <dt>可汇总维度</dt><dd>{{ row.additiveDimensions.join('、') || '未登记可汇总维度' }}</dd>
           <dt>定位条件</dt><dd>{{ row.conditions || '未登记附加条件' }}</dd>
         </dl>
@@ -88,6 +98,15 @@ const labels: Record<MetricDecision['decision'], string> = {
 const dimensions = computed(() => Array.from(new Set(props.metric.results.flatMap(r => r.dimensions))))
 const extra = ref('')
 const confirmedTotal = ref(false)
+function grain(row: MetricResult) {
+  return frequencies[row.frequency] + ' × ' + (row.dimensions.join(' × ') || '全部合计')
+}
+function adopt(row: MetricResult) {
+  invalidate()
+  extra.value = ''
+  request.value.frequency = row.frequency
+  request.value.dimensions = [...row.dimensions]
+}
 function defaults() {
   const first = props.metric.results[0]
   const wanted = props.goal ? props.goal.dimensions || [] : first?.dimensions || []
@@ -172,6 +191,9 @@ button{border:0;background:none;padding:0;cursor:pointer;color:inherit}
 .link,.address svg{color:var(--dc-primary-strong)}
 .link{text-align:left;font-size:13px;min-width:0;max-width:100%}
 .link:hover{text-decoration:underline}
+.compare p,.grain small{font-size:13px;color:var(--dc-text-2);font-weight:400;display:block}
+.compare p{margin:4px 0 10px}
+.grain{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) auto;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--dc-border);font-size:14px}
 .assessment{background:var(--dc-surface-soft);border:1px solid var(--dc-border);border-radius:11px;padding:15px 18px;display:grid;gap:12px}
 .confirm-total{display:flex;align-items:center;gap:8px;cursor:pointer}
 .confirm-total input{width:16px;height:16px;flex:none}
@@ -197,6 +219,8 @@ code{font:13px var(--dc-mono)}
 .verdict.REJECT{background:#fff2f0;color:#ad3842}
 .verdict p{margin-top:4px;font-size:13px}
 @media(max-width:720px){
+  .grain{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr)}
+  .grain button{grid-column:1/-1}
   .criteria{grid-template-columns:1fr 1fr}
   .criteria label:last-child{grid-column:1/-1}
   .assessment{padding:12px}

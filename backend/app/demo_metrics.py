@@ -172,7 +172,8 @@ def extend_library(db, *, upgrade=True):
             if code in existing:
                 original = db.scalar(select(MetricVersion).filter_by(metric_id=existing[code], version=1))
                 if original and original.system_code == "未分类" and original.topic in SYSTEMS:
-                    original.system_code = SYSTEMS[original.topic]
+                    # Earlier kits filed the green share under 信贷结构. Preserve its signed topic.
+                    original.system_code = SYSTEMS["绿色金融" if code == "GREEN_SHARE" else original.topic]
         db.commit()
     with _actors(db) as people:
         for spec in _supplement(db):

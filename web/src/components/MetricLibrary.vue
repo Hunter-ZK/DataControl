@@ -5,24 +5,33 @@
         <div>
           <span class="dc-eyebrow">METRIC LIBRARY</span>
           <h1 class="dc-title">指标库</h1>
-          <p class="dc-subtitle">按统计日查找指标，定位固定报表单元格，判断已有结果能否复用。</p>
+          <p class="dc-subtitle" v-if="discovery">
+            <b>{{ discovery.systems.length }}</b> 个业务体系 · <b>{{ discovery.total }}</b> 项指标 · <b>{{ discovery.withResults }}</b> 项已绑定结果
+          </p>
+          <p class="dc-subtitle" v-else>按业务体系查找指标，核对统计口径与固定报表位置。</p>
         </div>
+        <nav class="views" aria-label="指标库视图">
+          <button v-for="item in views" :key="item.key" :aria-pressed="view===item.key" @click="switchView(item.key)">
+            <component :is="item.icon" :size="16"/>{{ item.label }}
+          </button>
+        </nav>
       </header>
       <button v-else class="dc-back" @click="back"><ArrowLeft :size="16"/>返回指标库</button>
       <form class="dc-card toolbar" role="search" @submit.prevent="submit">
-        <div v-if="metricId" class="active-date">当前统计日 <b>{{ applied.period }}</b></div>
+        <div v-if="metricId || view!=='search'" class="active-date">当前统计日 <b>{{ applied.period }}</b></div>
         <label v-else class="query">
           <Search :size="18"/>
-          <input type="search" v-model="search" aria-label="搜索指标" maxlength="128" placeholder="搜索指标名称、编码、报表或结果字段"/>
+          <input type="search" v-model="search" aria-label="搜索指标" maxlength="128" placeholder="搜名称、编码、口径、报表或 ADS 字段" title="最多输入 8 个关键词，空格分隔，可组合匹配多个字段"/>
         </label>
         <label class="date">统计日期<input type="date" required v-model="period"/></label>
         <button type="button" class="link" @click="lastMonth">上月末</button>
-        <button type="submit" class="primary" :disabled="loading">
-          {{ metricId ? '核对当期版本' : '查询指标' }}
+        <button type="submit" class="primary" :disabled="loading || tooMany">
+          {{ metricId ? '核对当期版本' : view==='search' ? '查询指标' : '更新范围' }}
         </button>
         <button v-if="!metricId" type="button" class="link" @click="reset">重置</button>
       </form>
-      <p class="warning" v-if="dirty">条件尚未提交，以下内容仍按 {{ applied.period }} 已执行的条件展示。</p>
+      <p class="warning" v-if="tooMany" role="alert">一次最多组合 8 个关键词，请减少关键词后再查询。</p>
+      <p class="warning" v-else-if="dirty">条件尚未提交，以下内容仍按 {{ applied.period }} 已执行的条件展示。</p>
       <section v-if="error" class="dc-card notice" role="alert">
         <span>{{ error }}</span><button class="link" @click="load()">重新加载</button>
       </section>
@@ -38,13 +47,20 @@
             </div>
             <p>{{ metric.definition }}</p>
             <div class="meta">
-              <span>{{ metric.topic }}</span>
+              <span>{{ [metric.systemName,metric.topic].filter(Boolean).join(' / ') }}</span>
+              <span v-if="metric.departmentName">{{ metric.departmentName }}</span>
               <span>口径 v{{ metric.version }}</span>
               <span>{{ behaviors[metric.timeBehavior] }} · {{ metric.unit }}</span>
               <span>{{ metric.geography }}</span>
             </div>
           </div>
+          <dl class="summary">
+            <div><dt>结果位置</dt><dd>{{ metric.results.length }} 处</dd></div>
+            <div><dt>上游指标</dt><dd>{{ metric.inputs.length }} 项</dd></div>
+            <div><dt>下游指标</dt><dd>{{ metric.dependents.length }} 项</dd></div>
+          </dl>
         </section>
+        <p v-if="viewFailed" class="warning" role="status">本次访问未能确认写入，最近访问和排名可能未更新。</p>
         <div v-if="metric.underReview" class="warning" role="alert">
           <b>该期暂停复用判断</b>
           <p v-for="(reason, i) in metric.blockedReasons" :key="i">{{ reason }}</p>
@@ -56,6 +72,8 @@
               <button v-for="label in tabs" :key="label" :aria-pressed="tab===label" @click="tab=label">{{label}}</button>
             </div>
             <MetricResults v-if="tab==='固定报表结果'" :metric="metric" :period="applied.period" @locate="locate" @stale="stale"/>
+            <MetricHistory v-else-if="tab==='版本比较'" :version-id="metric.versionId"
+              :id="metric.id" :period="applied.period" @stale="stale"/>
             <template v-else-if="tab==='口径与制度'">
               <dl class="facts">
                 <dt>适用期间</dt><dd>{{ validity }}</dd>
@@ -75,6 +93,10 @@
               <div class="source formula">
                 <h3><FunctionSquare :size="17"/>计算说明</h3>
                 <p>{{ metric.formula || '未登记计算表达式' }}</p>
+              </div>
+              <div class="flow" aria-label="计算关系">
+                <span>{{ metric.inputs.length }} 个上游</span><ArrowRight :size="16"/><b>{{ metric.name }}</b>
+                <ArrowRight :size="16"/><span>{{ metric.dependents.length }} 个下游</span>
               </div>
               <section class="related" v-for="group in links" :key="group.label">
                 <h3>{{ group.label }} · {{ group.rows.length }}</h3>
@@ -99,60 +121,91 @@
             <section class="dc-card side">
               <h3><CalendarDays :size="17"/>口径 v{{ metric.version }}</h3>
               <p>{{ validity }}</p>
-              <p>{{ metric.aggregation || '未登记聚合方式' }}</p>
+              <dl class="guardrails">
+                <dt>聚合方式</dt><dd>{{ metric.aggregation || '未登记聚合方式' }}</dd>
+                <dt>空值处理</dt><dd>{{ metric.nullPolicy || '未登记空值处理' }}</dd>
+                <dt>制度依据</dt><dd>{{ metric.sourceTitle || '未登记' }}</dd>
+              </dl>
             </section>
           </aside>
         </div>
       </template>
-      <div v-else-if="page" class="layout browse">
-        <aside class="dc-card side topics">
-          <h3><FolderTree :size="17"/>业务主题</h3>
-          <div>
-            <button v-for="topic in topics" :key="topic" :aria-pressed="(applied.topic||'')===topic"
-              @click="filter({topic: topic || undefined})">{{ topic || '全部主题' }}</button>
-          </div>
-        </aside>
-        <section class="dc-card main" ref="results" tabindex="-1">
-          <header class="list-head">
-            <h2>{{ applied.topic || '全部指标' }} <small>{{ page.total }} 项</small></h2>
-            <span>统计日 {{ applied.period }}</span>
-          </header>
-          <div class="kinds" role="group" aria-label="指标类型">
-            <button @click="filter({kind: undefined})" :aria-pressed="!applied.kind">全部类型</button>
-            <button v-for="(label, key) in metricKinds" :key="key" @click="filter({kind:key})" :aria-pressed="applied.kind===key">{{ label }}</button>
-          </div>
-          <template v-if="page.data.length">
-            <div class="rows">
-              <div class="grid legend" aria-hidden="true"><span>指标名称 / 编码</span><span>类型与单位</span><span>结果粒度</span><span>固定报表位置</span></div>
-              <button v-for="row in page.data" :key="row.id" class="grid metric-row" :aria-label="'查看指标 '+row.name+' '+row.code"
-                :data-metric="row.id" @click="open(row.id)">
-                <span class="title"><AssetIcon type="METRIC" :size="20"/><span><b>{{ row.name }}</b><code class="dc-tech">{{ row.code }}</code></span></span>
-                <span><span>{{ metricKinds[row.kind] }}</span><small>{{ behaviors[row.timeBehavior] }} · {{ row.unit }}</small></span>
-                <span v-if="row.results.length">
-                  {{ [frequencies[row.results[0].frequency], ...row.results[0].dimensions].join(' × ') }}
-                  <small>{{ row.geography }}</small>
-                </span>
-                <span v-else>暂无可见结果<small>{{ row.geography }}</small></span>
-                <span>
-                  <b v-if="row.results.length" class="position">{{ row.results[0].formCode }} · {{ row.results[0].position }}</b>
-                  <span v-else>—</span>
-                  <small v-if="row.underReview" class="review">暂停复用</small>
-                  <small v-else-if="row.results.length>1">共 {{ row.results.length }} 个位置</small>
-                  <small v-else>口径 v{{ row.version }}</small>
-                </span>
-                <ChevronRight class="arrow" :size="16"/>
-              </button>
+      <div v-else-if="!metricId" class="layout browse">
+        <MetricDirectory :view="view" :discovery="discovery" :topics="topics" :system="applied.systemCode"
+          :topic="view==='search' ? applied.topic : undefined" @select="selectTopic"/>
+        <section class="dc-card main" ref="results" tabindex="-1" aria-label="指标检索与访问">
+          <template v-if="view==='search' && page">
+            <header class="list-head">
+              <h2>{{ applied.topic || systemName || '全部指标' }} <small>{{ page.total }} 项</small></h2>
+              <span>统计日 {{ applied.period }}</span>
+            </header>
+            <div class="facets">
+              <div class="kinds" role="group" aria-label="指标类型">
+                <button @click="filter({kind: undefined})" :aria-pressed="!applied.kind">全部类型</button>
+                <button v-for="(label, key) in metricKinds" :key="key" @click="filter({kind:key})" :aria-pressed="applied.kind===key">{{ label }}</button>
+              </div>
+              <div class="selects">
+                <select aria-label="结果频度" :value="applied.frequency || ''" :class="{chosen:applied.frequency}" @change="selectFacet('frequency',$event)">
+                  <option value="">全部频度</option>
+                  <option v-for="(label,key) in frequencies" :key="key" :value="key">{{ label }}度</option>
+                </select>
+                <select aria-label="时间属性" :value="applied.timeBehavior || ''" :class="{chosen:applied.timeBehavior}" @change="selectFacet('timeBehavior',$event)">
+                  <option value="">时间属性</option>
+                  <option v-for="(label,key) in behaviors" :key="key" :value="key">{{ label }}</option>
+                </select>
+                <select aria-label="结果绑定" :value="applied.hasResult || ''" :class="{chosen:applied.hasResult}" @change="selectFacet('hasResult',$event)">
+                  <option value="">结果绑定</option>
+                  <option value="yes">有结果位置</option><option value="no">无结果位置</option>
+                </select>
+              </div>
             </div>
-            <footer>
-              <span>第 {{ offset+1 }}–{{ offset+page.data.length }} 项</span>
-              <button class="link" :disabled="!offset" @click="load(offset-limit,true)">上一页</button>
-              <button class="link" :disabled="page.nextOffset==null" @click="page.nextOffset!=null && load(page.nextOffset,true)">下一页</button>
-            </footer>
+            <div class="applied" v-if="filtered">
+              <span v-if="applied.systemCode || applied.topic">{{ [systemName, applied.topic].filter(Boolean).join(' / ') || '业务筛选' }}</span>
+              <span v-if="applied.q">关键词 · {{ applied.q }}</span>
+              <button class="link" @click="clearFilters"><X :size="14"/>清除筛选</button>
+            </div>
+            <template v-if="page.data.length">
+              <div class="rows">
+                <div class="grid legend" aria-hidden="true"><span>指标 / 业务归属</span><span>类型与单位</span><span>结果粒度</span><span>固定报表位置</span></div>
+                <button v-for="{row, result} in searchRows" :key="row.id" class="grid metric-row" :aria-label="'查看指标 '+row.name+' '+row.code"
+                  :data-metric="row.id" @click="open(row.id)">
+                  <span class="title"><AssetIcon type="METRIC" :size="20"/><span>
+                    <b>{{ row.name }}</b><code class="dc-tech">{{ row.code }}</code>
+                    <small>{{ [row.systemName,row.topic].filter(Boolean).join(' / ') }}</small>
+                  </span></span>
+                  <span><span>{{ metricKinds[row.kind] }}</span><small>{{ behaviors[row.timeBehavior] }} · {{ row.unit }}</small></span>
+                  <span v-if="result">
+                    {{ frequencies[result.frequency] }} × {{ result.dimensions.join(' × ') || '全部合计' }}
+                    <small>{{ row.geography }}</small>
+                  </span>
+                  <span v-else>暂无可见结果<small>{{ row.geography }}</small></span>
+                  <span>
+                    <b v-if="result" class="position">{{ result.formCode }} · {{ result.position }}</b>
+                    <span v-else>—</span>
+                    <small v-if="row.underReview" class="review">暂停复用</small>
+                    <small v-else-if="row.results.length>1">共 {{ row.results.length }} 个位置</small>
+                    <small v-else>口径 v{{ row.version }}</small>
+                  </span>
+                  <ChevronRight class="arrow" :size="16"/>
+                  <span v-if="applied.q && row.matchReasons?.length" class="matches">
+                    <Search :size="13"/>匹配依据 · {{ row.matchReasons.join('、') }}
+                  </span>
+                </button>
+              </div>
+              <footer>
+                <span>第 {{ offset+1 }}–{{ offset+page.data.length }} 项</span>
+                <button class="link" :disabled="!offset" @click="load(offset-limit,true)">上一页</button>
+                <button class="link" :disabled="page.nextOffset==null" @click="page.nextOffset!=null && load(page.nextOffset,true)">下一页</button>
+              </footer>
+            </template>
+            <div v-else class="dc-empty"><p>此统计日及授权范围内没有匹配的已发布指标。</p></div>
           </template>
-          <div v-else class="dc-empty">
-            <p>此统计日及授权范围内没有匹配的已发布指标。</p>
-            <button class="link" v-if="applied.kind || applied.topic || applied.q" @click="clearFilters">清除筛选</button>
-          </div>
+          <MetricActivity v-else-if="view!=='search' && discovery" :ranking="view==='rankings'"
+            :period="applied.period" :system-name="systemName" :days="days" :items="discovery[view]"
+            @open="open" @set-days="changeDays" @browse="switchView('search')"/>
+          <p v-if="discoveryFailed" class="warning" role="status">
+            业务体系和访问记录暂时不可用。<button class="link" @click="load()">重新获取</button>
+          </p>
         </section>
       </div>
     </div>
@@ -161,12 +214,15 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, ChevronRight, FileSpreadsheet, FolderTree, FunctionSquare, Search } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, ChevronRight, FileSpreadsheet, FunctionSquare, History, ListOrdered, Search, X } from 'lucide-vue-next'
 import AssetIcon from './AssetIcon.vue'
+import MetricActivity from './MetricActivity.vue'
+import MetricDirectory from './MetricDirectory.vue'
+import MetricHistory from './MetricHistory.vue'
 import MetricResults from './MetricResults.vue'
 import { behaviors, frequencies, metricApi, metricKinds, type Metric, type MetricKind, type MetricPage,
-  type MetricQuery, type MetricRef, type MetricResult } from '@/api/metricLibrary'
-import { isUnavailable } from '@/api/scopedReports'
+  type MetricQuery, type MetricRef, type MetricResult, type MetricDays, type MetricDiscovery, type MetricView } from '@/api/metricLibrary'
+import { isConflict, isUnavailable } from '@/api/scopedReports'
 import type { NavigationRequest, Section } from '@/api/portalNavigation'
 
 const props = defineProps<{initial: NavigationRequest}>()
@@ -181,20 +237,54 @@ function monthEnd() {
   const day = new Date(now.getFullYear(), now.getMonth(), 0)
   return [day.getFullYear(), String(day.getMonth()+1).padStart(2,'0'), String(day.getDate()).padStart(2,'0')].join('-')
 }
+const views = [
+  {key:'search',label:'指标检索',icon:Search},
+  {key:'rankings',label:'访问排名',icon:ListOrdered},
+  {key:'recent',label:'最近访问',icon:History},
+] as const
 const initial = props.initial
+const view = ref<MetricView>(initial.metricView || 'search')
+const days = ref<MetricDays>(initial.metricDays || 7)
+const discovery = ref<MetricDiscovery>()
+const discoveryFailed = ref(false), viewFailed = ref(false)
 const metricId = initial.metricId
 const period = ref(initial.period || monthEnd())
 const search = ref(initial.q || '')
-const applied = ref<MetricQuery>({period:period.value, q:initial.q, topic:initial.topic,
+const applied = ref<MetricQuery>({period:period.value, q:initial.q, topic:initial.topic, systemCode:initial.metricSystem,
+  frequency:initial.metricFrequency, timeBehavior:initial.metricTimeBehavior, hasResult:initial.metricHasResult,
   kind: Object.keys(metricKinds).find(key => key===initial.metricKind) as MetricKind | undefined})
-const dirty = computed(() => period.value !== applied.value.period || search.value.trim() !== (applied.value.q || ''))
+const dirty = computed(() => period.value!==applied.value.period ||
+  (!metricId && view.value==='search' && search.value.trim()!==(applied.value.q || '')))
+const tooMany = computed(()=>!metricId && view.value==='search' && new Set(search.value.trim().toLowerCase().split(/\s+/)).size>8)
+const filtered = computed(()=>Object.entries(applied.value).some(([key,value])=>key!=='period' && !!value))
+const systemName = computed(()=>discovery.value?.systems.find(s=>s.code===applied.value.systemCode)?.name)
 const offset = ref(Math.max(0, (initial.metricPage || 1)-1)*limit)
 const page = ref<MetricPage>()
 const metric = ref<Metric>()
 const loading = ref(false), error = ref('')
 const results = ref<HTMLElement>(), profile = ref<HTMLElement>()
-const topics = computed(() => Array.from(new Set(['', ...(page.value?.topics || []), applied.value.topic || ''])))
-const tabs = ['固定报表结果','口径与制度','计算依赖'] as const
+const topics = computed(() => page.value?.topics || [])
+// Pick a matching, authorized cell for the preview. Do not change server order or count.
+const searchRows = computed(()=>{
+  const {frequency,q}=applied.value
+  const terms = q?.toLowerCase().split(/\s+/) || []
+  return (page.value?.data || []).map(row=>{
+    const cells=frequency ? row.results.filter(cell=>cell.frequency===frequency) : row.results
+    let best=-1, result:MetricResult|undefined
+    for (const cell of cells) {
+      const text=[cell.formCode,cell.formVersion,cell.itemCode,cell.position,cell.bizName,
+        cell.tableName,cell.columnName,...cell.dimensions].join(' ').toLowerCase()
+      const score=terms.filter(word=>text.includes(word)).length
+      if (score>best) {
+        best=score
+        result=cell
+      }
+      if (score===terms.length) break
+    }
+    return {row,result}
+  })
+})
+const tabs = ['固定报表结果','口径与制度','计算依赖','版本比较'] as const
 const tab = ref<typeof tabs[number]>(tabs[0])
 const links = computed(() => [
   {label:'使用的基础与上游指标',rows:metric.value?.inputs || []},
@@ -205,8 +295,10 @@ const validity = computed(() => {
   return m ? m.validFrom + ' 起' + (m.validTo ? '，至 ' + m.validTo + ' 前' : '，未设截止日') : ''
 })
 function context(): NavigationRequest {
-  const {period, q, topic, kind} = applied.value
-  return {period, q, topic, metricKind:kind, metricPage:1+offset.value/limit}
+  const {period,q,topic,kind,systemCode,frequency,hasResult,timeBehavior} = applied.value
+  return {period,q,topic,metricKind:kind,metricSystem:systemCode,metricPage:1+offset.value/limit,
+    metricFrequency:frequency,metricTimeBehavior:timeBehavior,metricHasResult:hasResult,
+    metricView:view.value,metricDays:days.value}
 }
 function open(id:string) {
   emit('remember', {...context(), metricId, listFocus: id})
@@ -223,13 +315,35 @@ function report(row:MetricRef) {
     originVersionId:row.versionId, originDatasetId:row.datasetId})
 }
 function submit() {
-  if (!period.value) return
-  applied.value = {...applied.value, period: period.value, q:search.value.trim() || undefined}
-  void load(0)
+  if (!period.value || tooMany.value) return
+  const q = !metricId && view.value==='search' ? search.value.trim() || undefined : applied.value.q
+  applied.value = {...applied.value, period:period.value, q}
+  void load(metricId?offset.value:0)
 }
 function lastMonth() {
   period.value = monthEnd()
   submit()
+}
+function switchView(next: MetricView) {
+  if (view.value===next) return
+  view.value=next
+  void load()
+}
+function changeDays(next: MetricDays) {
+  if (days.value===next) return
+  days.value=next
+  void load()
+}
+function selectTopic(systemCode?:string, topic?:string) {
+  filter({systemCode,topic})
+}
+function selectFacet(key: 'frequency'|'timeBehavior'|'hasResult', event:Event) {
+  const value=(event.target as HTMLSelectElement).value || undefined
+  const change: Partial<MetricQuery> = {[key]:value}
+  // Asking for a result frequency requires a visible result, and vice versa.
+  if (key==='hasResult' && value==='no') change.frequency=undefined
+  if (key==='frequency' && value && applied.value.hasResult==='no') change.hasResult=undefined
+  filter(change)
 }
 function filter(change: Partial<MetricQuery>) {
   applied.value = {...applied.value, ...change}
@@ -238,18 +352,45 @@ function filter(change: Partial<MetricQuery>) {
 function clearFilters() {
   search.value = ''
   period.value = applied.value.period
-  filter({q:undefined, kind:undefined, topic:undefined})
+  applied.value={period:period.value}
+  void load(0)
 }
 function reset() {
   period.value = monthEnd()
   search.value = ''
-  filter({period:period.value, q:undefined, kind:undefined, topic:undefined})
+  days.value=7
+  applied.value={period:period.value}
+  void load(0)
 }
 function stale() {
+  active?.abort()
+  loading.value=false
+  viewFailed.value=false
+  discovery.value=undefined
   metric.value = undefined
   page.value = undefined
   error.value = '指标版本、结果位置或访问权限已变化，请重新查询。'
   emit('unavailable')
+}
+
+async function recordView(row:Metric, signal:AbortSignal) {
+  try {
+    await metricApi.recordView(row.id,applied.value.period,row.versionId,signal)
+  } catch (cause) {
+    if (signal.aborted) return
+    if (isUnavailable(cause) || isConflict(cause)) stale()
+    else viewFailed.value=true
+  }
+}
+
+async function discover(signal:AbortSignal) {
+  try {
+    const result = await metricApi.discovery(applied.value.period,days.value,applied.value.systemCode,signal)
+    if (Array.isArray(result?.systems)) return result
+  } catch (cause) {
+    if (isUnavailable(cause)) throw cause
+    if (!signal.aborted) discoveryFailed.value = true
+  }
 }
 
 let active: AbortController | undefined
@@ -260,18 +401,25 @@ async function load(start=offset.value, focus=false) {
   const signal = active.signal
   loading.value = true
   error.value = ''
-  page.value = metric.value = undefined
+  discoveryFailed.value = viewFailed.value = false
+  discovery.value = page.value = metric.value = undefined
   offset.value = start
   try {
     if (metricId) {
       const current = await metricApi.detail(metricId, applied.value.period, signal)
       if (signal.aborted) return
       metric.value = current
+      void recordView(current,signal)
     } else {
-      const found = await metricApi.list(applied.value, start, limit, signal)
+      const [directory,found] = await Promise.all([
+        discover(signal),
+        view.value==='search' ? metricApi.list(applied.value,start,limit,signal) : undefined,
+      ])
       if (signal.aborted) return
-      if (!found.data.length && start > 0) return void load(0,focus)
-      page.value = found
+      if (found && !found.data.length && start > 0) return void load(0,focus)
+      discovery.value=directory
+      if (!directory && !found) discoveryFailed.value=true
+      page.value=found
     }
     emit('remember', {...context(), metricId})
     loading.value = false
@@ -304,6 +452,33 @@ onBeforeUnmount(() => active?.abort())
 
 <style scoped>
 .library{overflow-wrap:anywhere}
+.dc-container{container:metrics / inline-size}
+.dc-page-head{align-items:center;flex-wrap:wrap;gap:15px}
+.dc-subtitle b{color:var(--dc-primary-strong);font-variant-numeric:tabular-nums}
+.views,.views button,.facets,.selects,.applied,.applied button,.matches,.summary,.flow{display:flex;align-items:center;gap:8px}
+.views{padding:4px;border:1px solid var(--dc-border-strong);border-radius:11px;background:#ffffffb3;box-shadow:var(--dc-shadow-sm);gap:3px}
+.views button{padding:9px 15px;white-space:nowrap;border-radius:8px;font-size:14px;color:var(--dc-text-2)}
+.views button:hover{color:var(--dc-primary-strong)}
+.views button[aria-pressed=true]{background:var(--dc-primary);box-shadow:0 3px 9px #2563eb2b;color:#fff;font-weight:650}
+.facets{justify-content:space-between;flex-wrap:wrap;margin:12px 0 15px}
+.selects{flex-wrap:wrap}
+select{background:#fff;border:1px solid var(--dc-border);padding:6px 7px;min-height:33px;border-radius:7px;font:inherit;font-size:13px;color:var(--dc-text-2);cursor:pointer}
+select.chosen{color:var(--dc-primary-strong);background:var(--dc-primary-soft);border-color:#89b3fe}
+.applied{font-size:13px;color:var(--dc-text-2);flex-wrap:wrap;margin:0 0 12px}
+.applied span{padding:4px 10px;background:var(--dc-surface-soft);border-radius:6px}
+.applied .link{margin-left:auto;font-size:13px;gap:3px}
+.matches{grid-column:1/-1;color:var(--dc-primary-strong);font-size:13px;gap:5px}
+.matches svg{flex:none}
+.summary{flex:none;align-self:center;margin-left:auto;gap:16px;text-align:center;border-left:1px solid var(--dc-border);padding:8px 0 8px 18px}
+.summary dt,.guardrails dt{color:var(--dc-text-2);font-size:13px}
+.summary dd{font-size:18px;font-weight:650;color:var(--dc-primary-strong)}
+.guardrails{font-size:14px}
+.guardrails dt{margin-top:12px;padding-top:10px;border-top:1px solid var(--dc-border)}
+.guardrails dd{margin-top:4px}
+.flow{justify-content:center;gap:8px;font-size:14px;margin-top:18px}
+.flow span,.flow b{padding:8px 10px;border:1px solid var(--dc-border);border-radius:8px;text-align:center}
+.flow b{background:var(--dc-primary-soft);color:var(--dc-primary-strong)}
+.flow svg{flex:none;color:var(--dc-text-2)}
 button{border:0;background:none;color:inherit;cursor:pointer;padding:0}
 button:disabled{opacity:.5;cursor:not-allowed}
 h1,h2,h3,p,dl,dd{margin:0}
@@ -333,28 +508,23 @@ input,.query,.primary{font:inherit;font-size:14px;min-width:0;border-radius:8px;
 .notice{justify-content:space-between}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:16px;align-items:start}
 .browse{grid-template-columns:205px minmax(0,1fr)}
-aside{display:grid;gap:15px;min-width:0}
+.layout aside:not(.directory){display:grid;gap:15px;min-width:0}
 .side{padding:18px}
 .side h3 svg,.source h3 svg{color:var(--dc-primary)}
-.topics{gap:12px;padding:18px 10px}
-.topics h3{padding-inline:8px}
-.topics button,.kinds button{border-radius:8px;font-size:14px;color:var(--dc-text-2);padding:7px 12px}
-.topics button{width:100%;text-align:left;margin-top:2px;padding:9px 12px}
-.topics>div{max-height:62vh;overflow:auto;scrollbar-width:thin}
-.topics button:hover,.kinds button:hover,.metric-row:hover,.relation:hover,.reference:hover{background:#f6f9ff}
-.topics button[aria-pressed=true],.kinds button[aria-pressed=true]{color:var(--dc-primary-strong);background:var(--dc-primary-soft);font-weight:650}
-.topics button[aria-pressed=true]{box-shadow:inset 3px 0 var(--dc-primary)}
+.kinds button{border-radius:8px;font-size:14px;color:var(--dc-text-2);padding:7px 12px}
+.kinds button:hover,.metric-row:hover,.relation:hover,.reference:hover{background:#f6f9ff}
+.kinds button[aria-pressed=true]{color:var(--dc-primary-strong);background:var(--dc-primary-soft);font-weight:650}
 .main{padding:18px 20px;min-width:0;scroll-margin-top:80px}
 .list-head{justify-content:space-between}
-.kinds{margin:12px 0 15px;gap:5px}
+.kinds{gap:4px}
 .rows{overflow:hidden;border:1px solid var(--dc-border);border-radius:10px}
 .grid{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(0,1fr) minmax(0,1.45fr) minmax(0,1fr) 16px;gap:12px;align-items:center;width:100%;text-align:left}
 .legend{font-size:13px;line-height:1.55;font-weight:650;color:#4a6484;background:#eff5ff;padding:11px 15px}
-.metric-row{font-size:14px;border-top:1px solid var(--dc-border);padding:14px 15px;scroll-margin-top:76px}
+.metric-row{font-size:14px;border-top:1px solid var(--dc-border);padding:11px 15px;scroll-margin-top:76px}
 .metric-row:focus-visible{outline-offset:-2px}
 .grid>span,.title span{min-width:0}
-.title b{font-size:15px}
-.title code,.grid small{display:block;margin-top:4px}
+.title b{font-size:15px}.title small{margin-top:0}
+.title code,.grid small{display:block;margin-top:3px}
 .grid small,.reference small,.reference span{font-size:12px;color:var(--dc-text-2)}
 .grid .review{color:#9e5b0c}
 .position,.arrow,.metric-row:hover .title b,.relation:hover b,.reference:hover b{color:var(--dc-primary-strong)}
@@ -378,27 +548,34 @@ footer span{margin-right:auto}
 .reference{display:grid;gap:3px}
 .reference b{justify-content:space-between}
 .relation svg,.reference svg{margin-left:auto;flex:none;color:var(--dc-primary)}
-@media(max-width:1240px){
-  .browse{grid-template-columns:167px minmax(0,1fr)}
+@container metrics (max-width:1000px){
+  .browse{grid-template-columns:188px minmax(0,1fr)}
   .metric-row,.legend{padding-inline:10px;gap:9px}
   .metric-row .title :deep(.asset-icon){display:none}
 }
-@media(max-width:1100px){
+@container metrics (max-width:820px){
+  .profile{flex-wrap:wrap}
+  .profile>div{flex:1 1 200px}
+  .summary{width:100%;padding:10px 0 0;justify-content:space-around;border-left:0;border-top:1px solid var(--dc-border)}
   .layout{grid-template-columns:minmax(0,1fr)}
-  .topics>div{display:flex;gap:4px;max-height:none;overflow:auto}
-  .topics button{width:auto;flex:none;white-space:nowrap;padding:6px 11px}
-  .topics button[aria-pressed=true]{box-shadow:none}
-  .topics{padding:13px}
   .toolbar{gap:12px}
 }
-@media(max-width:720px){
+@container metrics (max-width:720px){
+  .views{width:100%;max-width:405px}
+  .views button{justify-content:center;gap:5px;flex:1;padding:8px 6px;font-size:13px}
+  .selects{gap:5px}
+  select{font-size:13px;padding:5px 3px}
+  .flow{gap:4px;font-size:13px}
+  .flow span,.flow b{padding:6px}
+  .metric-row .title small{margin:0}
   .main,.profile,.toolbar{padding:14px}
   .query,.active-date{flex:1 1 100%}
+  .query input{font-size:13px}
   .profile{gap:10px}
   .profile :deep(.asset-icon){display:none}
   .legend{display:none}
   .metric-row{grid-template-columns:1fr 1fr;gap:8px 12px;font-size:13px}
-  .metric-row:first-child{border-top:0}
+  .metric-row:nth-child(2){border-top:0}
   .metric-row .title{grid-column:1/-1}
   .metric-row>span:nth-child(2){grid-column:1/-1;display:flex;align-items:center;gap:7px}
   .metric-row>span:nth-child(2) small{margin:0}
@@ -407,5 +584,11 @@ footer span{margin-right:auto}
   .tabs{gap:8px 15px}
   .tabs button{font-size:13px}
   .facts{grid-template-columns:73px minmax(0,1fr)}
+}
+@container metrics (max-width:370px){
+  .views button svg{display:none}
+  .dc-subtitle{font-size:13px}
+  .kinds button{padding-inline:5px}
+  .tabs{gap:8px}
 }
 </style>
