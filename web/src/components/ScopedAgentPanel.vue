@@ -1,14 +1,15 @@
 <template>
-  <section class="dc-page agent-screen" aria-label="报送指引">
+  <section class="dc-page agent-screen" :class="{'metric-screen': checkingMetric}" aria-label="报送指引">
     <div class="dc-container agent-page">
       <header class="agent-head">
         <div>
           <span class="dc-eyebrow">✦ DATA INTELLIGENCE COPILOT</span>
           <h1>DataAgent <span>智能工作台</span></h1>
         </div>
-        <nav v-if="status.work && WorkPanel" aria-label="工作区">
-          <button v-if="status.available" :aria-pressed="!work" @click="work=false"><MessagesSquare :size="16"/>口径问答</button>
-          <button :aria-pressed="work" @click="work=true"><PanelsTopLeft :size="16"/>任务与成果</button>
+        <nav v-if="(status.work && WorkPanel) || canCheck" aria-label="工作区">
+          <button v-if="status.available" :aria-pressed="!work && !checkingMetric" @click="checkingMetric=false;work=false"><MessagesSquare :size="16"/>口径问答</button>
+          <button v-if="canCheck" :aria-pressed="checkingMetric" @click="checkingMetric=true"><ListChecks :size="16"/>指标复用</button>
+          <button v-if="status.work && WorkPanel" :aria-pressed="work && !checkingMetric" @click="checkingMetric=false;work=true"><PanelsTopLeft :size="16"/>任务与成果</button>
         </nav>
       </header>
       <p v-if="warning" class="warning" role="alert">{{ warning }}</p>
@@ -17,6 +18,8 @@
         <ShieldCheck :size="36"/><h2>暂未开放智能指引</h2>
         <p>当前账号或环境未开放智能指引。可到报送专题查询已发布口径。</p>
       </div>
+      <MetricAgent v-else-if="canCheck && checkingMetric" :initial-query="question"
+        @navigate="(section, context)=>emit('navigate',section,context)"/>
       <component :is="WorkPanel" v-else-if="work && status.work && WorkPanel"
         :dataset-id="binding?.datasetId || props.datasetId" :column-name="binding?.columnName"
         :item-id="binding?.itemId" :period="binding ? answer?.period : undefined" />
@@ -156,12 +159,14 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch, type Component } from 'vue'
 import { isAxiosError } from 'axios'
-import { ArrowUpRight, BookOpenCheck, Database, Eraser, FileCheck2, FileText, History, LoaderCircle,
+import { ArrowUpRight, BookOpenCheck, Database, Eraser, FileCheck2, FileText, History, ListChecks, LoaderCircle,
   MessageSquare, MessageSquarePlus, MessagesSquare, PanelsTopLeft, Plus, Search, Send, ShieldCheck,
   Sparkles, Trash2, Waypoints, X } from 'lucide-vue-next'
 import { http } from '@/api/client'
+import type { NavigationRequest, Section } from '@/api/portalNavigation'
 import { reportApi, reportError, type Comparison, type Report } from '@/api/scopedReports'
 
+const MetricAgent = defineAsyncComponent(()=>import('./ScopedMetricAgent.vue'))
 const module = Object.values(import.meta.glob<{default: Component}>('./ScopedWorkPanel.vue'))[0]
 const WorkPanel = module ? defineAsyncComponent(module) : undefined
 interface Answer {
@@ -169,10 +174,14 @@ interface Answer {
   choices:Report[]; evidence:Report[]; dimensions:Comparison['dimensions']; related:Report[]; notes:string[]; focus?:string
 }
 type Recent = Pick<Answer,'id'|'label'|'period'> & {createdAt:string}
-const props=defineProps<{itemId?:string;asOf?:string;initialQuery?:string;runId?:string;datasetId?:string}>()
+const props=defineProps<{itemId?:string;asOf?:string;initialQuery?:string;runId?:string;datasetId?:string;metricsEnabled?:boolean}>()
+const emit=defineEmits<{navigate:[section:Section, context:NavigationRequest]}>()
 const root='/scoped/guidance'
 const loading=ref(true), busy=ref(false), warning=ref(''), work=ref(false)
 const status=ref({available:false,work:false,model:false})
+const canCheck=computed(()=>status.value.available && !!props.metricsEnabled)
+const checkingMetric=ref(false)
+watch(canCheck, allowed=>{if(!allowed)checkingMetric.value=false})
 const question=ref(props.initialQuery?.slice(0,500)||''), selected=ref(props.itemId || ''), intent=ref('auto')
 const period=ref(props.asOf || new Date().toLocaleDateString('sv-SE')), other=ref('')
 const answer=ref<Answer|null>(null), recent=ref<Recent[]>([])
@@ -314,7 +323,8 @@ button:hover{background:#e9f2ff;color:var(--dc-primary-strong)}
 button:disabled{opacity:.55;cursor:not-allowed}
 .clarify button:disabled:has(.pending){opacity:1;background:#fbfbfd;color:#657690}
 button svg,.model-mark{flex:none}
-nav{display:flex;background:#e2edff;border:1px solid #c9dcf8;border-radius:11px;padding:4px;gap:2px}
+.agent-screen.metric-screen{height:auto;min-height:calc(100dvh - var(--dc-topbar))}
+nav{display:flex;flex-wrap:wrap;background:#e2edff;border:1px solid #c9dcf8;border-radius:11px;padding:4px;gap:2px}
 nav button{border:1px solid transparent;padding:7px 13px}
 nav [aria-pressed=true]{background:white;border-color:#c4d6f3;color:var(--dc-primary);box-shadow:0 3px 9px #2157a71c}
 .agent-workspace{flex:1;min-height:0;display:grid;grid-template-columns:clamp(215px,19vw,248px) minmax(0,1fr);border:1px solid #b7ceee;border-radius:16px;box-shadow:0 15px 42px #1b478f1f,0 2px 12px #1e60c612;overflow:hidden;position:relative}
@@ -411,6 +421,7 @@ fieldset>small{display:block;color:#586f92;margin:0 0 9px}
 @media(max-width:920px){
   .agent-workspace{grid-template-columns:1fr}.history-pane{display:none}
   .expanded .history-pane{display:flex;position:absolute;inset:0 auto 0 0;width:min(290px,93%);z-index:2;box-shadow:0 6px 25px #133b7226}
+  nav button{font-size:13px;padding:7px 8px}
   .mobile{display:grid}.agent-head .dc-eyebrow,.mode{display:none}
 }
 @media(max-width:675px){
