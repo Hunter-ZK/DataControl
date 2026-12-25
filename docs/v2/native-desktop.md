@@ -1,5 +1,9 @@
 # DataControl 原生版 · 电脑验收指南
 
+## 指标库与固定报表
+
+从 Git 仓库启动时，请在原生分支更新后直接双击根目录的 Start 文件。已在使用的样本会先复制再升级，无需 Refresh。进入“指标库”，按 2026-09-30 查 GREEN_BALANCE。核对固定报表 G01 的 C06 及 ADS_GREEN_REPORT.green_balance。完整操作见仓库 docs/v2/metric-library.md。
+
 ## 2026 年 12 月 25 日更新
 
 原生组织门户沿用原版蓝白布局。先搜 DWS_GREEN_MONTHLY。表名打开整页，只有速览打开侧栏。若想确认已启动这版，在表详情按 ⌘ K 或 Ctrl K，应看到当前资产的操作。更多 → 查看完整血缘，应直接展开关系工作区。

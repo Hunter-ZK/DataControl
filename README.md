@@ -4,7 +4,7 @@ DataControl is a self-contained data-asset service portal and DataAgent product.
 
 ## Native deployment track · 2026-12-25
 
-[本轮表详情与 F01–F16、R01–R04 复验清单](docs/v2/native-recovery.md) · [Mac 与 Windows 双击启动及样本验收](docs/v2/native-desktop.md) · [原生版全阶段验收清单与操作指引](docs/v2/native-phases-acceptance.md) · [统一开发计划](docs/v2/native-implementation.md) · [Linux 预发布](deploy/linux/portal-staging.md) · [现场签收](docs/v2/native-signoff.md)
+[固定报表、ADS 指标库和 Data Agent 复用验收](docs/v2/metric-library.md) · [本轮表详情与 F01–F16、R01–R04 复验清单](docs/v2/native-recovery.md) · [Mac 与 Windows 双击启动及样本验收](docs/v2/native-desktop.md) · [原生版全阶段验收清单与操作指引](docs/v2/native-phases-acceptance.md) · [统一开发计划](docs/v2/native-implementation.md) · [Linux 预发布](deploy/linux/portal-staging.md) · [现场签收](docs/v2/native-signoff.md)
 
 表详情复验请先搜 `DWS_GREEN_MONTHLY`。点表名看整页，点命中的字段可直达字段详情，单独的“速览”保留在列表。验收可展开字段区和关系工作区。复用旧样本时请先停掉旧服务，使用新版 Start。
 
