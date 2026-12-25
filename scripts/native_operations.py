@@ -17,6 +17,7 @@ from sqlalchemy import Engine, and_, delete, func, or_, select, text
 
 from backend.app.core import scoped_permissions as rights
 from backend.app.db.guidance_models import GuidanceRun
+import backend.app.db.metric_models  # noqa: F401 - include metric governance in isolated health checks
 from backend.app.db.organization_models import RolePermission, ScopedRole
 
 BATCH = 1000
@@ -45,6 +46,33 @@ CHECKS = {
         WHERE r.status='PUBLISHED' AND (s.dataset_id IS NULL OR r.reviewer_id IS NULL OR r.publisher_id IS NULL
            OR r.author_id=r.reviewer_id OR r.author_id=r.publisher_id OR r.reviewer_id=r.publisher_id
            OR length(trim(coalesce(r.review_note,'')))<10)""",
+    "invalidMetricApprovals": """
+        SELECT COUNT(*) FROM biz_scoped_metric_version v
+        WHERE (v.status IN ('PUBLISHED','WITHDRAWN') AND
+              (v.published_at IS NULL OR v.publisher_id IS NULL OR v.reviewer_id IS NULL
+               OR v.author_id=v.reviewer_id OR v.author_id=v.publisher_id OR v.publisher_id=v.reviewer_id
+               OR length(trim(coalesce(v.review_note,'')))<10))
+           OR (v.published_at IS NOT NULL AND v.status NOT IN ('PUBLISHED','WITHDRAWN'))""",
+    "invalidMetricSources": """
+        SELECT COUNT(*) FROM biz_metric_binding b
+        JOIN biz_scoped_metric_version v ON b.version_id=v.id
+        JOIN biz_scoped_metric m ON m.id=v.metric_id
+        LEFT JOIN sys_asset_scope s ON b.dataset_id=s.dataset_id AND m.tenant_id=s.tenant_id
+                                    AND m.department_id=s.department_id
+        LEFT JOIN ast_dataset a ON b.dataset_id=a.asset_id AND a.owner_tenant_id=m.tenant_id
+                               AND a.layer_code='ADS' AND a.status='ONLINE' AND a.table_name=b.table_name
+        LEFT JOIN ast_column c ON c.dataset_id=b.dataset_id AND c.asset_id=b.column_id
+                              AND c.column_name=b.column_name AND c.data_type=b.field_type
+        WHERE v.status='PUBLISHED' AND (s.dataset_id IS NULL OR a.asset_id IS NULL OR c.asset_id IS NULL)""",
+    "invalidMetricDependencies": """
+        SELECT COUNT(*) FROM rel_metric_dependency e
+        JOIN biz_scoped_metric_version v ON e.version_id=v.id
+        JOIN biz_scoped_metric m ON v.metric_id=m.id
+        LEFT JOIN biz_scoped_metric_version p ON e.input_id=p.id
+        LEFT JOIN biz_scoped_metric i ON p.metric_id=i.id AND m.tenant_id=i.tenant_id
+                                     AND m.department_id=i.department_id
+        WHERE v.status='PUBLISHED' AND (i.id IS NULL OR i.id=m.id OR p.published_at IS NULL
+                                      OR p.valid_from>v.valid_from OR p.published_at>v.published_at)""",
     "invalidReportSources": """
         SELECT COUNT(*) FROM biz_report_version v
         LEFT JOIN biz_report_item i ON v.item_id=i.id

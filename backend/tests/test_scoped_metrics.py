@@ -130,3 +130,5 @@ def test_field_loss_masks_binding_search(users, factory):
     assert item["underReview"] and not item["results"]
     assert not read(users, datasetId="a1")
     assert not read(users, q="same")
+    from scripts import native_operations
+    assert native_operations.run(factory)["checks"]["invalidMetricSources"] == 1

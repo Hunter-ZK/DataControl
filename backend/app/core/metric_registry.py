@@ -37,7 +37,10 @@ def _timeline(tenant, departments, day):
 def _rows(tenant, departments, day):
     current = _timeline(tenant, departments, day)
     return (select(Metric, Version, current.c.until).select_from(Metric).join(Version, Version.metric_id == Metric.id)
-            .join(current, current.c.id == Version.id).where(Version.status == "PUBLISHED"))
+            .join(current, current.c.id == Version.id).where(
+                Version.status == "PUBLISHED", Version.reviewer_id.is_not(None), Version.publisher_id.is_not(None),
+                Version.reviewer_id != Version.author_id, Version.publisher_id != Version.author_id,
+                Version.publisher_id != Version.reviewer_id, func.length(func.trim(Version.review_note)) >= 10))
 
 
 def _field_stmt(tenant, department):
