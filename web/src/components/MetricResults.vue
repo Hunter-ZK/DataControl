@@ -48,6 +48,10 @@
             <span>表项 {{ row.itemCode }}</span></div>
           <strong class="cell">单元格 {{ row.position }}</strong>
         </header>
+        <section v-if="verdict" class="verdict" :class="verdict.decision">
+          <b>{{ labels[verdict.decision] }}</b>
+          <p v-for="(reason, i) in verdict.reasons" :key="i">{{ reason }}</p>
+        </section>
         <dl>
           <dt>结果表</dt><dd>
             <button class="link" @click="emit('locate', row)">
@@ -63,10 +67,6 @@
           <dt>可汇总维度</dt><dd>{{ row.additiveDimensions.join('、') || '未登记可汇总维度' }}</dd>
           <dt>定位条件</dt><dd>{{ row.conditions || '未登记附加条件' }}</dd>
         </dl>
-        <section v-if="verdict" class="verdict" :class="verdict.decision">
-          <b>{{ labels[verdict.decision] }}</b>
-          <p v-for="(reason, i) in verdict.reasons" :key="i">{{ reason }}</p>
-        </section>
       </article>
     </template>
   </section>

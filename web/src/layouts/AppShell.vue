@@ -7,7 +7,7 @@
       </RouterLink>
 
       <button class="collapse-nav" :aria-label="navCollapsed ? '展开侧边栏' : '折叠侧边栏'" :title="navCollapsed ? '展开导航' : '收起导航'" @click="navCollapsed=!navCollapsed"><PanelLeftClose :size="16"/></button>
-      <nav v-if="portal" class="nav" aria-label="主导航">
+      <nav v-if="portal" class="nav scoped-nav" aria-label="主导航">
         <div v-for="group in groups" :key="group.title" class="nav-group">
           <div class="nav-section">{{group.title}}</div>
           <button v-for="entry in group.items" :key="entry.key" type="button" class="nav-item"
@@ -361,4 +361,14 @@ button.nav-item.router-link-exact-active{background:linear-gradient(95deg,#e7f1f
 button.soft-action{cursor:pointer}
 .help-rows b{display:block;margin-bottom:3px;color:var(--dc-text)}
 .help-rows p{margin:0 0 16px;line-height:1.7;color:var(--dc-text-2)}
+/* Keep the portal account and overview visible after adding the metric and code directories. */
+.scoped-nav{margin-top:8px}
+.scoped-nav .nav-group{margin-bottom:6px}
+.scoped-nav .nav-section{padding:9px 13px 4px}
+.scoped-nav .nav-item{min-height:clamp(36px,4.6vh,49px);padding:7px 14px}
+@media(max-height:800px){
+  .scoped-nav .nav-section{padding:4px 13px 2px}
+  .scoped-nav .nav-item{min-height:34px;padding:5px 14px}
+  .scoped-nav .nav-group{margin-bottom:4px}
+}
 </style>
