@@ -96,6 +96,14 @@ def test_organization_provisioning_and_department_isolation(tmp_path, monkeypatc
         edges = lineage.json()["data"]
         assert [(e["source"], e["target"]) for e in edges] == [("synthetic-a", "synthetic-d")]
         assert "taskName" not in edges[0] and "hidden-" not in lineage.text
+        assert "nodes" not in lineage.json()
+        graph = portal.get("/api/v1/scoped/datasets/synthetic-a/lineage?includeFields=true")
+        assert graph.json()["data"] == edges
+        assert {n["assetId"] for n in graph.json()["nodes"]} == {"synthetic-a", "synthetic-d"}
+        assert all(n["columns"][0]["isPrimaryKey"] is None for n in graph.json()["nodes"])
+        # Both tables have an 'id' column. Neither the key flag nor a link may be guessed.
+        assert not graph.json()["fieldLinks"] and "hidden-" not in graph.text
+        assert portal.get("/api/v1/scoped/datasets/synthetic-b/lineage?includeFields=true").status_code == 404
         assert portal.get("/api/v1/scoped/datasets/synthetic-b/lineage").status_code == 404
         assert portal.get("/api/v1/scoped/datasets/synthetic-c/lineage").status_code == 404
         assert portal.get("/api/v1/relations/graph/synthetic-a").status_code == 403

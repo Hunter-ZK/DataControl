@@ -67,7 +67,8 @@ def test_lifecycle_and_reuse_checks(users, monkeypatch):
     assert published["version"] == 1
     first, = read(users, q="m01", datasetId="a1")
     assert first["references"][0]["position"] == "B12"
-    assert read(users, reportVersionId=first["references"][0]["versionId"]) == [first]
+    assert "结果定位" in first["matchReasons"]
+    assert read(users, reportVersionId=first["references"][0]["versionId"]) == [first | {"matchReasons": []}]
     url = URL + "/" + first["id"]
     for who in ("hidden", "other"):
         assert not ok(users[who].get(URL, params={"period": SEP}))
@@ -143,3 +144,77 @@ def test_field_loss_masks_binding_search(users, factory):
     assert not read(users, q="same")
     from scripts import native_operations
     assert native_operations.run(factory)["checks"]["invalidMetricSources"] == 1
+
+
+def test_business_directory_search_and_visibility(users, factory):
+    pub = publish(users, spec(systemCode="资产业务"))
+    publish(users, spec("DEFINITION", results=[], systemCode="风险管理", topic="贷款风险"))
+    first, = read(users, q="资产业务 期末 万元 M01 org", systemCode="资产业务", hasResult="yes",
+                  frequency="MONTH", timeBehavior="SNAPSHOT")
+    assert first["systemName"] == "资产业务" and first["departmentName"] == "a1"
+    assert {"业务分类", "定义与口径", "结果定位"} <= set(first["matchReasons"])
+    assert not read(users, q="第二条", frequency="YEAR")
+    assert not read(users, q="%", systemCode="资产业务")
+    assert read(users, hasResult="no")[0]["code"] == "DEFINITION"
+    url = URL + "/discovery?period=" + SEP
+    data = ok(users["reader"].get(url))
+    assert data["total"] == 2 and data["withResults"] == 1
+    assert data["systems"][0]["topics"] == [{"name": "金融统计", "count": 1}]
+    assert not data["rankings"] and not data["recent"]
+    assert ok(users["hidden"].get(url))["systems"] == []
+    assert users["reader"].get(url + "&days=45").status_code == 422
+    query = ADMIN + "?departmentId=a1&systemCode=资产业务&q=期末&status=PUBLISHED"
+    assert ok(users["author_admin"].get(query))[0]["id"] == pub["id"]
+    with factory.begin() as db:
+        db.get(Dataset, "a1").status = "OFFLINE"
+    assert not read(users, q="org")
+    assert not read(users, hasResult="yes")
+    assert not ok(users["reader"].get(url))["withResults"]
+
+
+def test_usage_scope_dedup_and_withdrawal(users, factory):
+    from backend.app.core import auth_sessions
+    from backend.app.db.metric_models import MetricVisit
+    from datetime import timedelta
+    from sqlalchemy import update
+
+    row = publish(users, spec())
+    url = URL + "/" + row["id"]
+    board = URL + "/discovery?period=" + SEP
+    data = dict(period=SEP, versionId=row["versionId"])
+    assert ok(users["reader"].get(url + "?period=" + SEP))
+    assert not ok(users["reader"].get(board))["rankings"]
+    for who in ("hidden", "other"):
+        assert users[who].post(url + "/views", json=data).status_code == 404
+        assert users[who].get(url + "/history?period=" + SEP).status_code == 404
+    assert users["reader"].post(url + "/views", json=data | {"versionId": "wrong"}).status_code == 409
+    for who in ("reader", "reader", "author"):
+        ok(users[who].post(url + "/views", json=data))
+    top, = ok(users["review"].get(board))["rankings"]
+    assert top["views"] == top["visitors"] == 2 and top["lastViewedAt"] is None
+    assert not ok(users["review"].get(board))["recent"]
+    assert not ok(users["review"].get(board + "&systemCode=不存在"))["rankings"]
+    assert not ok(users["other"].get(board))["rankings"]
+    assert ok(users["reader"].get(board))["recent"][0]["lastViewedAt"].endswith("Z")
+    with factory.begin() as db:
+        past = auth_sessions.now() - timedelta(days=7)
+        db.execute(update(MetricVisit).values(visited_on=past.date(), last_viewed_at=past))
+    assert not ok(users["reader"].get(board))["rankings"]
+    ok(users["reader"].post(url + "/views", json=data))
+    top, = ok(users["reader"].get(board + "&days=30"))["rankings"]
+    assert top["views"] == 3 and top["visitors"] == 2
+    ok(change(users, row, "withdraw", "publish"))
+    assert not ok(users["reader"].get(board))["rankings"]
+    assert users["reader"].post(url + "/views", json=data).status_code == 404
+
+
+def test_history_respects_date_and_never_includes_drafts(users):
+    row = publish(users, spec())
+    new = publish(users, spec(systemCode="资产", validFrom="2026-11-01", results=[]), row["versionId"])
+    ok(create(users, spec(name="内部待审", validFrom="2026-11-10", results=[]), new["versionId"]))
+    url = URL + "/" + row["id"] + "/history?period="
+    item, = ok(users["reader"].get(url + SEP))
+    assert item["grain"] == "月 × 地区" and item["version"] == 1
+    after = ok(users["reader"].get(url + NOV))
+    assert [v["version"] for v in after] == [2, 1] and after[1]["effectiveTo"] == "2026-11-01"
+    assert after[0]["systemName"] == "资产" and after[1]["grain"] == "无可见结果粒度"

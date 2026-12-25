@@ -10,7 +10,7 @@ from sqlalchemy.orm import selectinload
 from backend.app.api.organization import audit, commit
 from backend.app.api.scoped_knowledge import allowed_departments, check_action, envelope, membership, scoped_assets
 from backend.app.api.scoped_reports import Actor, DB, ID, Input, Limit, Offset, Revision
-from backend.app.core import access_policy, auth_sessions, metric_registry as registry
+from backend.app.core import access_policy, auth_sessions, metric_discovery, metric_registry as registry
 from backend.app.core.metric_contract import MetricSpec, ReuseNeed, assess
 from backend.app.db.metric_models import MetricIdentity as Metric, MetricVersion as Version, ResultBinding
 from backend.app.db.models import Dataset
@@ -28,6 +28,11 @@ Search = Annotated[str, Query(max_length=128)]
 
 
 class Assessment(ReuseNeed):
+    versionId: ID
+
+
+class Visit(Input):
+    period: date
     versionId: ID
 
 
@@ -51,9 +56,32 @@ class Transition(Input):
 @router.get("")
 def browse(period: date, actor: Actor, db: DB, q: Search = "", topic: Search = "",
            kind: Literal["BASE", "DERIVED", "COMPOSITE", ""] = "", offset: Offset = 0, limit: Limit = 30,
+           systemCode: Search = "", frequency: Literal["DAY", "MONTH", "QUARTER", "YEAR", ""] = "",
+           timeBehavior: Literal["SNAPSHOT", "FLOW", "AVERAGE", "RATIO", ""] = "",
+           hasResult: Literal["yes", "no", ""] = "",
            datasetId: ID | None = None, reportVersionId: ID | None = None):
     return registry.project(db, actor, membership(db, actor), period, q=q, topic=topic, kind=kind,
-                            offset=offset, limit=limit, dataset_id=datasetId, report_id=reportVersionId)
+                            offset=offset, limit=limit, dataset_id=datasetId, report_id=reportVersionId,
+                            system=systemCode, behavior=timeBehavior, frequency=frequency, has_result=hasResult)
+
+
+@router.get("/discovery")
+def discovery(period: date, actor: Actor, db: DB, days: int = 7, systemCode: Search = ""):
+    if days not in (7, 30):
+        raise HTTPException(422, "访问统计仅支持近 7 天或 30 天。")
+    return envelope(metric_discovery.discover(db, actor, membership(db, actor), period, days, systemCode))
+
+
+@router.post("/{metric_id}/views")
+def record_view(metric_id: ID, body: Visit, actor: Actor, db: DB):
+    metric_discovery.visit(db, actor, membership(db, actor), body.period, metric_id, body.versionId)
+    commit(db)
+    return envelope({"recorded": True})
+
+
+@router.get("/{metric_id}/history")
+def history(metric_id: ID, period: date, actor: Actor, db: DB):
+    return envelope(metric_discovery.history(db, actor, membership(db, actor), period, metric_id))
 
 
 @router.get("/{metric_id}")
@@ -90,6 +118,7 @@ def _display(db, rows):
     data = []
     for metric, row in rows:
         spec = MetricSpec.model_validate_json(row.spec).model_dump(mode="json")
+        spec["systemCode"] = row.system_code
         for i, r in enumerate(spec["results"]):
             if (row.id, i) in bindings:
                 r.update(bindings[row.id, i])
@@ -102,13 +131,22 @@ def _display(db, rows):
 
 
 @admin_router.get("")
-def versions(departmentId: ID, actor: Actor, db: DB, limit: Limit = 50, offset: Offset = 0):
+def versions(departmentId: ID, actor: Actor, db: DB, limit: Limit = 50, offset: Offset = 0,
+             q: Search = "", systemCode: Search = "", status: Search = ""):
     tenant = _department(db, actor, departmentId)
     stmt = (select(Metric, Version).join(Version, Metric.id == Version.metric_id)
             .where(Metric.tenant_id == tenant, Metric.department_id == departmentId))
+    systems = list(db.scalars(stmt.with_only_columns(Version.system_code).distinct().order_by(Version.system_code)))
+    if systemCode:
+        stmt = stmt.where(Version.system_code == systemCode)
+    if status:
+        stmt = stmt.where(Version.status == status)
+    if q.strip():
+        stmt = stmt.where(or_(*(col.icontains(q.strip(), autoescape=True) for col in (
+            Metric.code, Version.name, Version.topic, Version.system_code, Version.search_text))))
     total = db.scalar(select(func.count()).select_from(stmt.subquery()))
     rows = list(db.execute(stmt.order_by(Metric.code, Version.version.desc()).offset(offset).limit(limit)))
-    return dict(code="OK", total=total, data=_display(db, rows))
+    return dict(code="OK", total=total, systems=systems, data=_display(db, rows))
 
 
 @admin_router.get("/assets")

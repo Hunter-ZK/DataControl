@@ -23,7 +23,7 @@ python scripts/native_readiness.py template "$REVIEW"
 |---|---|
 | 组织与身份 | `operator`、`tenantId` 与批准记录及外部核定值一致。仅允许 `departmentIds` 中的一个已核定部门。至少两台独立 Linux 主机记录在 `hostIds`。 |
 | 访问边界 | 用户端与管理端分别使用规范的 HTTPS 域名，不含端口、路径或参数。管理网以规范的私有 CIDR 登记。独立会话、管理强认证、关闭注册均为真。 |
-| 数据与凭据 | `database=postgresql-application`，`schema=20261225_0029`，`databaseTLS=verify-full`，`credentials=managed`，`metadataOnly=true`，`testCredentials=false`，`demoAccounts=0`。 |
+| 数据与凭据 | `database=postgresql-application`，`schema=20261225_0030`，`databaseTLS=verify-full`，`credentials=managed`，`metadataOnly=true`，`testCredentials=false`，`demoAccounts=0`。 |
 | 入口 | `surfaces` 依序仅含 `portal`、`admin`。Agent、Worker、SQL、外连和停止标记均为假。停止标记为真时拒绝核验通过。 |
 
 运行摘要只描述被检查的拟部署配置。脚本不能读取实际网段策略、凭据来源、运行身份、数据库现状或证书信任。平台与安全人员另行核实，保留独立原件。人员、授权、配置、制品或证据变更后重新申请。发现撤权失效、错版、跨部门可见或无审核发布，现场先停流，保存变更与审计记录，再查证和回退。
@@ -36,7 +36,7 @@ python scripts/native_readiness.py template "$REVIEW"
 - P05 至少 100 张允许表和 20 张受限表。每条 `questions` 记录包含唯一的 `questionSha256`、类型 `kind`、目标 ID 数组 `expected`、按顺序返回的 ID 数组 `returned`。至少 200 题，完整规范名 `canonical` 须首位全对。它与其他单目标 `single` 合计前五命中率至少 95%。多目标 `multi` 以各题找回目标数之和除以目标总数，至少 95%。
 - P06 要求编审发分离、并发、未来版本、撤回、旧期反馈、受控交接和跨页日期一致均有证据。
 - P07 的 `sessions` 每行填写匿名编号 `participant`、部门 `department`、顺序 `order`（`old-first` 或 `new-first`）、等难异题编号 `oldTask` 与 `newTask`、`equivalent`、两次用时 `oldSeconds` 和 `newSeconds`，并独立记录 `independent`、`region`、`period`、`source`。至少 10 人、两部门并含目标部门，两种顺序均须出现。120 秒内独立完成并答对三项的占比至少 90%，两组中位用时比较要求缩短至少 30%。
-- P09–P11 包括告警到人、脱敏追踪、停止接流、恢复、离线验签、安全、回退与许可证。P10 的 `sourceHost` 和 `targetHost` 必须不同，且独立集群。两份表名到内容摘要的映射必须完全一致，覆盖 0029 版本的 61 张表。备份后批准与撤权的匿名事件 ID 数组均不可为空，逐项核对追补集合，旧会话下一次读取必须拒绝。恢复时间不超过 1800 秒，丢失窗口不超过 300 秒，治理记录差异为零。月可用性另行观察。
+- P09–P11 包括告警到人、脱敏追踪、停止接流、恢复、离线验签、安全、回退与许可证。P10 的 `sourceHost` 和 `targetHost` 必须不同，且独立集群。两份表名到内容摘要的映射必须完全一致，覆盖 0030 版本的 62 张表。备份后批准与撤权的匿名事件 ID 数组均不可为空，逐项核对追补集合，旧会话下一次读取必须拒绝。恢复时间不超过 1800 秒，丢失窗口不超过 300 秒，治理记录差异为零。月可用性另行观察。
 
 ### P08 报送高峰实测
 

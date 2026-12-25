@@ -1,32 +1,11 @@
 """Project only facts attached to authorized identities. No queries against the legacy global catalog."""
 import os
 
-from sqlalchemy import and_, or_, select
-from sqlalchemy.orm import aliased
+from sqlalchemy import select
 
 from backend.app.core import access_policy
-from backend.app.db.lineage_models import ColumnLineage
-from backend.app.db.models import ChangeLog, Column, Dataset, Favorite
-
-
-def field_links(db, allowed, key):
-    src, dst = aliased(Column), aliased(Column)
-    a, b = aliased(Dataset), aliased(Dataset)
-    edge = ColumnLineage
-    rows = db.execute(
-        select(edge, src, dst, a, b)
-        .join(src, and_(edge.src_column_id == src.asset_id, edge.src_dataset_id == src.dataset_id))
-        .join(dst, and_(edge.dst_column_id == dst.asset_id, edge.dst_dataset_id == dst.dataset_id))
-        .join(a, a.asset_id == src.dataset_id).join(b, b.asset_id == dst.dataset_id)
-        .where(src.dataset_id.in_(allowed), dst.dataset_id.in_(allowed),
-               or_(src.dataset_id == key, dst.dataset_id == key)).order_by(edge.id).limit(201))
-
-    def endpoint(table, c):
-        return {"id": c.asset_id, "datasetId": table.asset_id, "table": table.table_name, "column": c.column_name}
-
-    return [{"source": endpoint(a, src), "target": endpoint(b, dst),
-             "evidence": e.evidence if e.evidence in ("CONFIRMED", "INFERRED") else "UNKNOWN"}
-            for e, src, dst, a, b in rows]
+from backend.app.core.scoped_lineage import field_links
+from backend.app.db.models import ChangeLog, Favorite
 
 
 def project(db, actor, row, allowed):
@@ -59,6 +38,7 @@ def project(db, actor, row, allowed):
             "fieldLinks": links[:200], "fieldLinksTruncated": len(links) > 200,
             "favorited": db.get(Favorite, (actor.id, "TABLE", key)) is not None,
             "columns": [{"assetId": c.asset_id, "ordinalNo": c.ordinal_no, "columnName": c.column_name,
+                         "isPrimaryKey": c.is_primary_key,
                          "cnName": c.cn_name, "unit": c.unit, "standardNo": c.standard_no, "codeTableNo": c.code_table_no,
                          "codeValues": [{"value": k, "name": v} for k, v in codes.get(c.code_table_no, ())],
                          "dataType": c.data_type, "description": c.biz_definition, "bizDefinition": c.biz_definition}

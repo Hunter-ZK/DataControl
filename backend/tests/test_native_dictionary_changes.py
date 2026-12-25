@@ -228,8 +228,8 @@ def test_approved_metadata_is_scoped_to_columns_and_reversible(batch):
     table = deepcopy(c.original[0])
     c.change["tables"] = [table]
     region, balance = table["columns"]
-    region.update(bizDefinition="按机构所在地登记的地区编号。", standardNo="STD-REGION", codeTableNo="REF-AREA")
-    balance.update(unit="万元", bizDefinition="统计期末在账余额，单位为万元。")
+    region.update(isPrimaryKey=True, bizDefinition="按机构所在地登记的地区编号。", standardNo="STD-REGION", codeTableNo="REF-AREA")
+    balance.update(isPrimaryKey=False, unit="万元", bizDefinition="统计期末在账余额，单位为万元。")
     _file(c.path, c.change)
     # Even matching global identifiers must never make global definitions or values visible.
     with c.factory() as db:
@@ -254,6 +254,7 @@ def test_approved_metadata_is_scoped_to_columns_and_reversible(batch):
         first, second = result["columns"]
         assert (first["assetId"], first["standardNo"], first["codeTableNo"], first["codeValues"]) == (
             region["fieldId"], "STD-REGION", "REF-AREA", [])
+        assert first["isPrimaryKey"] is True and second["isPrimaryKey"] is False
         assert second["unit"] == "万元" and second["bizDefinition"] == balance["bizDefinition"]
         assert "全局不可读" not in str(result)
     undo = run(c, "preview", reverse=True)["planSha256"]
@@ -268,6 +269,7 @@ def test_omitted_attributes_follow_field_id_and_explicit_null_is_reversible(batc
     a, b = first["columns"]
     with c.factory() as db:
         region = db.get(Column, a["fieldId"])
+        region.is_primary_key = True
         region.biz_definition, region.standard_no = "按机构划分", "STD-REGION"
         db.get(Column, b["fieldId"]).unit = "元"
         db.commit()
@@ -283,6 +285,7 @@ def test_omitted_attributes_follow_field_id_and_explicit_null_is_reversible(batc
     change = plan["items"][0]
     changed = change["after"]["columns"]
     assert changed[0]["unit"] == "元" and "unit" not in changed[1]
+    assert changed[1]["isPrimaryKey"] is True
     assert changed[1]["bizDefinition"] == "按机构划分" and "standardNo" not in changed[1]
     assert changed[2]["unit"] == "%"
     run(c, "approve", plan["planSha256"])

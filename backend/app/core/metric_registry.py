@@ -4,7 +4,7 @@ from datetime import date
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import and_, delete, func, or_, select, tuple_
+from sqlalchemy import and_, case, delete, func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from backend.app.core import auth_sessions, report_governance, report_service, scoped_permissions as permissions
@@ -13,7 +13,7 @@ from backend.app.db.metric_models import (
     MetricDependency as Edge, MetricIdentity as Metric, MetricVersion as Version, ResultBinding as Binding,
 )
 from backend.app.db.models import Column, Dataset
-from backend.app.db.organization_models import AssetScope
+from backend.app.db.organization_models import AssetScope, Department
 from backend.app.db.report_models import ReportItem, ReportVersion
 
 
@@ -34,13 +34,16 @@ def _timeline(tenant, departments, day):
         window.c.valid_from <= day, or_(window.c.until.is_(None), window.c.until > day)).cte("applicable_metric")
 
 
+def approved():
+    return and_(Version.status == "PUBLISHED", Version.reviewer_id.is_not(None), Version.publisher_id.is_not(None),
+                Version.reviewer_id != Version.author_id, Version.publisher_id != Version.author_id,
+                Version.publisher_id != Version.reviewer_id, func.length(func.trim(Version.review_note)) >= 10)
+
+
 def _rows(tenant, departments, day):
     current = _timeline(tenant, departments, day)
     return (select(Metric, Version, current.c.until).select_from(Metric).join(Version, Version.metric_id == Metric.id)
-            .join(current, current.c.id == Version.id).where(
-                Version.status == "PUBLISHED", Version.reviewer_id.is_not(None), Version.publisher_id.is_not(None),
-                Version.reviewer_id != Version.author_id, Version.publisher_id != Version.author_id,
-                Version.publisher_id != Version.reviewer_id, func.length(func.trim(Version.review_note)) >= 10))
+            .join(current, current.c.id == Version.id).where(approved()))
 
 
 def _field_stmt(tenant, department):
@@ -180,6 +183,7 @@ def bind(db, actor, identity, row, spec: MetricSpec, *, verify=False):
         targets.append(dict(version_id=row.id, ordinal=n, dataset_id=dataset.asset_id, column_id=column.asset_id,
                             table_name=dataset.table_name, column_name=column.column_name, field_type=column.data_type,
                             form_code=result.formCode, form_version=result.formVersion, position=result.position,
+                            frequency=result.frequency, grain=" × ".join(result.dimensions),
                             item_code=result.itemCode, report_version_id=reports.get((result.formCode, result.itemCode))))
     if verify:
         old = list(db.scalars(select(Binding).where(Binding.version_id == row.id).order_by(Binding.ordinal)))
@@ -191,6 +195,9 @@ def bind(db, actor, identity, row, spec: MetricSpec, *, verify=False):
     db.add_all([Edge(version_id=row.id, input_id=pid) for pid in parents])
     db.add_all([Binding(**tg) for tg in targets])
     row.name, row.topic, row.kind = spec.name, spec.topic, spec.kind
+    row.system_code, row.behavior = spec.systemCode, spec.timeBehavior
+    row.search_text = "\n".join((spec.definition, spec.formula, spec.filters, spec.unit, spec.geography,
+                                 spec.sourceTitle, spec.sourceClause, spec.aggregation, spec.nullPolicy))
     row.spec, row.valid_from = spec.model_dump_json(), spec.validFrom
 
 
@@ -218,11 +225,37 @@ def draft(db, actor, member, department, spec, base):
     return identity, row
 
 
+def searchable_bindings(db, actor, tenant, allowed, day):
+    authorized = report_service._authorized_versions(db, actor, day, auth_sessions.now(), None)
+    return (visible_bindings(tenant, allowed)
+            .where(or_(Binding.report_version_id.in_(authorized.with_only_columns(ReportVersion.id)),
+                       and_(Binding.report_version_id.is_(None),
+                            tuple_(Metric.department_id, func.lower(Binding.form_code)).not_in(
+                                _registered_forms(db, actor, None))))))
+
+
+def _matches(item, terms):
+    result_keys = ("formCode", "position", "itemCode", "formVersion", "tableName", "bizName", "columnName")
+    fields = {
+        "编码": item["code"], "名称": item["name"], "业务分类": item["systemName"] + " " + item["topic"],
+        "定义与口径": " ".join(item[key] for key in ("definition", "filters", "formula", "geography", "unit",
+                                               "aggregation", "nullPolicy")),
+        "制度依据": item["sourceTitle"] + " " + item["sourceClause"],
+        "结果定位": " ".join(r[key] or "" for r in item["results"] for key in result_keys),
+        "结果粒度": " ".join(" × ".join(r["dimensions"]) for r in item["results"]),
+    }
+    return [key for key, value in fields.items() if any(term in value.lower() for term in terms)]
+
+
 def project(db, actor, member, day: date, *, q="", topic="", kind="", offset=0, limit=30,
-            metric_id=None, dataset_id=None, report_id=None):
+            metric_id=None, dataset_id=None, report_id=None, system="", frequency="", behavior="", has_result=""):
     """Page visible identities first. Pull their fixed cells, references and dependencies in batches."""
     allowed = permissions.readable_departments(actor.id, member.tenant_id)
     source = _rows(member.tenant_id, allowed, day)
+    if system:
+        source = source.where(Version.system_code == system)
+    if behavior:
+        source = source.where(Version.behavior == behavior)
     # Detail and assessment only consume the one selected identity. The department
     # directory is needed for navigation on the list, never for those two paths.
     topics = [] if metric_id else list(db.scalars(
@@ -233,32 +266,36 @@ def project(db, actor, member, day: date, *, q="", topic="", kind="", offset=0, 
         source = source.where(Version.topic == topic)
     if kind:
         source = source.where(Version.kind == kind)
-    term = q.strip()
+    term = q.strip().lower()
+    terms = list(dict.fromkeys(term.split()))
+    if len(terms) > 8:
+        raise HTTPException(422, "一次最多组合 8 个关键词。")
     ordering = []
-    if dataset_id or report_id or term:
-        # A stale field must not be searchable via its former name, id or report link,
-        # even when the metric definition remains visible to the department.
-        authorized = report_service._authorized_versions(db, actor, day, auth_sessions.now(), None)
-        attached = (visible_bindings(member.tenant_id, allowed).with_only_columns(Binding.version_id)
-                    .where(or_(Binding.report_version_id.in_(authorized.with_only_columns(ReportVersion.id)),
-                               and_(Binding.report_version_id.is_(None),
-                                    tuple_(Metric.department_id, func.lower(Binding.form_code)).not_in(
-                                        _registered_forms(db, actor, None))))))
+    if dataset_id or report_id or frequency or has_result or terms:
+        attached = searchable_bindings(db, actor, member.tenant_id, allowed, day)
         if dataset_id:
             attached = attached.where(Binding.dataset_id == dataset_id)
         if report_id:
             attached = attached.where(Binding.report_version_id == report_id)
-        if dataset_id or report_id:
-            source = source.where(Version.id.in_(attached))
-    if term:
-        from sqlalchemy import case
-        textcols = (Metric.code, Version.name, Version.topic)
-        linked = attached.where(or_(*[col.icontains(term, autoescape=True) for col in (
-            Binding.form_code, Binding.item_code, Binding.position, Binding.table_name, Binding.column_name)]))
-        source = source.where(or_(*(col.icontains(term, autoescape=True) for col in textcols),
-                                  Version.id.in_(linked)))
-        ordering.append(case((or_(func.lower(Version.name) == term.lower(), func.lower(Metric.code) == term.lower()), 0),
-                             else_=1))
+        if frequency:
+            attached = attached.where(Binding.frequency == frequency)
+        links = attached.with_only_columns(
+            Binding.version_id, Binding.form_code, Binding.item_code, Binding.position, Binding.form_version,
+            Binding.table_name, Binding.column_name, Binding.grain, Dataset.biz_name).cte("visible_cells")
+        if dataset_id or report_id or frequency or has_result == "yes":
+            source = source.where(Version.id.in_(select(links.c.version_id)))
+        if has_result == "no":
+            source = source.where(Version.id.not_in(select(links.c.version_id)))
+        for word in terms:
+            result_cols = [col for col in links.c if col.key != "version_id"]
+            matched = select(links.c.version_id).where(or_(
+                *(col.icontains(word, autoescape=True) for col in result_cols)))
+            textcols = (Metric.code, Version.name, Version.topic, Version.system_code, Version.search_text)
+            source = source.where(or_(*(col.icontains(word, autoescape=True) for col in textcols),
+                                      Version.id.in_(matched)))
+    if terms:
+        ordering.append(case((or_(func.lower(Version.name) == term, func.lower(Metric.code) == term), 0),
+                             (Version.name.icontains(term, autoescape=True), 1), else_=2))
     # Fetch one extra identity to detect the last page. Do not hydrate the sentinel.
     # Exact-code searches and single-identity reads need no second scan of grants,
     # dated report coordinates and approved versions for an identical count.
@@ -270,6 +307,9 @@ def project(db, actor, member, day: date, *, q="", topic="", kind="", offset=0, 
     else:
         total = offset + len(rows)
     data = _hydrate(db, actor, member.tenant_id, rows, day)
+    if terms:
+        for item in data:
+            item["matchReasons"] = _matches(item, terms)
     return dict(code="OK", data=data, topics=topics, total=total, nextOffset=offset+limit if offset+limit < total else None)
 
 
@@ -351,11 +391,15 @@ def _hydrate(db, actor, tenant, rows, day, *, forbidden=None):
                 reasons[child].add("上游口径存在未解决的变更或争议，暂停复用。")
         blocked = more
     output = []
+    names = dict(db.execute(select(Department.id, Department.name).where(
+        Department.tenant_id == tenant, Department.id.in_({m.department_id for m, _, _ in rows}))).all())
     for metric, row, until in rows:
         spec = specs[row.id].model_dump(mode="json")
+        spec["systemCode"] = row.system_code
         frozen = spec.pop("results")
         results = [r | attached[row.id][i] for i, r in enumerate(frozen) if i in attached[row.id]]
         output.append(dict(**spec, id=metric.id, versionId=row.id, version=row.version, departmentId=metric.department_id,
+                           systemName=row.system_code, departmentName=names.get(metric.department_id, ""), matchReasons=[],
                            validTo=until.isoformat() if until else None, results=results,
                            inputs=parents[row.id], dependents=reverse[row.id], references=list(references[row.id].values()),
                            underReview=bool(reasons[row.id]), blockedReasons=sorted(reasons[row.id])))

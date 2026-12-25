@@ -89,8 +89,11 @@ def test_fixed_result_library(factory):
     from datetime import date
 
     with factory() as db:
-        assert seed_metrics(db)["metrics"] == 12
+        assert seed_metrics(db)["metrics"] == 28
         with demo._actors(db) as people:
+            discovery = api.discovery(date(2026, 11, 30), people["reader"], db)["data"]
+            assert discovery["total"] == 28 and discovery["withResults"] == 21
+            assert len(discovery["systems"]) == 6 and not discovery["rankings"]
             result = api.browse(date(2026, 11, 30), people["reader"], db, q="ADS_GREEN_REPORT")
             assert result["total"] == 1
             green, = result["data"]

@@ -24,8 +24,9 @@ sys.path.insert(0, str(ROOT))
 HOST = "127.0.0.1"
 PORTS = (5173, 5174)
 ORIGIN = f"http://{HOST}:{PORTS[0]}"
-EDITION = "2026.12.25-3"
-UPGRADES = {"2026.12.24-1": "20261224_0027", "2026.12.24-2": "20261224_0028"}
+EDITION = "2026.12.25-4"
+UPGRADES = {"2026.12.24-1": "20261224_0027", "2026.12.24-2": "20261224_0028",
+            "2026.12.25-3": "20261225_0029"}
 ROLES = {5173: ("reader", "basic", "analyst", "external"),
          5174: ("author", "reviewer", "publisher", "manager", "successor", "supervisor")}
 
@@ -145,9 +146,14 @@ def prepare(home, refresh=False):
                 enrich(db)
                 upgrade_accounts(db, hash_password(sample["password"]))
                 sample["initial"]["users"] += 2
-        from backend.app.demo_metrics import seed_metrics
+        else:
+            from backend.app.demo_detail import seed_lineage
+            with SessionLocal.begin() as db:
+                seed_lineage(db)
+        from backend.app.demo_metrics import extend_library, seed_metrics
         with SessionLocal() as db:
-            sample["initial"].update(seed_metrics(db, upgrade=True))
+            seed = extend_library if previous["edition"] == "2026.12.25-3" else seed_metrics
+            sample["initial"].update(seed(db, upgrade=True))
             db.commit()
         save(folder / "sample.json", sample)
         print("已升级样本副本，原目录保留在", source, flush=True)

@@ -59,6 +59,8 @@ class Column(Base):
     dataset_id: Mapped[str] = mapped_column(ForeignKey("ast_dataset.asset_id"), index=True)
     column_name: Mapped[str] = mapped_column(String(128), index=True)
     ordinal_no: Mapped[int] = mapped_column(Integer)
+    # Source-dictionary key membership. NULL means metadata has never been supplied.
+    is_primary_key: Mapped[bool | None] = mapped_column(Boolean)
     cn_name: Mapped[str | None] = mapped_column(String(128), index=True)
     data_type: Mapped[str] = mapped_column(String(64))
     biz_definition: Mapped[str | None] = mapped_column(Text)

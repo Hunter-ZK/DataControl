@@ -15,16 +15,129 @@ CODES = {
 }
 
 
-def enrich(db):
+# Explicit contracts of this isolated corpus only. The clean tables lack a source
+# record identifier, and card aggregates lack the shared-credit group identifier.
+# Leave their primary keys unregistered instead of asserting incomplete keys.
+# topic -> (aggregate dimensions, amount checked against the submitted result)
+_TOPIC_KEYS = {
+    "deposit": (("deposit_type",), "deposit_balance"),
+    "green": (("green_class", "taxonomy_version"), "green_balance"),
+    "micro": (("size_class", "credit_limit"), "micro_balance"),
+    "overdue": (("overdue_days", "due_date"), "overdue_balance"),
+    "risk": (("risk_level",), "npl_balance"),
+    "cross": (("country", "direction"), "settled_amount"),
+    "loan": (("loan_type",), "loan_balance"),
+    "bill": (("bill_type", "maturity_date"), "discount_amount"),
+    "card": (None, "used_amount"),
+    "bond": (("bond_type",), "market_value"),
+    "liquidity": (("horizon_days",), "liquid_assets"),
+    "mortgage": (("ltv_ratio",), "mortgage_balance"),
+}
+
+
+# Secondary fixed-form measures explicitly routed to the ADS reporting table.
+_REPORT_FIELDS = {
+    "loan": ("write_off",), "micro": ("credit_limit",), "card": ("shared_limit", "active_count"),
+    "bond": ("face_value",), "liquidity": ("net_outflows",), "mortgage": ("collateral_value",),
+}
+
+
+def _tables(db):
     if access_policy.ENV not in {"test", "development"} or db.get_bind().dialect.name != "sqlite":
         raise RuntimeError("Only available for synthetic desktop profiles")
-    from backend.app.demo_directory import TOPICS
-    rules = {topic.code: topic.rule for topic in TOPICS}
     tables = {row.asset_id: row for row in db.scalars(select(Dataset).options(selectinload(Dataset.columns)))
               if row.asset_id.startswith(("demo-", "visible-", "hidden-")) and
               (row.biz_definition or "").startswith("【合成元数据】")}
-    if len(tables) != 204:
+    from backend.app.demo_directory import COMMON, TOPICS, VARIANTS, _regional
+
+    # A reserved prefix alone is not proof of identity. Require the exact
+    # workspace, owner, physical names and stable column IDs of the fixture.
+    def identity(table):
+        return (table.owner_tenant_id, table.workspace_code, table.table_name,
+                {c.asset_id: c.column_name for c in table.columns})
+
+    expected = {table.asset_id: identity(table) for table, _ in _regional()}
+    for topic in TOPICS:
+        for variant, layer, _, _, extra in VARIANTS:
+            key = "demo-" + topic.code + ("" if variant == "monthly" else "-" + variant)
+            names = {f"{key}-{i}": f.name for i, f in enumerate(COMMON + topic.fields + extra)}
+            expected[key] = ("a", "s", f"{layer}_{topic.code.upper()}_{variant.upper()}", names)
+    if {key: identity(table) for key, table in tables.items()} != expected:
         raise RuntimeError("样本结构与已知版本不符，原样本未改动。")
+    return tables
+
+
+def seed_lineage(db):
+    """Upgrade a private desktop copy without rewriting change history or existing facts."""
+    tables = _tables(db)
+    _seed_lineage(db, tables)
+
+
+def _seed_lineage(db, tables):
+    keys = {f"{'visible' if i < 100 else 'hidden'}-{i:03}": ("stat_date", "org_id", "region", "currency")
+            for i in range(120)}
+    confirmed = set(db.execute(select(TableLineage.src_asset_id, TableLineage.dst_asset_id)
+                               .where(TableLineage.evidence == "CONFIRMED")))
+    existing = set(db.execute(select(ColumnLineage.src_column_id, ColumnLineage.dst_column_id)))
+    columns = {k: {f.column_name: f for f in t.columns} for k, t in tables.items()}
+
+    def register(source, target, name, output=None, *, derived=False):
+        if (source, target) not in confirmed:
+            return
+        src = columns[source][name].asset_id
+        dst = columns[target][output or name].asset_id
+        if (src, dst) in existing:
+            return
+        existing.add((src, dst))
+        db.add(ColumnLineage(src_dataset_id=source, dst_dataset_id=target,
+                             src_column_id=src, dst_column_id=dst,
+                             task_name="demo.derived" if derived else "demo.direct",
+                             evidence="CONFIRMED", relation_type="DERIVED" if derived else "DIRECT"))
+
+    for topic, (dims, amount) in _TOPIC_KEYS.items():
+        monthly = "demo-" + topic
+        raw, clean, daily, report, quarterly, check = (
+            monthly + "-" + v for v in ("raw", "clean", "daily", "report", "quarterly", "check"))
+        keys[raw] = ("batch_no", "line_no")
+        keys[clean] = None
+        keys[daily] = keys[monthly] = keys[quarterly] = (
+            ("stat_date", "org_id", "client_region", "currency", *dims) if dims else None)
+        keys[report] = ("stat_date", "org_id", "form_code", "item_code")
+        keys[check] = ("stat_date", "org_id", "check_code")
+        # Only declared source pairs in the same sample topic qualify. The
+        # inferred quarterly link does not have any validated field mappings.
+        for src, dst in ((raw, clean), (clean, daily), (daily, monthly),
+                         (monthly, report), (monthly, check), (report, check)):
+            for name in ("stat_date", "org_id", "currency"):
+                register(src, dst, name)
+            if dst == check:
+                register(src, dst, amount, "delta_cny", derived=True)
+            else:
+                for measure in (amount, *_REPORT_FIELDS.get(topic, ())):
+                    register(src, dst, measure, derived=src != raw)
+                if dst != report:
+                    for name in ("client_region", *(dims or ())):
+                        register(src, dst, name)
+    register("demo-deposit-daily", "demo-deposit", "deposit_balance", "daily_avg", derived=True)
+    register("demo-deposit", "demo-deposit-report", "daily_avg", derived=True)
+    register("visible-000", "demo-loan", "loan_balance", derived=True)
+    if tables.keys() != keys.keys():
+        raise RuntimeError("合成表的标识与已知版本不符，停止升级。")
+    for key, names in keys.items():
+        if names is None:
+            continue
+        if not set(names).issubset(columns[key]):
+            raise RuntimeError("合成表的主键字段不完整，停止升级。")
+        for field in columns[key].values():
+            if field.is_primary_key is None:
+                field.is_primary_key = field.column_name in names
+    db.flush()
+
+
+def enrich(db):
+    from backend.app.demo_directory import TOPICS
+    rules = {topic.code: topic.rule for topic in TOPICS}
+    tables = _tables(db)
     for key, table in tables.items():
         monthly = key.endswith(("-check", "-report")) or table.table_name.endswith("_MONTHLY")
         table.update_freq = "季末" if key.endswith("-quarterly") else "月末" if monthly else "每日"
@@ -46,16 +159,4 @@ def enrich(db):
                 c.code_table_no = "DC-CURRENCY"
             elif c.column_name == "check_state":
                 c.code_table_no = "DC-CHECK"
-    # Only the following identifiers have a defined pass-through contract in this fixture.
-    for link in db.scalars(select(TableLineage).where(TableLineage.evidence == "CONFIRMED")):
-        a, b = tables.get(link.src_asset_id), tables.get(link.dst_asset_id)
-        if not a or not b or a.catalog_code != b.catalog_code:
-            continue
-        for name in ("stat_date", "org_id", "currency"):
-            src = next((c for c in a.columns if c.column_name == name), None)
-            dst = next((c for c in b.columns if c.column_name == name), None)
-            if src and dst:
-                db.add(ColumnLineage(src_dataset_id=a.asset_id, dst_dataset_id=b.asset_id,
-                                     src_column_id=src.asset_id, dst_column_id=dst.asset_id,
-                                     task_name="demo.direct", evidence="CONFIRMED", relation_type="DIRECT"))
-    db.flush()
+    _seed_lineage(db, tables)

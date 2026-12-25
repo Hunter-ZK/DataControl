@@ -40,7 +40,8 @@ AssetId = Annotated[str, Field(pattern="^[0-9a-f]{32}$")]
 
 
 FIELD_DETAILS = {"bizDefinition": "biz_definition", "unit": "unit",
-                 "standardNo": "standard_no", "codeTableNo": "code_table_no"}
+                 "standardNo": "standard_no", "codeTableNo": "code_table_no",
+                 "isPrimaryKey": "is_primary_key"}
 
 
 def _metadata(value: str) -> str:
@@ -149,7 +150,7 @@ def _scoped(spec):
 
 
 def _column_image(col):
-    # Keep legacy receipts byte-compatible when all four optional values are absent.
+    # Keep legacy receipts byte-compatible when optional values are absent.
     values = {key: getattr(col, name) for key, name in FIELD_DETAILS.items()}
     try:
         field = ChangeField(fieldId=col.asset_id, columnName=col.column_name, cnName=col.cn_name,

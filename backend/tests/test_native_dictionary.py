@@ -201,3 +201,24 @@ def test_cli_fails_closed_without_explicit_scoped_profile(monkeypatch, capsys):
         monkeypatch.setenv("DATACONTROL_DATABASE_URL", url)
         assert tool.main(args) == 2
         assert json.loads(capsys.readouterr().out) == {"status": "refused", "reason": "explicit_scoped_profile_required"}
+
+
+def test_explicit_key_membership_is_strict_and_part_of_replay(case):
+    first = case.spec["tables"][0]
+    first["columns"][1]["isPrimaryKey"] = "true"
+    case.digest = _file(case.path, case.spec)
+    with pytest.raises(tool.Refused, match="invalid_dictionary"):
+        _apply(case)
+    first["columns"][0]["isPrimaryKey"] = False
+    first["columns"][1]["isPrimaryKey"] = True
+    case.digest = _file(case.path, case.spec)
+    assert _apply(case)["created"] == 2
+    assert _apply(case)["status"] == "unchanged"
+    with case.factory() as db:
+        columns = db.scalars(select(Column).join(Dataset)
+                             .order_by(Dataset.table_name, Column.ordinal_no)).all()
+        assert [c.is_primary_key for c in columns] == [False, True, None, None]
+        columns[1].is_primary_key = False
+        db.commit()
+    with pytest.raises(tool.Refused, match="existing_metadata_changed"):
+        _apply(case)

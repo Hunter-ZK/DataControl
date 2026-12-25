@@ -27,6 +27,9 @@ class MetricVersion(Base):
     status: Mapped[str] = mapped_column(String(24))
     name: Mapped[str] = mapped_column(String(200))
     topic: Mapped[str] = mapped_column(String(128))
+    system_code: Mapped[str] = mapped_column(String(64), default="未分类")
+    behavior: Mapped[str] = mapped_column(String(16), default="")
+    search_text: Mapped[str] = mapped_column(Text, default="")
     kind: Mapped[str] = mapped_column(String(16))
     valid_from: Mapped[date]
     spec: Mapped[str] = mapped_column(Text)
@@ -58,6 +61,8 @@ class ResultBinding(Base):
     form_code: Mapped[str] = mapped_column(String(64))
     form_version: Mapped[str] = mapped_column(String(64))
     item_code: Mapped[str] = mapped_column(String(64))
+    frequency: Mapped[str] = mapped_column(String(16), default="")
+    grain: Mapped[str] = mapped_column(Text, default="")
     position: Mapped[str] = mapped_column(String(64))
     __table_args__ = (Index("ix_metric_form", "form_code", "form_version", "position"),)
 
@@ -67,3 +72,16 @@ class MetricDependency(Base):
     version_id: Mapped[str] = mapped_column(ForeignKey("biz_scoped_metric_version.id"), primary_key=True)
     input_id: Mapped[str] = mapped_column(ForeignKey("biz_scoped_metric_version.id"), primary_key=True)
     __table_args__ = (CheckConstraint("version_id <> input_id"),)
+
+
+class MetricVisit(Base):
+    """One authenticated reader per metric per UTC date, regardless of the selected reporting period."""
+    __tablename__ = "evt_metric_visit"
+    metric_id: Mapped[str] = mapped_column(ForeignKey("biz_scoped_metric.id"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("sys_user.id"), primary_key=True)
+    visited_on: Mapped[date] = mapped_column(primary_key=True)
+    last_viewed_at: Mapped[datetime]
+    __table_args__ = (
+        Index("ix_metric_visit_day", "visited_on", "metric_id"),
+        Index("ix_metric_visit_recent", "user_id", "last_viewed_at"),
+    )

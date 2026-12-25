@@ -89,6 +89,7 @@ class ResultSpec(_Contract):
 class MetricSpec(_Contract):
     code: Code
     name: Label
+    systemCode: str = Field(default="未分类", min_length=1, max_length=64)
     topic: str = Field(min_length=1, max_length=128)
     kind: Literal["BASE", "DERIVED", "COMPOSITE"]
     definition: str = Field(min_length=1, max_length=4000)

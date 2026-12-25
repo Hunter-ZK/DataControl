@@ -88,6 +88,7 @@ class FieldSpec(Strict):
     columnName: Name
     cnName: Label
     dataType: DataType
+    isPrimaryKey: bool | None = None
 
 
 class TableSpec(Strict):
@@ -221,11 +222,11 @@ def _existing(db, spec, digest, catalog):
     by_key = {t.key: t for t in spec.tables}
     for row, scope in rows:
         table = by_key.get((row.workspace_code, row.table_name))
-        actual = sorted((c.ordinal_no, c.column_name, c.cn_name, c.data_type) for c in row.columns)
+        actual = sorted((c.ordinal_no, c.column_name, c.cn_name, c.data_type, c.is_primary_key) for c in row.columns)
         if (not table or not scope or scope.tenant_id != spec.tenantId or scope.department_id != spec.departmentId
                 or row.catalog_code != catalog or row.status != "ONLINE" or row.layer_code != table.layerCode
                 or row.biz_name != table.bizName or actual != [
-                    (n, c.columnName, c.cnName, c.dataType) for n, c in enumerate(table.columns, 1)]):
+                    (n, c.columnName, c.cnName, c.dataType, c.isPrimaryKey) for n, c in enumerate(table.columns, 1)]):
             raise Refused("existing_metadata_changed")
     return True
 
@@ -240,7 +241,8 @@ def _create(db, spec, digest, code, catalog):
                       workspace_code=table.workspaceCode, table_name=table.key[1],
                       biz_name=table.bizName, layer_code=table.layerCode, catalog_code=code, status="ONLINE")
         row.columns = [Column(asset_id=uuid4().hex, column_name=c.columnName, cn_name=c.cnName,
-                              data_type=c.dataType, ordinal_no=n) for n, c in enumerate(table.columns, 1)]
+                              data_type=c.dataType, ordinal_no=n, is_primary_key=c.isPrimaryKey)
+                       for n, c in enumerate(table.columns, 1)]
         rows.append(row)
     db.add_all(rows)
     db.flush()

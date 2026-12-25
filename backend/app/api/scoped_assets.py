@@ -3,13 +3,13 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import and_, case, func, literal, or_, select, true
-from sqlalchemy.orm import Session, aliased, joinedload, load_only
+from sqlalchemy.orm import Session, joinedload, load_only
 
 from backend.app.api.assets import get_db
 from backend.app.api.auth import get_current_user
 from backend.app.core import access_policy, scoped_permissions as policy
-from backend.app.db.models import Catalog, Column, Dataset, Favorite, TableLineage, User
-from backend.app.core import scoped_detail
+from backend.app.db.models import Catalog, Column, Dataset, Favorite, User
+from backend.app.core import scoped_detail, scoped_lineage
 from sqlalchemy.exc import IntegrityError
 from backend.app.db.organization_models import AssetScope, ScopedKnowledgeRule
 
@@ -198,7 +198,8 @@ def set_favorite(asset_id: str, enabled: bool, user: User = Depends(get_current_
 @router.get("/datasets/{asset_id}/lineage")
 def direct_lineage(asset_id: str, limit: int = Query(100, ge=1, le=100),
                    offset: int = Query(0, ge=0),
-                   user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+                   user: User = Depends(get_current_user), db: Session = Depends(get_db),
+                   include_fields: Annotated[bool, Query(alias="includeFields")] = False):
     """Only direct edges whose two endpoints are in the same authorized projection.
 
     Never traverse an unauthorized node or expose global counts, task names or
@@ -207,22 +208,7 @@ def direct_lineage(asset_id: str, limit: int = Query(100, ge=1, le=100),
     authorized = query(db, user).with_only_columns(Dataset.asset_id)
     if db.scalar(authorized.where(Dataset.asset_id == asset_id)) is None:
         raise HTTPException(404, "Asset not found")
-    src, dst = aliased(Dataset), aliased(Dataset)
-    stmt = (select(TableLineage, src, dst)
-            .join(src, src.asset_id == TableLineage.src_asset_id)
-            .join(dst, dst.asset_id == TableLineage.dst_asset_id)
-            .where(TableLineage.src_asset_id.in_(authorized),
-                   TableLineage.dst_asset_id.in_(authorized),
-                   or_(TableLineage.src_asset_id == asset_id,
-                       TableLineage.dst_asset_id == asset_id))
-            .order_by(TableLineage.src_asset_id, TableLineage.dst_asset_id, TableLineage.id)
-            .offset(offset).limit(limit + 1))
-    rows = db.execute(stmt).all()
-    return {"code": "OK", "nextOffset": offset + limit if len(rows) > limit else None, "data": [
-        {"source": s.asset_id, "sourceName": s.biz_name, "sourceTable": s.table_name,
-         "target": d.asset_id, "targetName": d.biz_name, "targetTable": d.table_name,
-         "evidence": edge.evidence if edge.evidence in {"CONFIRMED", "INFERRED"} else "UNKNOWN"}
-        for edge, s, d in rows[:limit]]}
+    return scoped_lineage.direct_page(db, authorized, asset_id, limit, offset, include_fields)
 
 
 @router.get("/datasets/{asset_id}/rules")
