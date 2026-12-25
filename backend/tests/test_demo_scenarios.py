@@ -2,6 +2,7 @@
 from uuid import uuid4
 
 import pytest
+import backend.app.db.metric_models  # noqa: F401
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
@@ -80,6 +81,25 @@ def test_governance_and_effective_dates(factory, profile, monkeypatch):
         monkeypatch.setattr(access_policy, "ENV", "staging")
         with pytest.raises(RuntimeError, match="private desktop"):
             demo.seed_scenarios(db)
+
+
+def test_fixed_result_library(factory):
+    from backend.app.demo_metrics import seed_metrics
+    from backend.app.api import scoped_metrics as api
+    from datetime import date
+
+    with factory() as db:
+        assert seed_metrics(db)["metrics"] == 12
+        with demo._actors(db) as people:
+            result = api.browse(date(2026, 11, 30), people["reader"], db, q="ADS_GREEN_REPORT")
+            assert result["total"] == 1
+            green, = result["data"]
+            assert green["code"] == "GREEN_BALANCE"
+            assert green["references"][0]["position"] == "C06"
+            assert green["dependents"][0]["code"] == "GREEN_SHARE"
+            assert not green["underReview"]
+        with pytest.raises(RuntimeError):
+            seed_metrics(db)
 
 
 def test_reader_can_continue_saved_drills(factory):

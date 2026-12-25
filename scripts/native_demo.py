@@ -24,7 +24,8 @@ sys.path.insert(0, str(ROOT))
 HOST = "127.0.0.1"
 PORTS = (5173, 5174)
 ORIGIN = f"http://{HOST}:{PORTS[0]}"
-EDITION = "2026.12.24-2"
+EDITION = "2026.12.25-3"
+UPGRADES = {"2026.12.24-1": "20261224_0027", "2026.12.24-2": "20261224_0028"}
 ROLES = {5173: ("reader", "basic", "analyst", "external"),
          5174: ("author", "reviewer", "publisher", "manager", "successor", "supervisor")}
 
@@ -36,7 +37,7 @@ def isolate():
                                    "OPENAI_", "PG", "VITE_", "BROWSER", "PYTHONPATH")):
             os.environ.pop(key)
     os.environ.update(DATACONTROL_ENV="development", DATACONTROL_SCOPED_PILOT="1",
-                      DATACONTROL_SCOPED_WORK="1", DATACONTROL_SCOPED_GUIDANCE="1",
+                      DATACONTROL_SCOPED_METRICS="1", DATACONTROL_SCOPED_WORK="1", DATACONTROL_SCOPED_GUIDANCE="1",
                       DATACONTROL_PORTAL_SERVICE_TOKEN="", DATACONTROL_GATEWAY_SERVICE_TOKEN="",
                       DATACONTROL_AUTH_SECRET=secrets.token_urlsafe(48),
                       DATACONTROL_DESKTOP_FIXTURE="1", DATACONTROL_MODEL_PROVIDER="disabled", DATACONTROL_MODEL_NAME="none")
@@ -98,8 +99,8 @@ def prepare(home, refresh=False):
     """Never import or modify a user-supplied DB. Promote by one pointer replacement."""
     pointer = home / "active.json"
     previous = read(pointer) if pointer.exists() else None
-    upgrade = bool(previous and not refresh and previous.get("edition") == "2026.12.24-1")
-    if previous and not refresh and previous.get("edition") not in {EDITION, "2026.12.24-1"}:
+    upgrade = bool(previous and not refresh and previous.get("edition") in UPGRADES)
+    if previous and not refresh and previous.get("edition") not in {EDITION, *UPGRADES}:
         raise RuntimeError("样本版本不兼容，已保留旧目录。")
     fresh = refresh or previous is None or previous["edition"] != EDITION
     name = ("sample-" + secrets.token_hex(8)) if fresh else previous["name"]
@@ -127,7 +128,7 @@ def prepare(home, refresh=False):
             raise RuntimeError("旧样本不完整，已停止升级。")
         sample = read(source / "sample.json")
         with closing(sqlite3.connect(old.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(dbfile)) as dst:
-            if src.execute("SELECT version_num FROM alembic_version").fetchall() != [("20261224_0027",)]:
+            if src.execute("SELECT version_num FROM alembic_version").fetchall() != [(UPGRADES[previous["edition"]],)]:
                 raise RuntimeError("旧版结构不匹配，已停止升级。")
             src.backup(dst)
         from alembic import command
@@ -139,10 +140,15 @@ def prepare(home, refresh=False):
         from backend.app.demo_detail import enrich
         from backend.app.demo_directory import upgrade_accounts
         from backend.app.core.security import hash_password
-        with SessionLocal.begin() as db:
-            enrich(db)
-            upgrade_accounts(db, hash_password(sample["password"]))
-            sample["initial"]["users"] += 2
+        if previous["edition"] == "2026.12.24-1":
+            with SessionLocal.begin() as db:
+                enrich(db)
+                upgrade_accounts(db, hash_password(sample["password"]))
+                sample["initial"]["users"] += 2
+        from backend.app.demo_metrics import seed_metrics
+        with SessionLocal() as db:
+            sample["initial"].update(seed_metrics(db, upgrade=True))
+            db.commit()
         save(folder / "sample.json", sample)
         print("已升级样本副本，原目录保留在", source, flush=True)
     elif fresh:
@@ -162,6 +168,9 @@ def prepare(home, refresh=False):
             totals = seed_directory(db, hash_password(password))
         with SessionLocal() as db:
             totals.update(seed_scenarios(db))
+            db.commit()
+            from backend.app.demo_metrics import seed_metrics
+            totals.update(seed_metrics(db))
             db.commit()
         from scripts.native_operations import run
         if run(SessionLocal)["status"] != "ok":
