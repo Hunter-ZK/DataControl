@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.app.api.scoped_guidance import router as scoped_guidance_router
+from backend.app.api.scoped_references import router as scoped_references_router
 from backend.app.api.scoped_reports import router as scoped_reports_router
 from backend.app.api.scoped_reports import admin_router as scoped_reports_admin_router
 from backend.app.api.scoped_work import router as scoped_work_router
@@ -122,6 +123,7 @@ app.add_middleware(NativeObservability)
 
 app.include_router(scoped_guidance_router)
 app.include_router(scoped_reports_router)
+app.include_router(scoped_references_router)
 app.include_router(scoped_reports_admin_router)
 app.include_router(scoped_work_router)
 app.include_router(organization_router)
