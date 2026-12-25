@@ -114,7 +114,8 @@ def _authorized_versions(db, actor, day, recorded, departments, item_id=None):
                    func.trim(Version.source_title) != "", func.trim(Version.source_clause) != ""))
 
 
-def _page(db, actor, period, q, dataset_id, topic, offset, limit, as_of, department_ids, item_id, column_id=None):
+def _page(db, actor, period, q, dataset_id, topic, offset, limit, as_of, department_ids, item_id,
+          column_id=None, form=None):
     if not 1 <= limit <= 100 or not 0 <= offset <= 2_000_000 or len(q) > 160:
         raise HTTPException(422, "检索条件超出范围")
     day, at = _day(period), _cutoff(as_of)
@@ -137,6 +138,10 @@ def _page(db, actor, period, q, dataset_id, topic, offset, limit, as_of, departm
         stmt = stmt.where(Version.column_id == column_id)
     if topic:
         stmt = stmt.where(Version.topic == topic)
+    if form:
+        report_code, form_version = form
+        stmt = stmt.where(Item.report_code == report_code, Version.form_version == form_version)
+        rank = Version.position
     hits = stmt.add_columns(rank.label("match_rank")).cte("report_hits")
     page = select(hits).order_by(hits.c.match_rank, hits.c.published_at.desc(), hits.c.id).offset(offset).limit(limit).cte()
     count = select(func.count().label("total")).select_from(hits).subquery()
@@ -175,6 +180,14 @@ def _page(db, actor, period, q, dataset_id, topic, offset, limit, as_of, departm
 def search(db, actor, period, q="", dataset_id=None, topic=None, offset=0, limit=50, as_of=None,
            department_ids=None, column_id=None):
     return _page(db, actor, period, q, dataset_id, topic, offset, limit, as_of, department_ids, None, column_id)
+
+
+def fixed_form(db, actor, period, department_id, report_code, form_version, offset=0, limit=50, as_of=None):
+    result = _page(db, actor, period, "", None, None, offset, limit, as_of, (department_id,), None,
+                   form=(report_code, form_version))
+    if not result["total"]:
+        raise HTTPException(404, "当前授权和统计期内未找到该表样")
+    return result
 
 
 def resolve(db, actor, item_id, period, as_of=None, department_ids=None):

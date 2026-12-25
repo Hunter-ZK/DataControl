@@ -96,10 +96,14 @@ export interface Lookup {
 }
 interface Envelope<T> { code: string; data: T }
 export interface ReportPage<T> extends Envelope<T[]> { total: number; nextOffset: number | null }
+export type FormIdentity = Pick<Report,'departmentId'|'reportCode'|'formVersion'>
 const portal = '/scoped/reports'
 const admin = '/admin/organization/reports'
 const versionPath = (id: string) => admin + '/versions/' + encodeURIComponent(id)
 export const reportApi = {
+  fixedForm: async (key:FormIdentity, period:string, asOf:string|undefined, offset:number, limit:number) =>
+    (await http.get<ReportPage<Report>>(portal+'/forms', {params:{departmentId:key.departmentId,
+      reportCode:key.reportCode,formVersion:key.formVersion,period,asOf,offset,limit}})).data,
   object:async(id:string,revision:number,reason:string)=>
     (await http.post<Envelope<Issue>>(portal+'/issues/'+encodeURIComponent(id)+'/object',{revision,reason})).data.data,
   recheck:async(id:string,period:string)=>

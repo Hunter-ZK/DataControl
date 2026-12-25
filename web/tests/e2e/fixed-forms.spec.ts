@@ -74,3 +74,48 @@ test('点击固定位置前刚换版时清理旧表样，防止错用新坐标',
   await expect(page.locator('.preview')).toHaveCount(0)
   await expect(page.locator('.fixed-forms')).toHaveCount(0)
 })
+
+test('整张表样按部门和版本跨页，保留统计时间，返回原筛选页',async({page})=>{
+  await setup(page)
+  const calls:URLSearchParams[]=[]
+  let revoked=false
+  await page.route('**/reports/forms?*',route=>{
+    const params=new URL(route.request().url()).searchParams
+    calls.push(params)
+    if(revoked)return route.fulfill({status:404})
+    const offset=Number(params.get('offset'))
+    const data=Array.from({length:Math.min(50,101-offset)},(_,i)=>({
+      ...report,position:'A'+String.fromCharCode(65+i%26)+(i+1),itemId:'id'+(i+offset),
+      itemCode:'CODE'+(i+offset),versionId:'v'+(i+offset),
+    }))
+    return route.fulfill({json:{code:'OK',data,total:101,nextOffset:offset<100?offset+50:null}})
+  })
+  await page.getByLabel('统计日期').fill('2025-09-30')
+  await page.getByLabel('查找表项').fill('绿色')
+  await page.getByLabel('按当时已知的资料回看').check()
+  await page.getByLabel('记录截止时间').fill('2025-10-01T12:00')
+  await page.getByRole('button',{name:'查询表项'}).click()
+  const click=(name:string)=>page.getByRole('button',{name,exact:true}).first().click()
+  await click('下一页')
+  await expect(page.locator('.scope')).toContainText('第 31–31 项')
+  await click('查看整张表样')
+  await expect(page.locator('.scope')).toContainText('第 1–50 项')
+  expect(Object.fromEntries(calls[0])).toMatchObject({
+    departmentId:'a1',reportCode:'G01',formVersion:'2025.1',period:'2025-09-30',limit:'50',
+  })
+  expect(calls[0].get('asOf')).toBeTruthy()
+  expect(calls[0].has('q')).toBe(false)
+  await expect(page.locator('.sheet td')).toHaveCount(50)
+  await click('下一页')
+  await expect(page.locator('.scope')).toContainText('第 51–100 项')
+  await click('下一页')
+  await expect(page.locator('.scope')).toContainText('第 101–101 项')
+  expect(calls.map(x=>x.get('offset'))).toEqual(['0','50','100'])
+  await click('返回原筛选结果')
+  await expect(page.getByLabel('查找表项')).toHaveValue('绿色')
+  await expect(page.locator('.scope')).toContainText('第 31–31 项')
+  revoked=true
+  await click('查看整张表样')
+  await expect(page.getByText(/当前授权或表项状态已变化/)).toBeVisible()
+  await expect(page.locator('.fixed-forms')).toHaveCount(0)
+})

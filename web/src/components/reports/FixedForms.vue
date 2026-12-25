@@ -3,8 +3,8 @@
     <div class="scope" :class="{partial}">
       <p>
         <strong>本页第 {{ offset+1 }}–{{ offset+items.length }} 项 · 共 {{ total }} 项</strong>
-        <span>仅按本页匹配的已授权表项排布，省略未命中的行列。空格不代表零值。</span>
-        <b v-if="partial">同一报表可能跨页，可按报表编号检索。</b>
+        <span>{{ whole ? '按统计日读取该版本的全部授权表项，逐页展示。' : '仅按本页匹配的已授权表项排布，省略未命中的行列。' }}空格不代表零值。</span>
+        <b v-if="partial && !whole">同一报表可能跨页，可打开整张表样。</b>
       </p>
       <label v-if="groups.length>1">
         <select aria-label="本页报表" v-model="chosen">
@@ -21,6 +21,8 @@
           <h3><span>{{ sheet.reportCode }}</span>{{ sheet.reportName }}</h3>
           <small>{{ sheet.topic }} · 表样 {{ sheet.formVersion }} · 本页 {{ sheet.count }} 项</small>
           <small v-if="sheet.owner">部门 {{ sheet.owner }}</small>
+          <el-button v-if="!whole && sheet.identity.departmentId" link type="primary"
+            @click="emit('expand',sheet.identity)">查看整张表样</el-button>
         </header>
         <div class="surface">
           <table :aria-label="sheet.reportCode+' '+sheet.reportName+' 表样 '+sheet.formVersion">
@@ -59,10 +61,10 @@
 </template>
 <script setup lang="ts">
 import {computed, ref} from 'vue'
-import type {Report} from '@/api/scopedReports'
+import type {Report, FormIdentity} from '@/api/scopedReports'
 
-const props = defineProps<{ items: Report[]; offset:number; total:number; selected?:string }>()
-const emit = defineEmits<{ inspect:[row:Report,event:MouseEvent] }>()
+const props = defineProps<{ items: Report[]; offset:number; total:number; selected?:string; whole?:boolean }>()
+const emit = defineEmits<{ inspect:[row:Report,event:MouseEvent]; expand:[key:FormIdentity] }>()
 const partial = computed(()=>props.offset>0 || props.items.length<props.total)
 const chosen = ref('')
 const sortLabels = new Intl.Collator('zh-CN',{numeric:true})
@@ -72,7 +74,8 @@ const sortLabels = new Intl.Collator('zh-CN',{numeric:true})
 function sheetFor(key:string, items:Report[], owner:string){
   const first=items[0]
   const positions=items.map(item=>/^([a-z]{1,3})0*([1-9]\d{0,6})$/i.exec((item.position||'').trim()))
-  const addressed=positions.every(Boolean)
+  const area=new Set(positions.map(p=>p?.[1].toUpperCase())).size * new Set(positions.map(p=>p?.[2])).size
+  const addressed=positions.every(Boolean) && area<=320
   const columns=new Set<string>()
   const rows=new Map<string,Map<string,Report[]>>()
   items.forEach((item,index)=>{
@@ -88,6 +91,7 @@ function sheetFor(key:string, items:Report[], owner:string){
   })
   return {
     key, owner, addressed, count:items.length, topic:first.topic, reportName:first.reportName,
+    identity:{departmentId:first.departmentId,reportCode:first.reportCode,formVersion:first.formVersion},
     reportCode:first.reportCode, formVersion:first.formVersion,
     columns:Array.from(columns).sort((a,b)=>a.length-b.length || a.localeCompare(b)),
     rows:Array.from(rows,([label,cells])=>({label,cells})).sort((a,b)=>sortLabels.compare(a.label,b.label)),

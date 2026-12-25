@@ -1,6 +1,11 @@
 <template>
   <div class="workspace">
-    <section v-if="mode !== 'home'" class="dc-card filters">
+    <section v-if="sheet" class="dc-card sheet-head">
+      <el-button link type="primary" @click="backToMatches">返回原筛选结果</el-button>
+      <strong>{{ sheet.reportCode }} · 表样 {{ sheet.formVersion }}</strong>
+      <span>整张表样按原统计日期和授权范围查询，已移除关键词、专题和来源表筛选。</span>
+    </section>
+    <section v-else-if="mode !== 'home'" class="dc-card filters">
       <form class="criteria" @submit.prevent="search()">
         <label>统计日期<input type="date" v-model="period" required></label>
         <label class="query">查找表项<input type="search" v-model="q" placeholder="表项、报表、制度或字段" maxlength="128"></label>
@@ -48,7 +53,7 @@
         <p v-if="applied.asOf" class="historical">历史资料 · {{ new Date(applied.asOf).toLocaleString('zh-CN') }} 前已记录</p>
         <p v-if="page && !page.data.length" class="dc-empty">当前统计日及授权范围内无匹配表项，请更换检索词或统计日期。</p>
         <FixedForms v-else-if="page && forms" :items="page.data" :offset="offset" :total="page.total"
-          :selected="selected?.versionId" @inspect="inspect"/>
+          :selected="selected?.versionId" :whole="!!sheet" @inspect="inspect" @expand="expand"/>
         <div v-else-if="page" class="table-wrap">
           <table>
             <thead><tr>
@@ -75,7 +80,7 @@
           </table>
         </div>
         <footer v-if="page && (offset || page.nextOffset != null)">
-          <el-button :disabled="!offset || loading" @click="load(Math.max(0,offset-30))">上一页</el-button>
+          <el-button :disabled="!offset || loading" @click="load(Math.max(0,offset-pageSize))">上一页</el-button>
           <el-button :disabled="page.nextOffset == null || loading" @click="page.nextOffset != null && load(page.nextOffset)">下一页</el-button>
         </footer>
       </section>
@@ -144,7 +149,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { reportApi as api, isUnavailable, isConflict, reportError, today,
-  type Lookup, type Report, type Comparison, type Issue, type ReportPage, type WorkspaceRequest } from '@/api/scopedReports'
+  type FormIdentity, type Lookup, type Report, type Comparison, type Issue, type ReportPage, type WorkspaceRequest } from '@/api/scopedReports'
 import LinkedMetrics from '../LinkedMetrics.vue'
 import ReportFacts from './ReportFacts.vue'
 import ReportComparison from './ReportComparison.vue'
@@ -180,9 +185,12 @@ async function object(ticket:Issue){
     await loadIssues(ticketOffset.value)
   }catch(cause){failed(cause)}finally{sending.value=false}
 }
-type ReportRequest = WorkspaceRequest & { reportView?: 'items' | 'forms' }
+type Sheet = FormIdentity & { fromOffset:number }
+type ReportRequest = WorkspaceRequest & { reportView?: 'items' | 'forms'; sheet?: Sheet }
 const props = defineProps<{ metricsEnabled?: boolean; mode: 'home' | 'reports'; initial: ReportRequest }>()
 const forms=ref(props.initial.reportView !== 'items')
+const sheet=ref<Sheet | undefined>(props.initial.sheet)
+const pageSize=computed(()=>sheet.value ? 50 : 30)
 const emit = defineEmits<{
   navigate: [page: 'reports' | 'agent' | 'metrics', context: WorkspaceRequest & {metricId?:string}]
   asset: [id: string, context: WorkspaceRequest]
@@ -201,7 +209,7 @@ function sourceContext(row: Report):WorkspaceRequest {
 }
 function visitSource(row: Report) {
   emit('remember', {...applied.value, itemId:row.itemId, resumeOffset:offset.value,
-    reportView:forms.value ? 'forms' : 'items',
+    reportView:forms.value ? 'forms' : 'items', sheet:sheet.value,
     originItemId:row.itemId, originVersionId:row.versionId, originDatasetId:row.datasetId})
   emit('asset', row.datasetId, sourceContext(row))
 }
@@ -213,7 +221,7 @@ const comparison = ref<Comparison | null>(null)
 const baseline = ref<{ id: string; label: string; period: string; asOf?:string; version: number; versionId: string }>()
 const same = computed(() => baseline.value?.id === selected.value?.itemId && baseline.value?.period === applied.value.period && baseline.value?.asOf === applied.value.asOf)
 const results = ref<HTMLElement>(), preview = ref<HTMLElement>(), comparePanel = ref<InstanceType<typeof ReportComparison>>()
-const sectionTitle = computed(() => applied.value.datasetId ? '引用此表的已发布表项'
+const sectionTitle = computed(() => sheet.value ? '整张表样' : applied.value.datasetId ? '引用此表的已发布表项'
   : forms.value ? '当期报表' : '报送表项')
 const tickets = ref<ReportPage<Issue>>(), ticketOffset = ref(0), ticketError = ref('')
 let epoch = 0, ticketsEpoch = 0
@@ -234,6 +242,7 @@ function failed(cause: unknown) {
     cancelBaseline()
   }
   if (isUnavailable(cause)) {
+    sheet.value=undefined
     ++epoch
     ++ticketsEpoch
     cancelBaseline()
@@ -261,6 +270,21 @@ async function loadIssues(start: number) {
     else ticketError.value = reportError(cause)
   }
 }
+function expand(key:FormIdentity){
+  sheet.value={...key,fromOffset:offset.value}
+  void load(0)
+}
+function backToMatches(){
+  const start=sheet.value?.fromOffset || 0
+  sheet.value=undefined
+  forms.value=true
+  q.value=applied.value.q || ''
+  topic.value=applied.value.topic || ''
+  period.value=applied.value.period
+  const at=applied.value.asOf && new Date(applied.value.asOf)
+  recorded.value=at ? new Date(+at-at.getTimezoneOffset()*60000).toISOString().slice(0,16) : ''
+  void load(start)
+}
 async function load(start: number, focusId?: string) {
   const id = ++epoch
   error.value = ''
@@ -280,7 +304,9 @@ async function load(start: number, focusId?: string) {
         return
       }
     }
-    const result = await api.items(lookup, start)
+    const result = sheet.value
+      ? await api.fixedForm(sheet.value,lookup.period,lookup.asOf,start,pageSize.value)
+      : await api.items(lookup, start)
     if (id !== epoch) return
     page.value = result
     if (focusId) await open(focusId)
@@ -454,6 +480,7 @@ onMounted(() => {
 onBeforeUnmount(() => { ++epoch; ++ticketsEpoch })
 </script>
 <style scoped>
+.sheet-head{display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap;font-size:14px;color:var(--dc-text-2)}
 .recheck,.note,.outcome{margin-top:12px;font-size:13px;color:var(--dc-text-2);line-height:1.7}
 .recheck summary{color:var(--dc-primary-strong);cursor:pointer}.recheck .el-input{max-width:540px;margin:10px 10px 8px 0}
 .outcome{background:#f4f8ff;padding:10px 14px;border-radius:8px}

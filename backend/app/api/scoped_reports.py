@@ -129,6 +129,14 @@ def items(period: date, actor: Actor, db: DB, q: str = Query("", max_length=160)
     return service.search(db, actor, period, q, datasetId, topic, offset, limit, asOf, column_id=columnId)
 
 
+@router.get("/forms")
+def fixed_form(period: date, departmentId: Annotated[str, Query(min_length=1, max_length=36)],
+               reportCode: Annotated[str, Query(min_length=1, max_length=64)],
+               formVersion: Annotated[str, Query(min_length=1, max_length=64)], actor: Actor, db: DB,
+               offset: Offset = 0, limit: Limit = 50, asOf: datetime | None = None):
+    return service.fixed_form(db, actor, period, departmentId, reportCode, formVersion, offset, limit, asOf)
+
+
 @router.get("/items/{item_id}")
 def detail(item_id: str, period: date, actor: Actor, db: DB, asOf: datetime | None = None):
     return envelope(service.resolve(db, actor, item_id, period, asOf))

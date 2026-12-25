@@ -127,3 +127,21 @@ def test_reference_http_rechecks_grants_and_filters_departments(directory, facto
     assert reader.get(ROOT + "/bindings", params=fields).status_code == 404
     assert reader.get(ROOT + "/bindings", params={**fields, "q": "absent"}).status_code == 404
     assert reader.get(ROOT + "/clauses", params=params).status_code == 404
+
+
+def test_whole_form_is_exact_per_department_and_effective_version(directory, factory):  # noqa: F811
+    clients, _ = directory
+    reader = clients["reader"]
+    path = "/api/v1/scoped/reports/forms"
+    params = {"period": NOV, "departmentId": "a1", "reportCode": "M01", "formVersion": "2026.2"}
+    result = reader.get(path, params=params).json()
+    assert result["total"] == 1 and result["data"][0]["position"] == "C13"
+    assert reader.get(path, params={**params, "offset": 1}).json()["data"] == []
+    assert reader.get(path, params={**params, "limit": 101}).status_code == 422
+    for changed in ({"departmentId": "a2"}, {"reportCode": "M0"}, {"formVersion": "2026.1"}, {"period": SEP}):
+        assert reader.get(path, params={**params, **changed}).status_code == 404
+    old = {**params, "asOf": "2026-09-30T12:00:00Z", "formVersion": "2026.1"}
+    assert reader.get(path, params=old).json()["data"][0]["position"] == "B12"
+    with factory.begin() as db:
+        db.delete(db.get(RoleBinding, "reports-reader-BASIC"))
+    assert reader.get(path, params=params).status_code == 404
