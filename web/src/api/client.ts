@@ -775,15 +775,25 @@ export interface ScopedDataset {
 interface ScopedPage { data: ScopedDataset[]; total?: number; nextOffset?: number | null }
 export interface ScopedColumn {
   assetId:string; columnName:string; cnName:string|null; dataType:string; description:string|null; ordinalNo:number
+  isPrimaryKey?: boolean | null
   bizDefinition?:string; unit?:string; standardNo?:string; codeTableNo?:string; codeValues?:{value:string;name:string}[]
 }
 export interface ScopedFieldEnd {id:string;datasetId:string;table:string;column:string}
+export interface ScopedFieldLink {source:ScopedFieldEnd;target:ScopedFieldEnd;evidence:string}
 export interface ScopedDatasetDetail extends ScopedDataset {
   columns:ScopedColumn[];tags?:{code:string;name:string}[];changes?:Record<string,unknown>[];changesTruncated?:boolean
-  fieldLinks?:{source:ScopedFieldEnd;target:ScopedFieldEnd;evidence:string}[];fieldLinksTruncated?:boolean
+  fieldLinks?:ScopedFieldLink[];fieldLinksTruncated?:boolean
   favorited?:boolean; bizDefinition?:string; grain?:string
 }
-export interface ScopedLineage {source:string;sourceName:string;sourceTable:string;target:string;targetName:string;targetTable:string;evidence:string}
+export interface ScopedLineage {source:string;sourceName:string;sourceTable:string;target:string;targetName:string;targetTable:string;evidence:string;fieldOnly?:boolean}
+export interface ScopedLineageNode {
+  assetId:string; bizName:string; tableName:string; layerCode:string
+  columns:Pick<ScopedColumn,'assetId'|'columnName'|'cnName'|'dataType'|'ordinalNo'|'isPrimaryKey'>[]
+}
+export interface ScopedLineagePage {
+  rows:ScopedLineage[]; nextOffset:number|null; nodes?:ScopedLineageNode[]
+  fieldLinks?:ScopedFieldLink[]; fieldLinksTruncated?:boolean
+}
 async function assetSection<T>(id:string,section:'lineage'|'rules',offset:number) {
   const {data}=await http.get<{data:T[];nextOffset?:number|null}>(
     '/scoped/datasets/'+encodeURIComponent(id)+'/'+section,offset?{params:{offset}}:undefined)
@@ -804,7 +814,13 @@ export const scopedAssetApi = {
     }
   },
   detail:(id:string)=>get<ScopedDatasetDetail>('/scoped/datasets/'+encodeURIComponent(id)),
-  lineage:(id:string,offset=0)=>assetSection<ScopedLineage>(id,'lineage',offset),
+  async lineage(id:string,offset=0,includeFields=false):Promise<ScopedLineagePage>{
+    if(!includeFields)return assetSection<ScopedLineage>(id,'lineage',offset)
+    const { data } = await http.get<Omit<ScopedLineagePage,'rows'> & {data:ScopedLineage[]}>(
+      '/scoped/datasets/'+encodeURIComponent(id)+'/lineage',{params:{includeFields:true,offset}})
+    return {rows:data.data,nextOffset:data.nextOffset??null,nodes:data.nodes,
+      fieldLinks:data.fieldLinks,fieldLinksTruncated:data.fieldLinksTruncated}
+  },
 }
 
 

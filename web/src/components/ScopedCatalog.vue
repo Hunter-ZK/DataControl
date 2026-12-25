@@ -1,7 +1,7 @@
 <template>
   <DatasetDetailView v-if="full && detail" :key="detail.assetId" :scoped="detail" :initial-field="initialField"
     :validate="validate" :read-only="!!context?.asOf" @back="emit('leaveDetail')" :initial-tab="context?.detailTab" :back-label="backLabel"
-    @expand-lineage="relationsPanel?.expand()" @state="(tab,field)=>emit('detailState',tab,field)" @find="term=>emit('navigate','search',{q:term})"
+    @expand-lineage="expandLineage" @state="detailState" @find="term=>emit('navigate','search',{q:term})"
     :period="context?.period" @run="runId=>emit('navigate','agent',{runId})">
     <template #context>
       <div v-if="context?.period" class="source-context">
@@ -21,7 +21,7 @@
       </section>
     </template>
     <template #relations="{openField,focusField,clearFocus}">
-      <ScopedRelations ref="relationsPanel" :row="detail" :edges="lineage" :status="sectionState.lineage" @retry="loadSection('lineage')"
+      <ScopedRelations v-if="sectionState.lineage!=='idle'" ref="relationsPanel" :row="detail" :edges="lineage" :pages="lineagePages" :status="sectionState.lineage" @retry="loadSection('lineage')"
         :more="more.lineage!==null" :focus-field="focusField" @clear-focus="clearFocus()"
         @more="loadSection('lineage',true)" @open="(id,field)=>id===activeId && field ? openField(field) : openAsset(id,true,true,field)"/>
     </template>
@@ -276,7 +276,7 @@ import { useCapabilities } from '@/api/portalCapabilities'
 import { ElMessage } from 'element-plus'
 import AssetIcon from '@/components/AssetIcon.vue'
 import { http, scopedAssetApi, scopedKnowledgeApi, type ScopedDataset, type ScopedCatalogIndex, type ScopedDatasetDetail,
-  type ScopedLineage, type ScopedPublishedRule } from '@/api/client'
+  type ScopedLineagePage, type ScopedPublishedRule } from '@/api/client'
 import type { NavigationRequest } from '@/api/portalNavigation'
 
 type Catalog = ScopedCatalogIndex["data"][number]
@@ -355,10 +355,11 @@ async function validate(){
 const activeId=ref(''), opening=ref(false), fieldTerm=ref('')
 const detail=ref<ScopedDatasetDetail|null>(null)
 const resultsPanel=ref<HTMLElement>(), detailTitle=ref<HTMLElement>(), inspector=ref<HTMLElement>()
-const links=ref<ScopedLineage[]>([]), published=ref<ScopedPublishedRule[]>([])
+const lineagePages=ref<ScopedLineagePage[]>([])
+const published=ref<ScopedPublishedRule[]>([])
 const more=reactive<Record<Section,number|null>>({lineage:null,rules:null})
-const sectionState=reactive<Record<Section,'loading'|'loading-more'|'error'|'ready'>>({lineage:'loading',rules:'loading'})
-const lineage=computed(()=>links.value.map(edge=>{
+const sectionState=reactive<Record<Section,'idle'|'loading'|'loading-more'|'error'|'ready'>>({lineage:'idle',rules:'loading'})
+const lineage=computed(()=>lineagePages.value.flatMap(page=>page.rows).map(edge=>{
   const source=edge.source!==activeId.value
   return {...edge, direction:source?'上游':'下游', id:source?edge.source:edge.target,
     name:source?edge.sourceName:edge.targetName, table:source?edge.sourceTable:edge.targetTable,
@@ -381,7 +382,8 @@ function clearDetail(){
   ++detailVersion
   fieldTerm.value=activeId.value=''
   detail.value=null
-  links.value=[]
+  sectionState.lineage='idle'
+  lineagePages.value=[]
   published.value=[]
   more.lineage=more.rules=null
   opening.value=false
@@ -478,15 +480,25 @@ function backToResults(){
   void nextTick(focusResults)
 }
 
+// Ordinary table and field reads do not need the neighbours' column inventory.
+function detailState(tab:string,field?:string){
+  if(tab==='relations' && sectionState.lineage==='idle')void loadSection('lineage')
+  emit('detailState',tab,field)
+}
+async function expandLineage(){
+  if(sectionState.lineage==='idle')void loadSection('lineage')
+  await nextTick()
+  relationsPanel.value?.expand()
+}
 async function loadSection(section:Section,append=false){
   const id=detailVersion, asset=activeId.value, start=append?more[section]:0
   if(!asset || start===null || (append && sectionState[section]==='loading-more'))return
   sectionState[section]=append?'loading-more':'loading'
   try{
     if(section==='lineage'){
-      const page=await scopedAssetApi.lineage(asset,start)
+      const page=await scopedAssetApi.lineage(asset,start,full.value)
       if(id!==detailVersion)return
-      links.value=append?[...links.value,...page.rows]:page.rows
+      lineagePages.value=append?[...lineagePages.value,page]:[page]
       more.lineage=page.nextOffset
     }else{
       const page=await scopedKnowledgeApi.published(asset,start)
@@ -521,7 +533,7 @@ async function openAsset(asset:string,notify=true,complete=true,field?:string){
     if(id!==detailVersion)return
     detail.value=row
     opening.value=false
-    void loadSection('lineage')
+    if(!complete || (!field && props.context?.detailTab==='relations'))void loadSection('lineage')
     if(!props.context?.asOf)void loadSection('rules')
     await nextTick()
     if(id===detailVersion){
