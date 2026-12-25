@@ -12,7 +12,8 @@ from backend.app.core import access_policy
 from backend.app.core.scoped_permissions import initialize_roles
 from backend.app.core.security import hash_password
 from backend.app.db.application_models import AuditLog, KnowledgeEpoch
-from backend.app.db.models import Catalog, Column, Dataset, User
+from backend.app.db.lineage_models import ColumnLineage
+from backend.app.db.models import Catalog, Column, Dataset, TableLineage, User
 from backend.app.db.organization_models import AssetScope, Department, Membership, OrganizationAudit, RoleBinding, Tenant
 from backend.tests.test_scoped_reports import factory  # noqa: F401
 from scripts import native_dictionary as tool
@@ -142,17 +143,21 @@ def test_no_cross_department_no_spoofing_and_authorized_manager(case, monkeypatc
 
 
 def test_rollback_covers_catalog_fields_grants_audit_and_epoch(case, monkeypatch):
+    _linked(case)
     before = _counts(case)
     create = tool._create
 
     def fail(*args):
         create(*args)
+        assert args[0].scalar(select(ColumnLineage.id)) is not None
         raise RuntimeError("simulated rollback")
 
     monkeypatch.setattr(tool, "_create", fail)
     with pytest.raises(RuntimeError, match="simulated rollback"):
         _apply(case)
     assert _counts(case) == before
+    with case.factory() as db:
+        assert db.scalar(select(ColumnLineage.id)) is None
 
 
 def test_replay_refuses_missing_audit(case):
@@ -222,3 +227,74 @@ def test_explicit_key_membership_is_strict_and_part_of_replay(case):
         db.commit()
     with pytest.raises(tool.Refused, match="existing_metadata_changed"):
         _apply(case)
+
+
+def _linked(case):
+    case.spec["tables"][1]["columns"][1]["columnName"] = "closing_balance"
+    item = {"workspaceCode": "finance", "tableName": "loan_balance"}
+    edge = {"source": item | {"schemaName": "monthly", "columnName": "balance"},
+            "target": item | {"schemaName": "quarterly", "columnName": "closing_balance"},
+            "relationType": "DERIVED"}
+    case.spec["fieldLinks"] = [edge]
+    case.digest = _file(case.path, case.spec)
+    return edge
+
+
+def test_only_approved_exact_column_pairs_enter_the_scoped_graph(case):
+    from backend.app.api.scoped_assets import direct_lineage
+
+    _linked(case)
+    before = _counts(case)
+    preview = tool.execute(case.factory, case.path, **case.args)
+    assert preview["status"] == "ready" and preview["fieldLinks"] == 1 and _counts(case) == before
+    assert _apply(case)["fieldLinks"] == 1
+    applied = _counts(case)
+    assert _apply(case)["status"] == "unchanged" and _counts(case) == applied
+    with case.factory() as db:
+        link, = db.scalars(select(ColumnLineage)).all()
+        assert link.task_name == "native.dictionary." + case.digest
+        assert link.transformation is None and link.relation_type == "DERIVED"
+        assert db.scalar(select(TableLineage)) is None
+        actor = db.get(User, case.spec["actorId"])
+        graph = direct_lineage(link.src_dataset_id, 100, 0, actor, db, True)
+        assert graph["data"][0]["fieldOnly"] and case.digest not in str(graph)
+        # Both tables have org_region. It must not become a second link.
+        mapping, = graph["fieldLinks"]
+        assert mapping["source"]["column"] == "balance"
+        assert mapping["target"]["column"] == "closing_balance"
+        assert mapping["target"]["table"] == "quarterly.loan_balance"
+        assert mapping["evidence"] == "CONFIRMED" and mapping["relationType"] == "DERIVED"
+        link.relation_type = "DIRECT"
+        db.commit()
+    with pytest.raises(tool.Refused, match="existing_lineage_changed"):
+        _apply(case)
+    with case.factory.begin() as db:
+        db.delete(db.scalar(select(ColumnLineage)))
+    with pytest.raises(tool.Refused, match="existing_lineage_changed"):
+        tool.execute(case.factory, case.path, **case.args)
+
+
+def test_field_links_reject_unknown_ambiguous_and_executable_input(case):
+    original_digest = case.digest
+    edge = _linked(case)
+    before = _counts(case)
+    with pytest.raises(tool.Refused, match="digest_mismatch"):
+        tool.execute(case.factory, case.path, apply=True, approved_sha256=original_digest, **case.args)
+    src = edge["source"]
+    for entries in (
+        [edge, edge | {"relationType": "DIRECT"}],
+        [edge | {"source": src | {"workspaceCode": "foreign"}}],
+        [edge | {"source": src | {"schemaName": "yearly"}}],
+        [edge | {"source": src | {"tableName": "other_table"}}],
+        [edge | {"source": src | {"columnName": "closing_balance"}}],
+        [edge | {"target": src | {"columnName": "org_region"}}],
+    ):
+        _file(case.path, case.spec | {"fieldLinks": entries})
+        with pytest.raises(tool.Refused, match="invalid_field_link"):
+            tool.execute(case.factory, case.path, **case.args)
+    for invalid in ({"taskName": "arbitrary"}, {"transformation": "SELECT *"}, {"relationType": "INFERRED"},
+                    {"source": src | {"columnName": "invalid field"}}, {"target": {"columnId": "other"}}):
+        _file(case.path, case.spec | {"fieldLinks": [edge | invalid]})
+        with pytest.raises(tool.Refused, match="invalid_dictionary"):
+            tool.execute(case.factory, case.path, **case.args)
+    assert before == _counts(case)

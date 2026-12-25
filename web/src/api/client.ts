@@ -779,7 +779,7 @@ export interface ScopedColumn {
   bizDefinition?:string; unit?:string; standardNo?:string; codeTableNo?:string; codeValues?:{value:string;name:string}[]
 }
 export interface ScopedFieldEnd {id:string;datasetId:string;table:string;column:string}
-export interface ScopedFieldLink {source:ScopedFieldEnd;target:ScopedFieldEnd;evidence:string}
+export interface ScopedFieldLink {source:ScopedFieldEnd;target:ScopedFieldEnd;evidence:string;relationType?:'DIRECT'|'DERIVED'|'UNKNOWN'}
 export interface ScopedDatasetDetail extends ScopedDataset {
   columns:ScopedColumn[];tags?:{code:string;name:string}[];changes?:Record<string,unknown>[];changesTruncated?:boolean
   fieldLinks?:ScopedFieldLink[];fieldLinksTruncated?:boolean

@@ -46,6 +46,16 @@
             <div role="group" aria-label="字段映射方向">
               <button v-for="d in directions" :key="d" :aria-pressed="direction===d" @click="direction=d">{{ d }}</button>
             </div>
+            <div class="choices">
+              <select v-model="relationType" aria-label="映射类型">
+                <option value="">全部映射</option><option value="DIRECT">直接映射</option>
+                <option value="DERIVED">加工派生</option><option value="UNKNOWN">类型未登记</option>
+              </select>
+              <select v-model="proof" aria-label="证据状态">
+                <option value="">全部证据</option><option value="CONFIRMED">已确认</option>
+                <option value="INFERRED">推断</option><option value="UNKNOWN">待核验</option>
+              </select>
+            </div>
             <button v-if="pin" class="pinned" aria-label="取消字段定位" @click="clearPin">
               {{ selectedColumn?.columnName || '指定字段' }} <X :size="13"/>
             </button>
@@ -54,7 +64,10 @@
           <div class="field-rows">
             <article v-for="(link,i) in fields.slice(0,fieldLimit)" :key="i">
               <button @click="go(link.source)"><small>{{ link.source.table }}</small><code>{{ link.source.column }}</code></button>
-              <ArrowRight :size="16" aria-hidden="true"/>
+              <span class="transform"><ArrowRight :size="16" aria-hidden="true"/>
+                <small v-if="link.relationType==='DERIVED'">派生</small>
+                <small v-else-if="link.relationType==='DIRECT'">直接</small>
+              </span>
               <button @click="go(link.target)"><small>{{ link.target.table }}</small><code>{{ link.target.column }}</code></button>
               <small class="evidence" :class="{ verified:link.evidence==='CONFIRMED' }">
                 {{ link.evidence==='CONFIRMED'?'已确认':link.evidence==='INFERRED'?'推断':'待核验' }}
@@ -113,9 +126,9 @@ const mappings=computed(()=>{
   if(!graphPages.value.length)return props.row.fieldLinks??[]
   const rows=graphPages.value.flatMap(page=>page.fieldLinks??[])
   return Array.from(new Map(rows.map(link=>[JSON.stringify([link.source.datasetId,link.source.id,
-    link.target.datasetId,link.target.id,link.evidence]),link])).values())
+    link.target.datasetId,link.target.id,link.evidence,link.relationType]),link])).values())
 })
-const term=ref('')
+const term=ref(''), proof=ref(''), relationType=ref('')
 const pin=ref('')
 const graph=ref<HTMLElement>()
 const batchSize=100
@@ -130,6 +143,7 @@ function trace(id:string){
   if(props.focusField)emit('clearFocus')
   pin.value=id
   direction.value='全部'
+  proof.value=relationType.value=''
   term.value=''
 }
 watch(()=>props.focusField, (id,previous)=>{
@@ -140,12 +154,15 @@ watch(()=>props.focusField, (id,previous)=>{
   pin.value=id
   term.value=''
   direction.value='全部'
+  proof.value=relationType.value=''
   void nextTick(()=>graph.value?.querySelector('.field.selected')?.scrollIntoView({block:'nearest'}))
 },{immediate:true})
 const fields=computed(()=>{
   const search=term.value.trim().toLowerCase()
   return mappings.value.filter(link=>{
     const ends=[link.source,link.target]
+    if(proof.value && proof.value!==link.evidence)return false
+    if(relationType.value && relationType.value!==(link.relationType||'UNKNOWN'))return false
     if(pin.value && !ends.some(e=>e.datasetId===props.row.assetId && e.id===pin.value))return false
     if(direction.value==='上游来源' && link.target.datasetId!==props.row.assetId)return false
     if(direction.value==='下游使用' && link.source.datasetId!==props.row.assetId)return false
@@ -160,6 +177,20 @@ watch(fields,()=>{fieldLimit.value=batchSize})
 .explorer{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;container-type:inline-size}
 dialog{position:fixed;inset:0;box-sizing:border-box;width:min(1180px,96vw);max-width:96vw;max-height:92dvh;margin:auto;padding:24px;border:0;border-radius:16px;overscroll-behavior:contain;box-shadow:var(--dc-shadow-md)}
 dialog::backdrop{background:#0c214970}
+@media(min-width:860px){
+  dialog{padding:16px 20px;max-height:95dvh}
+  dialog .explorer{gap:10px}
+  dialog .panel-head>div{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;align-items:baseline}
+  dialog .panel-head p{margin:0}
+  dialog .panel-head p:last-child{grid-column:1 / -1;font-size:12px}
+  dialog .summary-grid>div{display:flex;align-items:center;justify-content:space-between;padding:6px 12px}
+  dialog .summary-grid dd{margin:0;font-size:16px}
+  dialog .graph :deep(.graph-head){padding:7px 12px}
+  dialog .graph :deep(.chart){padding-top:8px}
+  dialog .graph :deep(.field-name){padding-block:5px}
+  dialog .graph :deep(.node-head){gap:2px;padding-block:6px}
+  dialog .graph :deep(.fold){padding-block:6px}
+}
 header,.filters,.expand,.pinned{display:flex;align-items:center;gap:8px}
 header,.filters{justify-content:space-between;flex-wrap:wrap}
 h3,h4,p,dl,dd{margin:0}
@@ -177,6 +208,9 @@ dt{font-size:12px}dd{margin-top:6px;font-size:21px;font-weight:700;color:#214b8e
 .graph,.field-section{border:1px solid var(--dc-border);border-radius:12px;overflow:hidden}
 .field-section>header{padding:13px 15px;border-bottom:1px solid var(--dc-border)}
 .filters{padding:10px 15px}.filters>div{display:flex;gap:2px}
+.filters .choices{gap:6px;flex-wrap:wrap}
+.choices select{border:1px solid var(--dc-border);background:white;font-size:12px;border-radius:6px;padding:5px;color:var(--dc-text-2)}
+.transform{display:grid;justify-items:center;gap:1px;color:var(--dc-text-2);font-size:12px;white-space:nowrap}
 .filters button{font-size:12px;padding:6px 9px;border-radius:6px}
 .filters button[aria-pressed=true]{font-weight:650;color:var(--dc-primary-strong);background:var(--dc-primary-soft)}
 .filters button[aria-pressed=false]{color:var(--dc-text-2)}
@@ -185,7 +219,7 @@ dt{font-size:12px}dd{margin-top:6px;font-size:21px;font-weight:700;color:#214b8e
 .field-rows{max-height:365px;overflow:auto;overscroll-behavior:contain}
 .more-fields{display:block;margin:12px auto}
 dialog .field-rows{max-height:55dvh}
-article{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 18px minmax(0,1fr) 60px;gap:10px;border-top:1px solid #e9f0f9;padding:13px 15px}
+article{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 30px minmax(0,1fr) 60px;gap:10px;border-top:1px solid #e9f0f9;padding:13px 15px}
 article button{display:grid;gap:4px;text-align:left;min-width:0;overflow-wrap:anywhere}
 article button:hover code{text-decoration:underline}
 article code{font-size:12px;font-family:var(--dc-mono)}

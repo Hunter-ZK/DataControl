@@ -16,7 +16,8 @@ def _mappings(key):
     # Never trust a duplicated dataset ID independently of its actual column owner.
     src, dst = aliased(Column), aliased(Column)
     edge = ColumnLineage
-    return (select(edge.id, edge.evidence, edge.src_dataset_id.label("source"), edge.dst_dataset_id.label("target"),
+    return (select(edge.id, edge.evidence, edge.relation_type, edge.src_dataset_id.label("source"),
+                   edge.dst_dataset_id.label("target"),
                    edge.src_column_id, edge.dst_column_id, src.column_name.label("src_name"),
                    dst.column_name.label("dst_name"))
             .join(src, and_(edge.src_column_id == src.asset_id, edge.src_dataset_id == src.dataset_id))
@@ -35,6 +36,7 @@ def field_links(db, allowed, key, *, pairs=None, limit=201):
     rows = db.execute(stmt.order_by(edge.c.id).limit(limit))
     return [{"source": {"id": r.src_column_id, "datasetId": r.source, "table": r.src_table, "column": r.src_name},
              "target": {"id": r.dst_column_id, "datasetId": r.target, "table": r.dst_table, "column": r.dst_name},
+             "relationType": r.relation_type if r.relation_type in ("DIRECT", "DERIVED") else "UNKNOWN",
              "evidence": _evidence(r.evidence)} for r in rows]
 
 

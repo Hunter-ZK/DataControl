@@ -1,6 +1,6 @@
 # 预发布组织字典导入与验收
 
-此命令在已有组织的空资产库里新建表和字段元数据。它只连接 DataControl 应用库，既不探测业务库，也不会建立物理表、执行文件里的 SQL、创建账号或授予人员权限。导入后已有读取权限的人可立即查到新资产。报表口径仍需另行编制、审核和发布。
+此命令在组织内登记一批新表和字段元数据，可以同时导入这批表之间已核准的字段映射。它只连接 DataControl 应用库，既不探测业务库，也不会建立物理表、执行文件里的 SQL、创建账号或授予人员权限。导入后已有读取权限的人可立即查到新资产。报表口径仍需另行编制、审核和发布。
 
 ## 1. 准备和授权
 
@@ -48,6 +48,45 @@
 
 校验只覆盖结构、类型、字符与受限词。人名、私密内容或经过伪装的数据仍可能符合短标签和标识符语法。人工复核必须逐项确认这些字段仅描述元数据，不得上传明细或脱敏样本。
 
+### 2.1 同批新表的字段映射
+
+以下为可选做法。将第 2 节示例里的 `tables` 替换为下方的 `tables`，并在同一文件顶层加入 `fieldLinks`。保留原来的版本、单位、部门和执行人字段。整份文件重新核准，按第 3 节预检和执行。已导入第 2 节样例时，请在另一隔离环境演练，不能重用既有表名。
+
+```json
+{
+  "tables": [
+    {
+      "workspaceCode": "finance", "schemaName": "monthly", "tableName": "loan_balance",
+      "bizName": "月末贷款余额", "layerCode": "DWS",
+      "columns": [
+        {"columnName": "org_region", "cnName": "机构所在地", "dataType": "VARCHAR(12)", "isPrimaryKey": true},
+        {"columnName": "balance", "cnName": "期末余额", "dataType": "DECIMAL(18,2)"}
+      ]
+    },
+    {
+      "workspaceCode": "finance", "schemaName": "quarterly", "tableName": "loan_balance",
+      "bizName": "季末贷款余额", "layerCode": "ADS",
+      "columns": [
+        {"columnName": "org_region", "cnName": "机构所在地", "dataType": "VARCHAR(12)", "isPrimaryKey": true},
+        {"columnName": "closing_balance", "cnName": "季末余额", "dataType": "DECIMAL(18,2)"}
+      ]
+    }
+  ],
+  "fieldLinks": [
+    {
+      "source": {"workspaceCode": "finance", "schemaName": "monthly", "tableName": "loan_balance", "columnName": "balance"},
+      "target": {"workspaceCode": "finance", "schemaName": "quarterly", "tableName": "loan_balance", "columnName": "closing_balance"},
+      "relationType": "DERIVED"
+    }
+  ]
+}
+```
+
+- `source` 为上游字段，`target` 为下游字段，两端都必须通过工作空间、模式、表名、字段名精确命中同批内的不同新表。跨批补录、引用已有表、同表映射和重复有向字段对整批拒绝。不能只填中文名或字段 ID。
+- 每批最多 2,000 条映射，整份文件仍受 1 MiB 限制。`relationType` 仅接受直接传递 `DIRECT`（默认）或衍生 `DERIVED`。无须提供加工过程，不接收 SQL、表达式、自由文本、任务名或自定证据等级。多来源计算需要逐一登记来源与目标。
+- 此例预检返回 `tables=2`、`columns=4`、`fieldLinks=1`，首次执行 `created=2`。用有权限的账号打开季末表，核对 `monthly.loan_balance.balance` 到 `quarterly.loan_balance.closing_balance` 的唯一映射。两端同名的 `org_region` 仅显示主键标记，未登记映射就没有连线。
+- 入库时将核准的字段对绑定到稳定 ID，标为 `CONFIRMED`，只写字段事实。系统使用固定前缀 `native.dictionary.` 加文件摘要识别该批次，不会额外写表级关系。重放核对映射集合、端点、类型和证据；映射缺失或改变时返回 `existing_lineage_changed`，不会自动修复。未提供映射时保留原有回执格式。
+
 ## 3. 预检与执行
 
 在项目根目录用 Bash 设置三个标识和文件路径。这里的标识与上方合成示例一致，在目标机替换为经核准的值。
@@ -68,7 +107,7 @@ read -r -p "输入独立签批记录中的 SHA-256 摘要 " APPROVED_SHA256
 .venv/bin/python scripts/native_dictionary.py apply "${ARGS[@]}" --approved-sha256 "$APPROVED_SHA256"
 ```
 
-执行时在交互提示中输入该组织账号的口令，程序不接收口令参数或管道输入。应用库登录限流单独计数，失败、拒绝或重放也可能消耗额度。程序在组织写锁内复查凭据、角色和部门，将目录、表、字段、归属、组织及全局审计与知识版本更新放入同一事务。失败整批回滚。输出只含结果、计数和文件摘要。成功退出码为 0，拒绝为 2。
+执行时在交互提示中输入该组织账号的口令，程序不接收口令参数或管道输入。应用库登录限流单独计数，失败、拒绝或重放也可能消耗额度。程序在组织写锁内复查凭据、角色和部门，将目录、表、字段、字段映射、归属、组织及全局审计与知识版本更新放入同一事务。失败整批回滚。输出只含结果、计数和文件摘要。成功退出码为 0，拒绝为 2。
 
 ## 4. 验收清单
 
@@ -166,6 +205,6 @@ read -r -p "核准的计划摘要 " PLAN
 
 ### 5.2 核验字段血缘
 
-进入表详情的血缘视图，核对当前表的全部字段和上下游节点的主键。修订主键标记只影响展示。字段连线要求已有 `rel_column_lineage` 事实，并校验两端字段归属及表的在线状态、单位和部门授权。字典导入不生成字段连线。只有表关系、字段恰好同名或一端不可读时，不补画字段连线。只有字段关系时，页面可出现标明来源的表对。
+进入表详情的血缘视图，核对当前表的全部字段和上下游节点的主键。修订主键标记只影响展示。字段连线要求已有 `rel_column_lineage` 事实，并校验两端字段归属及表的在线状态、单位和部门授权。首次导入可按第 2.1 节显式登记映射。只有表关系、字段恰好同名或一端不可读时，不补画字段连线。只有字段关系时，页面可出现标明来源的表对。
 
 接口 `GET /api/v1/scoped/datasets/{asset_id}/lineage?includeFields=true` 按直接关系分页，当前表即使没有关系也保留全部字段。每页最多 100 条表关系，`nextOffset` 指向下一页。字段映射只返回当页关系，最多 2,000 条，超出时 `fieldLinksTruncated` 为真。此时不可把可见映射当作完整影响范围。未携带该参数时保留原表级响应。

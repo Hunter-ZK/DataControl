@@ -201,6 +201,8 @@ def test_scoped_graph_has_all_columns_and_only_links_between_page_endpoints(demo
     assert [f["columnName"] for f in nodes[key]["columns"] if f["isPrimaryKey"]] == [
         "stat_date", "org_id", "client_region", "currency", "green_class", "taxonomy_version"]
     assert not graph["fieldLinksTruncated"]
+    assert any(f["relationType"] == "DERIVED" and f["target"]["column"] == "delta_cny"
+               for f in graph["fieldLinks"])
     flow = {(f["source"]["column"], f["target"]["datasetId"], f["target"]["column"])
             for f in graph["fieldLinks"]}
     assert ("green_balance", "demo-green-check", "delta_cny") in flow

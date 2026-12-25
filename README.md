@@ -4,11 +4,11 @@ DataControl is a self-contained data-asset service portal and DataAgent product.
 
 ## Native deployment track · 2026-12-25
 
-[固定报表、ADS 指标库和 Data Agent 复用验收](docs/v2/metric-library.md) · [本轮表详情与 F01–F16、R01–R04 复验清单](docs/v2/native-recovery.md) · [Mac 与 Windows 双击启动及样本验收](docs/v2/native-desktop.md) · [原生版全阶段验收清单与操作指引](docs/v2/native-phases-acceptance.md) · [统一开发计划](docs/v2/native-implementation.md) · [Linux 预发布](deploy/linux/portal-staging.md) · [现场签收](docs/v2/native-signoff.md)
+[字段血缘、业务指标检索与排名、ADS 复用验收](docs/v2/metric-library.md) · [本轮表详情与 F01–F16、R01–R04 复验清单](docs/v2/native-recovery.md) · [Mac 与 Windows 双击启动及样本验收](docs/v2/native-desktop.md) · [原生版全阶段验收清单与操作指引](docs/v2/native-phases-acceptance.md) · [统一开发计划](docs/v2/native-implementation.md) · [Linux 预发布](deploy/linux/portal-staging.md) · [现场签收](docs/v2/native-signoff.md)
 
-表详情复验请先搜 `DWS_GREEN_MONTHLY`。点表名看整页，点命中的字段可直达字段详情，单独的“速览”保留在列表。验收可展开字段区和关系工作区。复用旧样本时请先停掉旧服务，使用新版 Start。
+指标库可按业务体系和主题检索。用 `绿色 机构 ADS_GREEN_REPORT` 核对固定报表位置，打开详情后查看访问排名。表详情复验请先搜 `DWS_GREEN_MONTHLY`。点表名看整页，点命中的字段可直达字段详情，单独的“速览”保留在列表。验收可展开字段区和关系工作区。复用旧样本时请先停掉旧服务，使用新版 Start。
 
-原生修复分支 `feature/native-detail-recovery-20261224` 已接入报送版本、三人审批、按期比较、组织范围内的指引及独立任务。个人验收请完整解压后双击 `Start-Mac.command` 或 `Start-Windows.cmd`。第一次联网自动准备环境，直接进入数据资产门户首页。右上角头像可切换身份或进入管理中心。日后沿用独立样本。停止后双击对应的 `Refresh` 文件可保留旧目录并重新演练。源码版首次运行还需从 npm 构建前端。正式启动仍关闭，不接业务数据库，不执行生产 SQL。下列历史启动说明不适用于新组织预发布。
+原生修复分支 `feature/native-detail-recovery-20261224` 已接入报送版本、三人审批、按期比较、组织范围内的指引及独立任务。个人验收请在更新后的仓库根目录双击 `Start-Mac.command` 或 `Start-Windows.cmd`。第一次联网自动准备环境，直接进入数据资产门户首页。右上角头像可切换身份或进入管理中心。日后沿用独立样本。停止后双击对应的 `Refresh` 文件可保留旧目录并重新演练。源码版首次运行还需从 npm 构建前端。正式启动仍关闭，不接业务数据库，不执行生产 SQL。下列历史启动说明不适用于新组织预发布。
 
 ## Historical phase
 P2 is frozen on `main`. PR #4 on `feature/p3-intelligence-relations` remains a draft while the project completes the first post-P3 hardening increment, **Next-P0: trusted core**.

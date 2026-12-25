@@ -15,7 +15,7 @@ from pathlib import Path
 import re
 import stat
 import sys
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 import warnings
 
@@ -28,11 +28,13 @@ from sqlalchemy.orm import selectinload
 
 from backend.app.core import access_policy, scoped_permissions as policy, shared_login_limit
 from backend.app.db.application_models import AuditLog, KnowledgeEpoch
+from backend.app.db.lineage_models import ColumnLineage
 from backend.app.db.models import Catalog, Column, Dataset, User
 from backend.app.db.organization_models import AssetScope, Department, OrganizationAudit, Tenant
 
 MAX_BYTES = 1_048_576
 MAX_COLUMNS = 2000
+MAX_FIELD_LINKS = 2000
 IMPORT = "DICTIONARY_IMPORT"
 CREATE = "DICTIONARY_DATASET_CREATE"
 CATALOG = "组织核准字典"
@@ -91,17 +93,34 @@ class FieldSpec(Strict):
     isPrimaryKey: bool | None = None
 
 
-class TableSpec(Strict):
+class TableRef(Strict):
     workspaceCode: Name
     schemaName: Name
     tableName: Name
-    bizName: Label
-    layerCode: str = Field(pattern=r"^(ODS|DWD|DIM|DWS|ADS|DM)$")
-    columns: list[FieldSpec] = Field(min_length=1, max_length=500)
 
     @property
     def key(self):
         return self.workspaceCode, self.schemaName + "." + self.tableName
+
+
+class TableSpec(TableRef):
+    bizName: Label
+    layerCode: str = Field(pattern=r"^(ODS|DWD|DIM|DWS|ADS|DM)$")
+    columns: list[FieldSpec] = Field(min_length=1, max_length=500)
+
+
+class FieldRef(TableRef):
+    columnName: Name
+
+    @property
+    def field_key(self):
+        return self.key, self.columnName
+
+
+class FieldLink(Strict):
+    source: FieldRef
+    target: FieldRef
+    relationType: Literal["DIRECT", "DERIVED"] = "DIRECT"
 
 
 class Dictionary(Strict):
@@ -110,6 +129,7 @@ class Dictionary(Strict):
     departmentId: Identity
     actorId: int = Field(ge=1, le=2_147_483_647)
     tables: list[TableSpec] = Field(min_length=1, max_length=100)
+    fieldLinks: list[FieldLink] = Field(default_factory=list, max_length=MAX_FIELD_LINKS)
 
 
 def _unique(pairs):
@@ -150,6 +170,15 @@ def _load(path, *, apply, approved):
             or sum(len(t.columns) for t in spec.tables) > MAX_COLUMNS
             or any(len({c.columnName for c in t.columns}) != len(t.columns) for t in spec.tables)):
         raise Refused("duplicate_or_excess_metadata")
+    # Resolve only against the signed batch, never against existing tenant or global names.
+    fields = {(t.key, c.columnName) for t in spec.tables for c in t.columns}
+    seen = set()
+    for edge in spec.fieldLinks:
+        pair = edge.source.field_key, edge.target.field_key
+        if (edge.source.key == edge.target.key or pair in seen
+                or pair[0] not in fields or pair[1] not in fields):
+            raise Refused("invalid_field_link")
+        seen.add(pair)
     return spec, digest
 
 
@@ -200,6 +229,17 @@ def _audit(db, spec, action, target, digest):
                     detail=digest, created_at=stamp))
 
 
+def _edge_facts(spec, rows):
+    fields = {((r.workspace_code, r.table_name), c.column_name): (r.asset_id, c.asset_id)
+              for r in rows for c in r.columns}
+    return {(*fields[edge.source.field_key], *fields[edge.target.field_key], edge.relationType)
+            for edge in spec.fieldLinks}
+
+
+def _link_task(digest):
+    return "native.dictionary." + digest
+
+
 def _existing(db, spec, digest, catalog):
     # Comparing only a table name could silently adopt an old, unrelated or differently scoped asset.
     keys = [t.key for t in spec.tables]
@@ -215,7 +255,10 @@ def _existing(db, spec, digest, catalog):
     central = db.execute(select(AuditLog.action, AuditLog.target_id).where(
         AuditLog.user_id == spec.actorId, AuditLog.target_type == "ORGANIZATION",
         AuditLog.detail == digest, AuditLog.action.in_((CREATE, IMPORT)))).all()
+    links = select(ColumnLineage).where(ColumnLineage.task_name == _link_task(digest))
     if not org and not central and not rows:
+        if spec.fieldLinks and db.scalar(links.limit(1)) is not None:
+            raise Refused("existing_lineage_changed")
         return False
     if len(rows) != len(keys) or sorted(org) != expected or sorted(central) != expected:
         raise Refused("namespace_or_audit_conflict")
@@ -228,6 +271,13 @@ def _existing(db, spec, digest, catalog):
                 or row.biz_name != table.bizName or actual != [
                     (n, c.columnName, c.cnName, c.dataType, c.isPrimaryKey) for n, c in enumerate(table.columns, 1)]):
             raise Refused("existing_metadata_changed")
+    if spec.fieldLinks:
+        expected_links = _edge_facts(spec, [row for row, _ in rows])
+        actual_links = db.scalars(links).all()
+        facts = {(e.src_dataset_id, e.src_column_id, e.dst_dataset_id, e.dst_column_id, e.relation_type)
+                 for e in actual_links if e.evidence == "CONFIRMED" and e.transformation is None}
+        if len(actual_links) != len(expected_links) or facts != expected_links:
+            raise Refused("existing_lineage_changed")
     return True
 
 
@@ -249,6 +299,10 @@ def _create(db, spec, digest, code, catalog):
     for row in rows:
         db.add(AssetScope(tenant_id=spec.tenantId, department_id=spec.departmentId, dataset_id=row.asset_id))
         _audit(db, spec, CREATE, row.asset_id, digest)
+    for src, source, dst, target, kind in sorted(_edge_facts(spec, rows)):
+        db.add(ColumnLineage(src_dataset_id=src, src_column_id=source, dst_dataset_id=dst,
+                             dst_column_id=target, task_name=_link_task(digest),
+                             evidence="CONFIRMED", relation_type=kind))
     _audit(db, spec, IMPORT, digest, digest)
     db.flush()
 
@@ -305,7 +359,8 @@ def execute(factory, path, *, tenant_id, department_id, actor_id, apply=False, a
                 raise Refused("knowledge_revision_not_advanced")
         return {"status": "unchanged" if exists else ("created" if apply else "ready"),
                 "sha256": digest, "tables": len(spec.tables), "columns": sum(len(t.columns) for t in spec.tables),
-                "created": len(spec.tables) if apply and not exists else 0}
+                "created": len(spec.tables) if apply and not exists else 0,
+                **({"fieldLinks": len(spec.fieldLinks)} if spec.fieldLinks else {})}
 
 
 class _Parser(argparse.ArgumentParser):

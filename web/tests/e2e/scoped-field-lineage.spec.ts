@@ -25,7 +25,7 @@ const upstream=[
   {source:end(source,'date'),target:end(here,'day'),evidence:'CONFIRMED'},
   {source:end(source,'raw'),target:end(here,'balance'),evidence:'INFERRED'},
 ]
-const downstream={source:end(here,'balance'),target:end(destination,'sum'),evidence:'CONFIRMED'}
+const downstream={source:end(here,'balance'),target:end(destination,'sum'),evidence:'CONFIRMED',relationType:'DERIVED'}
 
 async function start(page:Page,mode:'complete'|'pages'|'none',entry:'tab'|'table'|'field'='tab'){
   const requests:string[]=[]
@@ -81,6 +81,12 @@ test('a field action opens a focused graph before the lineage tab has been loade
   const panel=await start(page,'complete','field')
   await expect(panel.locator('.selected code')).toHaveText('amount')
   await expect(panel.locator('.field-edge.traced')).toHaveCount(2)
+  await panel.getByLabel('映射类型').selectOption('DERIVED')
+  await expect(panel.locator('.field-edge.traced')).toHaveCount(1)
+  await expect(panel.locator('.field-rows article')).toContainText('派生')
+  await panel.getByLabel('映射类型').selectOption('')
+  await panel.getByLabel('证据状态').selectOption('INFERRED')
+  await expect(panel.locator('.field-rows article')).toContainText('raw_amount')
   await panel.getByRole('button',{name:/追踪字段 ads\.loan\.stat_date/}).click()
   await expect(panel.locator('.selected code')).toHaveText('stat_date')
   await panel.getByRole('button',{name:'查看字段详情 amount'}).click()
