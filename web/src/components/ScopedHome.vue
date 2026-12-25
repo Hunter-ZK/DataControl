@@ -32,7 +32,7 @@
             aria-label="资产检索结果" aria-live="polite">
             <div class="result-heading">
               <b>{{submitted ? '资产检索结果' : '相关资产'}}</b>
-              <span v-if="!searching && !searchError">{{ datasetTotal }} 张表 · {{ reportMatches }} 个表项</span>
+              <span v-if="!searching && !searchError">{{ datasetTotal }} 张表 · {{ reportMatches }} 个表项<template v-if="metricMatches!==undefined"> · {{metricMatches}} 个指标</template></span>
               <button class="link" aria-label="关闭检索结果" @click="clearResults"><X :size="16"/></button>
             </div>
             <p v-if="searching" class="dc-empty">正在检索数据资产…</p>
@@ -59,9 +59,9 @@
           <span class="cap-icon cap-blue"><Database :size="27"/></span>
           <span><b>资产目录</b><small>按业务目录浏览表与字段</small></span><ArrowUpRight :size="19"/>
         </button>
-        <button class="capability" @click="navigate('definitions')">
+        <button class="capability" @click="navigate(metricsEnabled===false?'definitions':'metrics')">
           <span class="cap-icon cap-purple"><ChartNoAxesCombined :size="27"/></span>
-          <span><b>业务指标</b><small>核对指标定义、来源与口径</small></span><ArrowUpRight :size="19"/>
+          <span><b>{{metricsEnabled===false?'统计制度':'指标库'}}</b><small>{{metricsEnabled===false?'查找制度依据与适用表项':'查口径、固定表样与 ADS 结果位置'}}</small></span><ArrowUpRight :size="19"/>
         </button>
         <button class="capability" @click="navigate('standards')">
           <span class="cap-icon cap-cyan"><BookOpenCheck :size="27"/></span>
@@ -112,7 +112,7 @@
           <section v-else-if="reports?.data.length" class="dc-card chat-panel">
             <div class="panel-head">
               <div><h3>本期报送口径</h3><p>查看适用版本与制度依据</p></div>
-              <button class="link" @click="navigate('definitions')">全部口径</button>
+              <button class="link" @click="navigate('reports',{period})">全部口径</button>
             </div>
             <div class="chat-list">
               <button v-for="row in reports.data.slice(0,3)" :key="row.itemId" class="recent-chat row-action"
@@ -146,10 +146,11 @@ import { http, scopedAssetApi, type ScopedCatalogIndex, type ScopedDataset } fro
 import { reportApi, today, type Report, type ReportPage, type WorkspaceRequest } from '@/api/scopedReports'
 import AssetIcon from '@/components/AssetIcon.vue'
 
-type Page = 'assets' | 'search' | 'reports' | 'agent' | 'definitions' | 'standards' | 'overview'
-type Request = WorkspaceRequest & { assetId?: string; runId?: string }
+const props=defineProps<{metricsEnabled?:boolean}>()
+type Page = 'metrics' | 'assets' | 'search' | 'reports' | 'agent' | 'definitions' | 'standards' | 'overview'
+type Request = WorkspaceRequest & { metricId?: string;  assetId?: string; runId?: string }
 type Chat = { id:string; label:string; period:string }
-type Result = { id:string; name:string; meta:string; detail:string; type:'TABLE'|'METRIC' }
+type Result = { id:string; name:string; meta:string; detail:string; type:'TABLE'|'METRIC'|'REPORT' }
 const emit = defineEmits<{ navigate: [page: Page, request?: Request] }>()
 function navigate(page:Page, request?:Request) { emit('navigate', page, request) }
 
@@ -180,7 +181,7 @@ const submitted = ref(false)
 const searching = ref(false)
 const searchError = ref(false)
 const datasetTotal = ref(0)
-const reportMatches = ref(0)
+const reportMatches = ref(0), metricMatches=ref<number>()
 let debounce: number | undefined
 let pending: AbortController | undefined
 function clearResults() {
@@ -204,6 +205,7 @@ function quick(term: string) {
 }
 function open(row: Result) {
   if (row.type === 'TABLE') navigate('assets', {assetId: row.id})
+  else if(row.type==='METRIC') navigate('metrics',{period,metricId:row.id})
   else navigate('reports',{period, itemId: row.id})
 }
 async function lookup(full:boolean) {
@@ -214,9 +216,11 @@ async function lookup(full:boolean) {
   submitted.value = full
   searching.value = true
   try {
-    const [datasets, items] = await Promise.all([
+    const [datasets, items, indicators] = await Promise.all([
       http.get<{data: ScopedDataset[]; total: number}>('/scoped/datasets', {params:{q,limit}, signal:controller.signal}),
       http.get<ReportPage<Report>>('/scoped/reports/items', {params:{q,limit,period}, signal:controller.signal}),
+      props.metricsEnabled?http.get<import('@/api/metricLibrary').MetricPage>('/scoped/metrics',
+        {params:{q,limit,period},signal:controller.signal}).catch(()=>null):null,
     ])
     if (controller.signal.aborted) return
     datasetTotal.value = datasets.data.total
@@ -225,11 +229,16 @@ async function lookup(full:boolean) {
       id: row.assetId, name: row.bizName || row.tableName, type:'TABLE', meta: row.tableName,
       detail: row.matchedFields?.map(f => f.cnName || f.columnName).join('、') || row.layerCode,
     }))
-    const metrics = items.data.data.map((row):Result => ({
-      id: row.itemId, name: row.name, type:'METRIC', meta: row.reportCode + ' · ' + row.itemCode + ' · ' + row.reportName,
+    const reportItems = items.data.data.map((row):Result => ({
+      id: row.itemId, name: row.name, type:'REPORT', meta: row.reportCode + ' · ' + row.itemCode + ' · ' + row.reportName,
       detail: row.geography + ' · ' + row.unit + ' · ' + row.grain,
     }))
-    results.value = [...tables, ...metrics]
+    metricMatches.value=indicators?.data.total
+    const metrics=indicators?.data.data.map((row):Result=>({
+      id:row.id, name:row.name, type:'METRIC', meta:'指标 · '+row.code,
+      detail:row.topic+' · '+row.geography+' · '+row.unit,
+    })) || []
+    results.value = [...metrics, ...tables, ...reportItems]
   } catch {
     if (!controller.signal.aborted) searchError.value = true
   } finally {

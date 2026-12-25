@@ -121,7 +121,9 @@ def test_reference_http_rechecks_grants_and_filters_departments(directory, facto
     assert reader.get(ROOT + "/clauses", params={**params, "asOf": "2099-03-03T01:00:00Z"}).status_code == 422
     fields = {"departmentId": "a1", "kind": "codes", "key": "C01"}
     assert reader.get(ROOT + "/bindings", params=fields).json()["total"] == 1
+    assert reader.get(ROOT + "/bindings", params={**fields, "q": "absent"}).json()["total"] == 0
     with factory.begin() as db:
         db.delete(db.get(RoleBinding, "reports-reader-BASIC"))
     assert reader.get(ROOT + "/bindings", params=fields).status_code == 404
+    assert reader.get(ROOT + "/bindings", params={**fields, "q": "absent"}).status_code == 404
     assert reader.get(ROOT + "/clauses", params=params).status_code == 404

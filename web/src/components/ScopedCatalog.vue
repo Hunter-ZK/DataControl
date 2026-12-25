@@ -16,6 +16,8 @@
         <el-button type="primary" plain @click="impact">查看受影响的报送表项</el-button>
         <el-button v-if="access.work && !context?.asOf && !context?.originItemId" text @click="emit('navigate','agent',{datasetId:detail.assetId,period:context?.period})">起草字段定位草案</el-button>
         <p v-else-if="access.work && context?.originItemId && !context.asOf">需按报送口径起草时，请返回原表项核对版本。</p>
+        <LinkedMetrics v-if="metricsEnabled && detail.layerCode==='ADS' && !context?.asOf"
+          :dataset-id="detail.assetId" :period="context?.period" @open="target=>emit('navigate','metrics',target)"/>
       </section>
     </template>
     <template #relations="{openField,focusField,clearFocus}">
@@ -263,6 +265,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import LinkedMetrics from './LinkedMetrics.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpenCheck, ChevronDown, ChevronRight,
@@ -282,6 +285,7 @@ type Row = ScopedDataset
 type Page = { data: Row[]; total?: number; nextOffset?: number|null }
 type Section = 'lineage'|'rules'
 const props = defineProps<{
+  metricsEnabled?:boolean
   mode:'assets'|'search'
   initialQuery?:string
   initialCatalog?:string
@@ -289,14 +293,14 @@ const props = defineProps<{
   context?:NavigationRequest
 }>()
 const emit = defineEmits<{
-  navigate:[page:'assets'|'search'|'reports'|'agent', request:NavigationRequest]
+  navigate:[page:'assets'|'search'|'reports'|'agent'|'metrics', request:NavigationRequest]
   remember:[context:NavigationRequest]
   detailState:[tab:string,field?:string]
   leaveDetail:[]
   unavailable:[]
 }>()
 const backLabel=computed(()=>({profile:'返回个人中心',home:'返回首页',table:'返回上一张表',
-  reports:'返回报送查询',results:'返回检索结果'})[props.context?.returnTo||'results'])
+  metrics:'返回指标库',codes:'返回码表',standards:'返回数据标准',reports:'返回报送查询',results:'返回检索结果'})[props.context?.returnTo||'results'])
 const searchView = computed(()=>props.mode==='search')
 const catalogs = ref<Catalog[]>([]), layers = ref<Layer[]>([])
 const catalog = ref(''), layer = ref(''), treeKeyword = ref('')

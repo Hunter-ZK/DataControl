@@ -123,9 +123,9 @@ import { reportApi, today } from '@/api/scopedReports'
 import { useCapabilities } from '@/api/portalCapabilities'
 import { groups as allGroups, sections, type NavigationRequest, type Section } from '@/api/portalNavigation'
 
-const props=defineProps<{portal?:Section; initial?:string; desktop?: boolean}>()
+const props=defineProps<{portal?:Section; metricsEnabled?:boolean; initial?:string; desktop?: boolean}>()
 const {access}=useCapabilities()
-const groups=computed(()=>allGroups.map(g=>({...g,items:g.items.filter(i=>i.key!=='agent'||access.value.available||access.value.work)})))
+const groups=computed(()=>allGroups.map(g=>({...g,items:g.items.filter(i=>(i.key!=='metrics'||props.metricsEnabled!==false)&&(i.key!=='agent'||access.value.available||access.value.work))})))
 const emit=defineEmits<{navigate:[page:Section, request?:NavigationRequest]}>()
 const main=ref<HTMLElement>()
 const help=ref(false)
@@ -179,18 +179,22 @@ watch(()=>route.fullPath,()=>{
   if(props.portal){main.value?.scrollTo(0,0);window.scrollTo(0,0)}
 })
 async function scopedSuggestions(q:string,epoch:number){
-  const [data,items] = await Promise.allSettled([
+  const [data,items,metrics] = await Promise.allSettled([
     http.get<{data:ScopedDataset[]}>('/scoped/datasets',{params:{q,limit:5}}),
     reportApi.items({q,period:today()},0,3),
+    props.metricsEnabled===false?null:http.get<{data:{id:string;name:string;code:string}[]}>('/scoped/metrics',{params:{q,period:today(),limit:3}}),
   ])
   if(epoch!==commandEpoch)return
   const tables = data.status==='fulfilled' ? data.value.data.data.map(t=>({
     assetId:t.assetId,assetType:'TABLE',title:t.bizName,technicalName:t.tableName
   })) : []
   const reports = items.status==='fulfilled' ? items.value.data.map(t=>({
-    assetId:t.itemId,assetType:'METRIC',title:t.name,technicalName:t.reportCode+' · '+t.itemCode
+    assetId:t.itemId,assetType:'REPORT',title:t.name,technicalName:t.reportCode+' · '+t.itemCode
   })) : []
-  commandSuggestions.value=[...tables,...reports]
+  const indicators=metrics.status==='fulfilled'&&metrics.value?metrics.value.data.data.map(m=>({
+    assetId:m.id,assetType:'METRIC',title:m.name,technicalName:m.code
+  })):[]
+  commandSuggestions.value=[...tables,...indicators,...reports]
 }
 const userInitial=computed(()=>{
   try {const u=JSON.parse(localStorage.getItem('datacontrol_user')||'{}') as {displayName?:string;username?:string};
@@ -212,6 +216,7 @@ function chooseCommand(item:SearchSuggestion){
   commandOpen.value=false
   if(props.portal){
     if(item.assetType==='TABLE')navigate('assets',{assetId:item.assetId})
+    else if(item.assetType==='METRIC')navigate('metrics',{metricId:item.assetId,period:today()})
     else navigate('reports',{itemId:item.assetId,period:today()})
     return
   }

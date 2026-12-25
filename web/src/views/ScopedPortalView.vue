@@ -5,25 +5,32 @@
     <AccountPasswordForm @changed="changed"/>
   </div>
   <AppShell v-else :portal="page" :initial="(user.displayName || user.username || 'U').slice(0,1)"
-    :desktop="desktop" @navigate="navigate">
+    :desktop="desktop" :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate">
     <el-alert v-if="notice" :title="notice" type="info" @close="notice=''"/>
     <template v-if="page==='home'">
-      <ScopedHome @navigate="navigate"/>
+      <ScopedHome :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate"/>
       <div class="dc-container follow-up">
         <ReportWorkspace mode="home" :initial="{}" @navigate="navigate"/>
       </div>
     </template>
-    <ScopedCatalog v-else-if="page==='assets' || page==='search'" :key="navId" :mode="page"
+    <ScopedCatalog :metrics-enabled="!!user.metricsEnabled" v-else-if="page==='assets' || page==='search'" :key="navId" :mode="page"
       :context="request" :initial-query="request.q" :initial-asset="request.assetId" :initial-catalog="request.catalog"
       @remember="rememberList" @detail-state="rememberTab" @leave-detail="returnFromDetail"
       @navigate="navigate" @unavailable="forget"/>
     <template v-else-if="page==='agent'">
       <AgentPanel v-if="AgentPanel" :key="navId" :item-id="request.itemId" :as-of="request.period"
-        :run-id="request.runId" :dataset-id="request.datasetId" :context="request" :initial-query="request.q"/>
+        :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate" :run-id="request.runId" :dataset-id="request.datasetId" :context="request" :initial-query="request.q"/>
       <div v-else class="dc-page dc-container"><p class="dc-empty">当前环境尚未开放智能问数。</p></div>
     </template>
     <OverviewView v-else-if="page==='overview'" scoped-portal @catalog="code=>navigate('assets',{catalog:code})"/>
     <ScopedProfile v-else-if="page==='profile'" @open="id=>navigate('assets',{assetId:id})" :user="user" :desktop="desktop"/>
+    <template v-else-if="page==='metrics'">
+      <MetricLibrary v-if="user.metricsEnabled!==false" :key="navId" :initial="request"
+        @remember="rememberReport" @navigate="navigate" @unavailable="forget"/>
+      <p v-else class="dc-empty">当前环境未开放指标库。</p>
+    </template>
+    <AssetReferences v-else-if="page==='definitions'||page==='standards'||page==='codes'" :mode="page"
+      :key="navId" :initial="request" @remember="rememberList" @navigate="navigate"/>
     <div v-else class="dc-page dc-container reference">
       <header class="dc-page-head">
         <div>
@@ -32,7 +39,7 @@
           <p class="dc-subtitle">{{ reference[page].hint }}</p>
         </div>
       </header>
-      <ReportWorkspace :key="navId" :mode="page" :initial="request" @navigate="navigate"
+      <ReportWorkspace :metrics-enabled="!!user.metricsEnabled" :key="navId" :mode="page" :initial="request" @navigate="navigate"
         @remember="rememberReport" @asset="(id,context)=>navigate('assets',{...context,assetId:id})" @unavailable="forget"/>
     </div>
   </AppShell>
@@ -54,15 +61,15 @@ const ScopedProfile = defineAsyncComponent(()=>import('@/components/ScopedProfil
 const ReportWorkspace = defineAsyncComponent(()=>import('@/components/reports/ReportWorkspace.vue'))
 const agentModule = Object.values(import.meta.glob<{default: Component}>('../components/ScopedAgentPanel.vue'))[0]
 const AgentPanel = agentModule ? defineAsyncComponent(agentModule) : undefined
+const MetricLibrary=defineAsyncComponent(()=>import('@/components/MetricLibrary.vue'))
+const AssetReferences=defineAsyncComponent(()=>import('@/components/AssetReferences.vue'))
 const reference = {
-  reports:{section:'REPORT DIRECTORY',hint:'按统计日期查看报送表项，核对来源字段与历史版本。'},
-  definitions:{section:'METRICS & POLICIES',hint:'对照指标定义、业务口径与适用的制度条款。'},
-  standards:{section:'DATA STANDARDS',hint:'从报送字段查看标准、码表、计量单位与处理规则。'},
+  reports:{section:'REPORT DIRECTORY',hint:'按统计日期选报表，定位表样中的行列，核对表项口径与来源。'},
 }
 const {refresh}=provideCapabilities()
 const notice=ref('')
 const router=useRouter(), route=useRoute()
-const user=ref<{id:number;displayName?:string; username?:string;mustChangePassword:boolean}>()
+const user=ref<{id:number;metricsEnabled?:boolean;displayName?:string; username?:string;mustChangePassword:boolean}>()
 const desktop = document.querySelector('meta[name="dc-desktop"]') !== null
 const page = computed<Section>(()=>{
   const key=String(route.params.section || '')
@@ -83,6 +90,7 @@ function rememberReport(context:NavigationRequest){
 }
 function locators(v:NavigationRequest){
   if(!user.value?.id)return null
+  if(v.metricId && v.period)return {owner:user.value.id,metricId:v.metricId,period:v.period}
   if(v.itemId && v.period)return {owner:user.value.id,itemId:v.itemId,period:v.period,asOf:v.asOf,
     originItemId:v.originItemId,originVersionId:v.originVersionId,originDatasetId:v.originDatasetId,datasetId:v.datasetId}
   if(!v.assetId)return null
@@ -114,7 +122,8 @@ function restoreView(){
   const saved=state.dcDetail
   const restore=user.value?.id && saved?.owner===user.value.id && (
     ((page.value==='assets'||page.value==='search') && typeof saved.assetId==='string' && saved.assetId.length<=40)
-    || (['reports','definitions','standards'].includes(page.value) && typeof saved.itemId==='string' && !!saved.period)
+    || (page.value==='metrics' && typeof saved.metricId==='string' && saved.metricId.length<=40 && !!saved.period)
+    || (page.value==='reports' && typeof saved.itemId==='string' && !!saved.period)
   )
   request.value=views.get(key) || (restore?{...saved}:{})
   document.title=(request.value.assetId?'数据集详情':sections[page.value].label)+' · DataControl'
@@ -131,6 +140,7 @@ async function navigate(next:Section, context:NavigationRequest={}){
   const id=newKey()
   if(context.assetId) {
     const returnTo=request.value.assetId?'table':page.value==='profile'?'profile':
+      page.value==='metrics'||page.value==='standards'||page.value==='codes'?page.value:
       request.value.originItemId||context.originItemId?'reports':page.value==='home'?'home':'results'
     context={...context,returnTo}
   }

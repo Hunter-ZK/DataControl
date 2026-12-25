@@ -9,10 +9,11 @@ const first = {
 }
 const second = { ...first, itemId:'q', versionId:'vq', reportCode:'Q01', reportName:'地区季报', geography:'注册地' }
 async function setup(page: Page) {
-  const auth = { role:'SCOPED', scopedPilot:true, mustChangePassword:false }
+  const auth = { id:27,role:'SCOPED', scopedPilot:true, mustChangePassword:false }
   const requests: { path:string; params:URLSearchParams; body?:any }[] = []
   const issue = { id:'case1', versionId:'vq', itemId:'q', name:second.name, period:'2026-11-30', reason:'请核对本期归属口径', status:'OPEN' }
   let revoke = false
+  await page.route('**/health', route => route.fulfill({json:{status:'ok'}}))
   await page.route('**/api/v1/**', route => {
     const req = route.request(), { pathname:path, searchParams:params } = new URL(req.url())
     const body = req.postData() ? req.postDataJSON() : undefined
@@ -21,6 +22,15 @@ async function setup(page: Page) {
     if (path.endsWith('/auth/me')) return ok(auth)
     if (path.endsWith('/permissions')) return ok({tenantId:'a', grants:[]})
     if (path.endsWith('/datasets')) return ok([])
+    const directory = {departmentId:'a1',department:'统计部',bindings:1}
+    if (path.endsWith('/references/standards')) return ok([{...directory,key:first.standardNo,
+      name:'余额',tables:1,types:1,names:1,codeTables:1}])
+    if (path.endsWith('/references/bindings')) return route.fulfill({json:{code:'OK',data:[{
+      datasetId:first.datasetId,columnId:'balance',tableName:first.tableName,bizName:first.reportName,
+      columnName:first.columnName,dataType:'DECIMAL',standardNo:first.standardNo,codeTableNo:first.codeTableNo,
+    }],total:1,nextOffset:null,values:[]}})
+    if (path.endsWith('/references/definitions')) return ok([{...directory,key:first.sourceTitle,clauses:1,reports:1}])
+    if (path.endsWith('/references/clauses')) return ok([{...first,clause:first.sourceClause}])
     if (path.endsWith('/items')) return ok([first,second])
     if (revoke) return route.fulfill({status:403})
     if (path.endsWith('/items/m')) return ok(first)
@@ -73,12 +83,13 @@ test('switch periods, compare, check source, report a discrepancy and follow up'
 test('historical results are read-only and revocation clears details before copying', async ({page}) => {
   const {click,requests,revoke} = await setup(page)
   await click('数据标准')
-  await expect(page.getByText('REGION').first()).toBeVisible()
-  await click('指标与制度')
+  await expect(page.getByRole('button',{name:'码表 REGION'})).toBeVisible()
+  await click('统计制度')
   await page.getByLabel('按当时已知的资料回看').check()
   await page.getByLabel('记录截止时间').fill('2026-01-01T09:00')
-  await click('查询表项')
-  await click('查看 M01 · LOAN')
+  await click('检索')
+  await expect(page.locator('.references .caption')).toContainText('历史回看')
+  await page.getByRole('button',{name:/查看表项/}).click()
   await expect(page.getByText(/历史依据仅供复核/)).toBeVisible()
   expect(requests.find(r => r.path.endsWith('/items/m'))?.params.get('asOf')).toBe(new Date('2026-01-01T09:00').toISOString())
   await expect(page.getByRole('button',{name:'提交纠错'})).toHaveCount(0)
@@ -89,7 +100,8 @@ test('historical results are read-only and revocation clears details before copy
   await click('核验并复制引用')
   await expect(page.getByText(/当前授权或表项状态已变化/)).toBeVisible()
   await expect(page.getByText('期末余额合计')).toHaveCount(0)
-  await expect(page.getByText('统计制度')).toHaveCount(0)
+  await expect(page.locator('.preview').getByText('统计制度')).toHaveCount(0)
+  await expect(page.getByText('第八条')).toHaveCount(0)
 })
 
 test('F03/F07 | disputed items remain readable without offering approval or implicit guidance', async ({page}) => {

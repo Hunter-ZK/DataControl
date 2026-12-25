@@ -105,11 +105,13 @@ def bindings(kind: Kind, key: Annotated[str, Query(min_length=1, max_length=64)]
                                Column.unit.label("unit"), Column.biz_definition.label("description"),
                                Column.standard_no.label("standardNo"), Column.code_table_no.label("codeTableNo"),
                                case((Dataset.biz_definition.startswith("【合成元数据】"), 1), else_=0).label("demo")))
+    all_bindings = stmt
     if q.strip():
         stmt = stmt.where(_match(q.strip(), (Dataset.biz_name, Dataset.table_name, Column.cn_name, Column.column_name,
                                              Column.standard_no, Column.code_table_no)))
     page = _page(db, stmt, ("tableName", "datasetId", "columnName", "columnId"), offset, limit)
-    if not page["total"] and not q.strip():
+    # Even a filtered request must invalidate stale directory labels on revocation.
+    if not page["total"] and (not q.strip() or db.scalar(all_bindings.limit(1)) is None):
         raise HTTPException(404, "没有可见的字段绑定")
     demo = [row.pop("demo") for row in page["data"]]
     page["values"] = []

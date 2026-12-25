@@ -40,29 +40,33 @@
         <header>
           <h2>{{ sectionTitle }}</h2>
           <small v-if="page">{{ applied.period }} · {{ page.total }} 项</small>
+          <div class="views" role="group" aria-label="报表查看方式">
+            <button type="button" :aria-pressed="forms" @click="forms=true">固定报表</button>
+            <button type="button" :aria-pressed="!forms" @click="forms=false">表项列表</button>
+          </div>
         </header>
         <p v-if="applied.asOf" class="historical">历史资料 · {{ new Date(applied.asOf).toLocaleString('zh-CN') }} 前已记录</p>
         <p v-if="page && !page.data.length" class="dc-empty">当前统计日及授权范围内无匹配表项，请更换检索词或统计日期。</p>
+        <FixedForms v-else-if="page && forms" :items="page.data" :offset="offset" :total="page.total"
+          :selected="selected?.versionId" @inspect="inspect"/>
         <div v-else-if="page" class="table-wrap">
           <table>
             <thead><tr>
-              <th>{{ mode === 'standards' ? '绑定字段' : '表项与版本' }}</th>
-              <th>{{ mode === 'definitions' ? '制度条款' : mode === 'standards' ? '标准与码表' : '报表位置' }}</th>
+              <th>表项与版本</th>
+              <th>报表位置</th>
               <th v-if="!selected">口径与单位</th>
               <th>操作</th>
             </tr></thead>
             <tbody>
               <tr v-for="item in page.data" :key="item.versionId" :class="{ chosen: selected?.versionId === item.versionId }">
                 <td>
-                  <strong>{{ mode === 'standards' ? item.columnName : item.name }}</strong>
+                  <strong>{{ item.name }}</strong>
                   <small>{{ item.reportCode }} · {{ item.itemCode }} · v{{ item.version }}</small>
                   <small>{{item.reportName}} · {{item.position}} · {{item.geography}}</small>
                   <small>{{item.validFrom}} 起{{item.validTo?' 至 '+item.validTo+' 前':''}} <b v-if="item.underReview">· 争议核定中</b></small>
                   <small v-if="item.matchReason">匹配依据　{{ item.matchReason }}</small>
                 </td>
-                <td v-if="mode === 'definitions'">{{ item.sourceTitle }}<small class="clamp">{{ item.sourceClause }}</small></td>
-                <td v-else-if="mode === 'standards'">{{ item.standardNo || '未绑定标准' }}<small>{{ item.codeTableNo || '未绑定码表' }}</small></td>
-                <td v-else>{{ item.reportName }}<small>{{ item.position }} · 表样 {{ item.formVersion }}</small></td>
+                <td>{{ item.reportName }}<small>{{ item.position }} · 表样 {{ item.formVersion }}</small></td>
                 <td v-if="!selected">{{ item.geography }}<small>{{ item.grain }} · {{ item.unit }}</small></td>
                 <td><button type="button" class="inspect" :aria-label="'查看 ' + item.reportCode + ' · ' + item.itemCode"
                   :aria-pressed="selected?.versionId === item.versionId" @click="inspect(item, $event)">查看</button></td>
@@ -109,6 +113,8 @@
           <el-button link @click="closePreview">返回表项列表</el-button>
         </header>
         <ReportFacts :row="selected"/>
+        <LinkedMetrics v-if="metricsEnabled && !applied.asOf" :report-version-id="selected.versionId"
+          :period="applied.period" @open="target=>emit('navigate','metrics',target)"/>
         <p v-if="applied.asOf" class="historical">历史依据仅供复核。需先切换到当前发布资料再执行引用或纠错。</p>
         <div class="dc-toolbar">
           <el-button :disabled="acting" @click="pin">{{ baseline ? '更换比较基准' : '设为比较基准' }}</el-button>
@@ -139,8 +145,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { reportApi as api, isUnavailable, isConflict, reportError, today,
   type Lookup, type Report, type Comparison, type Issue, type ReportPage, type WorkspaceRequest } from '@/api/scopedReports'
+import LinkedMetrics from '../LinkedMetrics.vue'
 import ReportFacts from './ReportFacts.vue'
 import ReportComparison from './ReportComparison.vue'
+import FixedForms from './FixedForms.vue'
 
 import { useCapabilities } from '@/api/portalCapabilities'
 const {access}=useCapabilities()
@@ -172,11 +180,13 @@ async function object(ticket:Issue){
     await loadIssues(ticketOffset.value)
   }catch(cause){failed(cause)}finally{sending.value=false}
 }
-const props = defineProps<{ mode: 'home' | 'reports' | 'definitions' | 'standards'; initial: WorkspaceRequest }>()
+type ReportRequest = WorkspaceRequest & { reportView?: 'items' | 'forms' }
+const props = defineProps<{ metricsEnabled?: boolean; mode: 'home' | 'reports'; initial: ReportRequest }>()
+const forms=ref(props.initial.reportView !== 'items')
 const emit = defineEmits<{
-  navigate: [page: 'reports' | 'agent', context: WorkspaceRequest]
+  navigate: [page: 'reports' | 'agent' | 'metrics', context: WorkspaceRequest & {metricId?:string}]
   asset: [id: string, context: WorkspaceRequest]
-  remember: [context: WorkspaceRequest]
+  remember: [context: ReportRequest]
   unavailable: []
 }>()
 const q = ref(props.initial.q || ''), period = ref(props.initial.period || today())
@@ -191,6 +201,7 @@ function sourceContext(row: Report):WorkspaceRequest {
 }
 function visitSource(row: Report) {
   emit('remember', {...applied.value, itemId:row.itemId, resumeOffset:offset.value,
+    reportView:forms.value ? 'forms' : 'items',
     originItemId:row.itemId, originVersionId:row.versionId, originDatasetId:row.datasetId})
   emit('asset', row.datasetId, sourceContext(row))
 }
@@ -203,7 +214,7 @@ const baseline = ref<{ id: string; label: string; period: string; asOf?:string; 
 const same = computed(() => baseline.value?.id === selected.value?.itemId && baseline.value?.period === applied.value.period && baseline.value?.asOf === applied.value.asOf)
 const results = ref<HTMLElement>(), preview = ref<HTMLElement>(), comparePanel = ref<InstanceType<typeof ReportComparison>>()
 const sectionTitle = computed(() => applied.value.datasetId ? '引用此表的已发布表项'
-  : ({ home: '当期发布动态', reports: '报送表项', definitions: '业务定义与制度条款', standards: '报送字段标准' })[props.mode])
+  : forms.value ? '当期报表' : '报送表项')
 const tickets = ref<ReportPage<Issue>>(), ticketOffset = ref(0), ticketError = ref('')
 let epoch = 0, ticketsEpoch = 0
 let returnTo: HTMLElement | null = null
@@ -317,14 +328,10 @@ function search() {
   void load(0)
 }
 function inspect(row: Report, event: MouseEvent) {
-  if (props.mode === 'home') {
-    emit('navigate', 'reports', { itemId: row.itemId, period: applied.value.period })
-    return
-  }
   returnTo = event.currentTarget as HTMLElement
-  void open(row.itemId)
+  void open(row.itemId, row.versionId)
 }
-async function open(itemId: string) {
+async function open(itemId: string, expectedVersion?: string) {
   const id = ++epoch
   loading.value = false
   clearDetail()
@@ -333,6 +340,12 @@ async function open(itemId: string) {
   try {
     const item = await api.detail(itemId, applied.value.period, applied.value.asOf)
     if (id !== epoch) return
+    if (expectedVersion && item.versionId!==expectedVersion) {
+      page.value=undefined
+      error.value='所选表项已换版，请重新查询并核对表样位置。'
+      cancelBaseline()
+      return
+    }
     if (itemId===props.initial.originItemId && applied.value.period===props.initial.period &&
         applied.value.asOf===props.initial.asOf && (item.versionId!==props.initial.originVersionId ||
         item.datasetId!==(props.initial.originDatasetId || props.initial.datasetId))) {
@@ -458,6 +471,9 @@ onBeforeUnmount(() => { ++epoch; ++ticketsEpoch })
 .grid { display: grid; gap: 14px; grid-template-columns: minmax(0,1fr) }
 .split { grid-template-columns: minmax(0,1.05fr) minmax(390px,1fr); align-items: start }
 h2 { font-size: 18px; margin: 0 }
+.views { margin-left: auto; display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: #eff3f9 }
+.views button { cursor: pointer; padding: 6px 10px; background: transparent; color: var(--dc-text-2); border: 0; border-radius: 6px; font-size: 13px }
+.views button[aria-pressed=true] { background: white; color: var(--dc-primary-strong); box-shadow: 0 1px 3px #1c4d8e25; font-weight: 650 }
 header, footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: center }
 small, .preview > header { color: var(--dc-text-2); font-size: 13px }
 footer { justify-content: flex-start; margin-top: 12px }
@@ -468,7 +484,6 @@ td, th { padding: 12px 10px; border-bottom: 1px solid #e3eefb }
 td small { display: block; margin-top: 3px }
 td:last-child { width: 64px }
 td strong { display: block; font-size: 15px }
-td .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
 .inspect { padding: 6px; color: var(--dc-primary-strong); font-weight: 600; background: transparent; border: 0; cursor: pointer }
 tr.chosen, tbody tr:hover { background: #f3f8ff }
 .baseline { background: #e1edff; padding: 12px 16px; border-radius: 10px; color: #1a438c; font-size: 14px }

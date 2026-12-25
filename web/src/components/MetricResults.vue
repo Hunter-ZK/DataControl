@@ -1,0 +1,206 @@
+<template>
+  <section class="results" aria-label="固定报表结果">
+    <div v-if="!metric.results.length" class="dc-empty">
+      当前范围没有登记可用的 ADS 结果位置。请先核对统计口径与计算依赖。
+    </div>
+    <template v-else>
+      <form v-if="!metric.underReview" class="assessment" @submit.prevent="assess">
+        <header>
+          <h3><ListChecks :size="18"/>复用判断</h3>
+          <button type="button" class="link" @click="reset">{{ goal ? '恢复建议条件' : '恢复首项条件' }}</button>
+        </header>
+        <div class="criteria">
+          <label>目标频度
+            <select v-model="request.frequency" required>
+              <option v-if="goal?.frequency===''" value="">请选择</option>
+              <option v-for="(label, key) in frequencies" :key="key" :value="key">{{ label }}</option>
+            </select>
+          </label>
+          <label>计量单位<input v-model="request.unit" required maxlength="64" /></label>
+          <label>归属口径<input v-model="request.geography" required maxlength="160" /></label>
+        </div>
+        <div class="dimensions" role="group" aria-label="目标维度">
+          <span>目标维度</span>
+          <button v-for="dim in dimensions" type="button" :key="dim"
+            :aria-pressed="request.dimensions.includes(dim)" @click="toggle(dim)">
+            <Check v-if="request.dimensions.includes(dim)" :size="14"/>{{ dim }}
+          </button>
+          <input v-model="extra" type="text" aria-label="补充目标维度" maxlength="160" placeholder="其他维度，用逗号分隔"/>
+        </div>
+        <label v-if="goal && !goal.dimensions && !target.length" class="confirm-total">
+          <input v-model="confirmedTotal" type="checkbox" required/>未识别出目标维度。若需求是全部合计，请勾选确认，否则请选择或填写维度。
+        </label>
+        <footer>
+          <span>按{{ target.length ? ' ' + target.join(' × ') + ' ' : '全部合计' }}核对，只检查已登记的口径和结果结构。</span>
+          <button class="submit" type="submit" :disabled="busy || !request.frequency || !request.unit.trim() || !request.geography.trim() || needsConfirmation">
+            {{ busy ? '核对中…' : '判断能否复用' }} <ArrowRight :size="15"/>
+          </button>
+        </footer>
+        <p role="alert" v-if="error">{{ error }}</p>
+      </form>
+      <div class="list-caption">
+        <b>结果位置 · {{ metric.results.length }}</b>
+        <span role="status" aria-live="polite">{{ decisions.size ? '已核对，逐项查看下方结论' : '仅展示元数据' }}</span>
+      </div>
+      <article v-for="{row, verdict, key} in entries" :key="key" class="binding" :aria-label="row.formCode+' '+row.position">
+        <header>
+          <div class="address"><FileSpreadsheet :size="18"/><b>{{ row.formCode }}</b> <span>表样 {{ row.formVersion }}</span>
+            <span>表项 {{ row.itemCode }}</span></div>
+          <strong class="cell">单元格 {{ row.position }}</strong>
+        </header>
+        <dl>
+          <dt>结果表</dt><dd>
+            <button class="link" @click="emit('locate', row)">
+              {{ row.bizName }} <code>{{ row.tableName }}</code><ArrowUpRight :size="14"/>
+            </button>
+          </dd>
+          <dt>结果字段</dt><dd>
+            <button class="link" @click="emit('locate', row, true)">
+              <code>{{ row.columnName }}</code> <ArrowUpRight :size="14"/>
+            </button>
+          </dd>
+          <dt>统计粒度</dt><dd>{{ [frequencies[row.frequency], ...row.dimensions].join(' × ') }}</dd>
+          <dt>可汇总维度</dt><dd>{{ row.additiveDimensions.join('、') || '未登记可汇总维度' }}</dd>
+          <dt>定位条件</dt><dd>{{ row.conditions || '未登记附加条件' }}</dd>
+        </dl>
+        <section v-if="verdict" class="verdict" :class="verdict.decision">
+          <b>{{ labels[verdict.decision] }}</b>
+          <p v-for="(reason, i) in verdict.reasons" :key="i">{{ reason }}</p>
+        </section>
+      </article>
+    </template>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { ArrowRight, ArrowUpRight, Check, FileSpreadsheet, ListChecks } from 'lucide-vue-next'
+import { frequencies, metricApi, resultKey, type Metric, type MetricDecision, type MetricResult, type ReuseRequest } from '@/api/metricLibrary'
+import { isConflict, isUnavailable } from '@/api/scopedReports'
+
+import type { ReuseGoal } from '@/utils/metricIntent'
+
+const props = defineProps<{ metric: Metric; period: string; goal?: ReuseGoal }>()
+const emit = defineEmits<{ locate: [row: MetricResult, field?: boolean]; stale: [] }>()
+const labels: Record<MetricDecision['decision'], string> = {
+  DIRECT: '可直接复用', AGGREGATE: '需要汇总', REVIEW: '需要复核', REJECT: '不可复用',
+}
+const dimensions = computed(() => Array.from(new Set(props.metric.results.flatMap(r => r.dimensions))))
+const extra = ref('')
+const confirmedTotal = ref(false)
+function defaults() {
+  const first = props.metric.results[0]
+  const wanted = props.goal ? props.goal.dimensions || [] : first?.dimensions || []
+  extra.value = wanted.filter(d=>!dimensions.value.includes(d)).join('、')
+  return {versionId: props.metric.versionId, period: props.period,
+    frequency: props.goal?.frequency ?? first?.frequency ?? 'MONTH',
+    unit: props.goal?.unit ?? props.metric.unit, geography: props.goal?.geography ?? props.metric.geography,
+    dimensions: wanted.filter(d=>dimensions.value.includes(d))}
+}
+const request = ref(defaults())
+const target = computed(() => Array.from(new Set([...request.value.dimensions,
+  ...extra.value.split(/[,，、]/).map(x => x.trim()).filter(Boolean)])))
+const needsConfirmation = computed(()=>props.goal && !props.goal.dimensions && !target.value.length && !confirmedTotal.value)
+const decisions = ref(new Map<string, MetricDecision>())
+const error = ref('')
+const busy = ref(false)
+const entries = computed(() => props.metric.results.map(row => {
+  const key = resultKey(row)
+  return {row, key, verdict: decisions.value.get(key)}
+}))
+let active: AbortController | undefined
+function invalidate() {
+  active?.abort()
+  active = undefined
+  decisions.value.clear()
+  error.value = ''
+  busy.value = false
+}
+function reset() {
+  invalidate()
+  confirmedTotal.value = false
+  request.value = defaults()
+}
+function toggle(dim: string) {
+  const current = request.value.dimensions
+  request.value.dimensions = current.includes(dim) ? current.filter(d => d !== dim) : [...current, dim]
+}
+watch(target, ()=>{confirmedTotal.value = false}, {flush: 'sync'})
+watch([request, extra, confirmedTotal], invalidate, {deep: true, flush: 'sync'})
+onBeforeUnmount(invalidate)
+
+async function assess() {
+  const frequency = request.value.frequency
+  if (busy.value || props.metric.underReview || !frequency || needsConfirmation.value) return
+  invalidate()
+  if (target.value.length > 32 || target.value.some(d => d.length > 64)) {
+    error.value = '最多选择 32 个维度，每个维度不超过 64 个字符。'
+    return
+  }
+  busy.value = true
+  active = new AbortController()
+  const signal = active.signal
+  const body: ReuseRequest = {...request.value, frequency, unit: request.value.unit.trim(), geography: request.value.geography.trim(), dimensions: target.value}
+  try {
+    const rows = await metricApi.assess(props.metric.id, body, signal)
+    if (signal.aborted) return
+    // Resolve by fixed form address, never API ordering. A changed result set requires a fresh detail.
+    const map = new Map(rows.map(row => [resultKey(row), row]))
+    if (map.size !== rows.length || map.size !== entries.value.length ||
+        entries.value.some(e => !map.has(e.key))) {
+      emit('stale')
+      return
+    }
+    decisions.value = map
+  } catch (cause) {
+    if (signal.aborted) return
+    if (isUnavailable(cause) || isConflict(cause)) emit('stale')
+    else error.value = '暂时无法核对。请检查频度、单位、归属和维度后重试。'
+  } finally {
+    if (!signal.aborted) busy.value = false
+  }
+}
+</script>
+
+<style scoped>
+.results{display:grid;gap:14px;line-height:1.6;overflow-wrap:anywhere}
+header,footer,.list-caption,.address,.dimensions,.submit,h3,.link{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,footer,.list-caption{justify-content:space-between}
+h3,p,dl,dd{margin:0}
+h3{font-size:15px}
+button{border:0;background:none;padding:0;cursor:pointer;color:inherit}
+.link,.address svg{color:var(--dc-primary-strong)}
+.link{text-align:left;font-size:13px;min-width:0;max-width:100%}
+.link:hover{text-decoration:underline}
+.assessment{background:var(--dc-surface-soft);border:1px solid var(--dc-border);border-radius:11px;padding:15px 18px;display:grid;gap:12px}
+.confirm-total{display:flex;align-items:center;gap:8px;cursor:pointer}
+.confirm-total input{width:16px;height:16px;flex:none}
+.criteria{display:grid;grid-template-columns:minmax(75px,1fr) minmax(100px,1.25fr) 2fr;gap:12px}
+label,.dimensions>span,.list-caption span,.address span,footer span,dt{font-size:13px;color:var(--dc-text-2)}
+input,select{display:block;min-width:0;width:100%;border-radius:7px;border:1px solid var(--dc-border-strong);background:#fff;color:var(--dc-text);font:inherit;font-size:14px;height:34px;padding:4px 9px}
+label{display:grid;gap:4px;min-width:0}
+.dimensions input{flex:1 1 162px}
+.dimensions button{display:inline-flex;align-items:center;gap:3px;background:#fff;border:1px solid var(--dc-border-strong);padding:4px 9px;font-size:13px;border-radius:7px}
+.dimensions button[aria-pressed=true]{color:var(--dc-primary-strong);border-color:#80aff8;background:#e5efff}
+.submit{font-size:14px;font-weight:600;background:var(--dc-primary);color:#fff;border-radius:8px;padding:8px 14px}
+.submit:hover{background:var(--dc-primary-strong)}
+.submit:disabled{opacity:.6;cursor:not-allowed}
+footer span{flex:1 1 215px}
+p[role=alert]{color:var(--dc-danger);font-size:13px}
+.binding{border:1px solid var(--dc-border);border-radius:10px;overflow:hidden}
+.binding header{padding:10px 15px;background:#f7faff;border-bottom:1px solid var(--dc-border)}
+.cell{font:600 14px var(--dc-mono);color:#2057b9}
+dl{display:grid;grid-template-columns:86px minmax(0,1fr);gap:9px 10px;font-size:14px;padding:14px 16px}
+code{font:13px var(--dc-mono)}
+.verdict{margin:0 14px 14px;padding:10px 13px;border-radius:8px;color:#855313;background:#fff7df;font-size:14px}
+.verdict.DIRECT{background:#e9faf5;color:#076953}
+.verdict.REJECT{background:#fff2f0;color:#ad3842}
+.verdict p{margin-top:4px;font-size:13px}
+@media(max-width:720px){
+  .criteria{grid-template-columns:1fr 1fr}
+  .criteria label:last-child{grid-column:1/-1}
+  .assessment{padding:12px}
+  dl{grid-template-columns:1fr;gap:3px}
+  dd+dt{margin-top:7px}
+}
+</style>
