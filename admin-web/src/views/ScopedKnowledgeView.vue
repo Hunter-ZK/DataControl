@@ -4,10 +4,11 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false"/>
     <section class="dc-card panel">
       <div class="toolbar"><el-select v-model="department" :disabled="busy" placeholder="选择部门" @change="changeDepartment"><el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id"/></el-select>
-        <el-button :type="!reportMode ? 'primary' : 'default'" :aria-pressed="!reportMode" :disabled="busy" @click="setMode(false)">业务规则</el-button>
+        <el-button :type="!reportMode && !metricMode ? 'primary' : 'default'" :aria-pressed="!reportMode && !metricMode" :disabled="busy" @click="setMode(false)">业务规则</el-button>
         <el-button :type="reportMode ? 'primary' : 'default'" :aria-pressed="reportMode" :disabled="busy" @click="setMode(true)">报送口径</el-button>
-        <el-button v-if="!reportMode && can('author')" type="primary" @click="newDraft()">新增规则</el-button></div>
-      <template v-if="!reportMode">
+        <el-button v-if="metricsEnabled" :type="metricMode?'primary':'default'" :aria-pressed="metricMode" :disabled="busy" @click="setMode(false,true)">指标治理</el-button>
+        <el-button v-if="!reportMode && !metricMode && can('author')" type="primary" @click="newDraft()">新增规则</el-button></div>
+      <template v-if="!reportMode && !metricMode">
       <el-table :data="rules" v-loading="busy" empty-text="暂无规则">
         <el-table-column prop="code" label="编号"/><el-table-column prop="name" label="规则名称"/><el-table-column prop="datasetId" label="资产标识"/>
         <el-table-column prop="version" label="版本" width="75"/><el-table-column label="状态"><template #default="{row}">{{statuses[row.status]||row.status}}</template></el-table-column>
@@ -15,9 +16,10 @@
       </el-table>
       <el-button :disabled="offset===0||busy" @click="page(-50)">上一页</el-button><el-button :disabled="rules.length<50||busy" @click="page(50)">下一页</el-button>
       </template>
-      <ReportsPanel v-else-if="department && !busy" :key="department" :department="department" :actions="actions" :user-id="userId" @unavailable="clearAccess" />
+      <MetricGovernance v-else-if="metricMode && department && !busy" :key="department" :department="department" :actions="actions" :user-id="userId" @unavailable="clearAccess"/>
+      <ReportsPanel v-else-if="reportMode && department && !busy" :key="department" :department="department" :actions="actions" :user-id="userId" @unavailable="clearAccess" />
     </section>
-    <section v-if="!reportMode && selected" class="dc-card panel">
+    <section v-if="!reportMode && !metricMode && selected" class="dc-card panel">
       <div class="head"><h2>{{selected.name}} · v{{selected.version}}</h2><el-tag>{{statuses[selected.status]||selected.status}}</el-tag></div>
       <p>编制人 {{selected.authorId}} · 审核人 {{selected.reviewerId??'—'}} · 发布人 {{selected.publisherId??'—'}}</p>
       <pre>{{selected.content}}</pre><p v-if="selected.reviewNote">审核意见：{{selected.reviewNote}}</p>
@@ -44,7 +46,8 @@
 <script setup lang="ts">
 import {computed,defineAsyncComponent,onMounted,ref} from 'vue'
 const ReportsPanel=defineAsyncComponent(()=>import('../components/ReportsPanel.vue'))
-const reportMode=ref(false)
+const MetricGovernance=defineAsyncComponent(()=>import('../components/MetricGovernance.vue'))
+const reportMode=ref(false),metricMode=ref(false),metricsEnabled=ref(false)
 import {ElMessageBox} from 'element-plus'
 import axios from 'axios'
 import {scopedKnowledgeApi as api,type ScopedKnowledgeRule,type ScopedKnowledgeDepartment} from '@/api/client'
@@ -55,7 +58,7 @@ const actions=computed(()=>departments.value.find(d=>d.id===department.value)?.a
 const can=(action:string)=>actions.value.includes(action)
 function msg(e:unknown){const detail=axios.isAxiosError(e)?e.response?.data?.detail:undefined;return typeof detail==='string'?detail:'操作失败，请刷新后重试'}
 let epoch=0,assetEpoch=0
-async function load(){const id=department.value,token=++epoch;selected.value=null;rules.value=[];error.value='';if(!id||reportMode.value){busy.value=false;return}busy.value=true;try{const list=await api.rules(id,offset.value);if(token===epoch)rules.value=list}catch(e){if(token===epoch)error.value=msg(e)}finally{if(token===epoch)busy.value=false}}
+async function load(){const id=department.value,token=++epoch;selected.value=null;rules.value=[];error.value='';if(!id||reportMode.value||metricMode.value){busy.value=false;return}busy.value=true;try{const list=await api.rules(id,offset.value);if(token===epoch)rules.value=list}catch(e){if(token===epoch)error.value=msg(e)}finally{if(token===epoch)busy.value=false}}
 function clearAccess() {
   ++epoch
   ++assetEpoch
@@ -67,12 +70,13 @@ function clearAccess() {
   assets.value = []
   error.value = '当前授权或数据状态已变化，请刷新后重新选择部门。'
 }
-function setMode(reports:boolean) {
-  if (reportMode.value === reports || busy.value) return
+function setMode(reports:boolean,metrics=false) {
+  if ((reportMode.value === reports && metricMode.value===metrics) || busy.value) return
+  metricMode.value=metrics
   reportMode.value = reports
   changeDepartment()
 }
-async function refresh(){++epoch;++assetEpoch;dialog.value=false;busy.value=true;try{const ctx=await api.context();departments.value=ctx.departments;userId.value=ctx.userId;if(!ctx.departments.some(d=>d.id===department.value)){department.value=ctx.departments[0]?.id||'';offset.value=0}await load()}catch(e){clearAccess();error.value=msg(e)}finally{busy.value=false}}
+async function refresh(){++epoch;++assetEpoch;dialog.value=false;busy.value=true;try{const ctx=await api.context();metricsEnabled.value=ctx.metricsEnabled===true;if(!metricsEnabled.value)metricMode.value=false;departments.value=ctx.departments;userId.value=ctx.userId;if(!ctx.departments.some(d=>d.id===department.value)){department.value=ctx.departments[0]?.id||'';offset.value=0}await load()}catch(e){clearAccess();error.value=msg(e)}finally{busy.value=false}}
 function changeDepartment(){++assetEpoch;dialog.value=false;offset.value=0;void load()}
 function page(delta:number){offset.value=Math.max(0,offset.value+delta);void load()}
 function inspect(row:ScopedKnowledgeRule){selected.value=row;note.value=''}

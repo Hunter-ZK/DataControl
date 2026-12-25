@@ -817,7 +817,7 @@ export interface ScopedKnowledgeDepartment {id:string;name:string;actions:string
 export interface ScopedPublishedRule {code:string;version:number;name:string;content:string}
 const knowledgeBase='/admin/organization/knowledge'
 export const scopedKnowledgeApi = {
-  context:()=>get<{userId:number;departments:ScopedKnowledgeDepartment[]}>(knowledgeBase+'/context'),
+  context:()=>get<{userId:number;metricsEnabled?:boolean;departments:ScopedKnowledgeDepartment[]}>(knowledgeBase+'/context'),
   assets:(departmentId:string,q:string,offset:number)=>get<{id:string;name:string;tableName:string}[]>(knowledgeBase+'/assets',{params:{departmentId,q,offset}}),
   rules:(departmentId:string,offset:number)=>get<ScopedKnowledgeRule[]>(knowledgeBase+'/rules',{params:{departmentId,offset}}),
   create:(body:{departmentId:string;datasetId:string;code:string;name:string;content:string})=>post<ScopedKnowledgeRule>(knowledgeBase+'/rules',body),
