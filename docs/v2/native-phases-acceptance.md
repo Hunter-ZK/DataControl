@@ -1,6 +1,6 @@
 # DataControl 原生版全阶段验收清单与操作指引
 
-**验收分支**　`feature/native-detail-recovery-20261224`，包含第一阶段 `2edea1a`。数据库目标 `20261224_0028`。仅用于隔离验证。请先按下文核对产品，再由技术人员核对部署，最后才进行现场放行评审。
+**验收分支**　`feature/native-detail-recovery-20261224`，包含第一阶段 `2edea1a`。数据库目标 `20261225_0029`。仅用于隔离验证。请先按下文核对产品，再由技术人员核对部署，最后才进行现场放行评审。
 
 **建议先验一个完整业务问题**　两张报表都叫“地区贷款余额”，11 月还能直接沿用 9 月的归属地口径吗？预期是 9 月两份都按机构，11 月月报按客户、季报仍按机构。系统必须给出两份依据和差异，不能给出实际余额。修订后，还要看旧答案和已经复核过的取数草案是否失效。
 
@@ -110,7 +110,7 @@ python scripts/verify_native_phase1.py --browser --install-js
 
 成功标志为 `NATIVE SYNTHETIC CHECKS PASSED` 及 `Chromium: passed`。检查两个前端构建、两端 E2E、旧 14 项技能在两档配置下实际加载、8 个新技能逐个输出 Verified 和 Guard 拒绝未知工具。模型回复为受控合成流。要复跑全体单测，在独立终端将 DATACONTROL_ENV 设为 test，DATACONTROL_STATE_DIR 指向一次性目录，移除已有 DATACONTROL_DATABASE_URL，在独立仓库副本按 `.github/workflows/ci.yml` 的 `python-cross-platform` 顺序先迁移并生成测试样本、索引及题库。旧版资产测试要求已生成 DS000001 等样本，直接对空库执行会失败。再运行 `python -m pytest -q`、`python -m pytest -q agent/tests` 和 `python -m ruff check .`。未配置 PostgreSQL 时可见专项跳过，不能把跳过计作通过。
 
-- [ ] 18　PostgreSQL 专项。只在本机独立测试集群，准备可销毁的 `dc_test_native` 空库和专用测试角色。设置 `DATACONTROL_ENV=test` 和 `DATACONTROL_TEST_POSTGRES_URL=postgresql+psycopg://测试角色@127.0.0.1:5432/dc_test_native`，密码从独立安全渠道注入。角色需有建模式和迁移权限。不得指向门户运行库。运行 `python scripts/check_postgres.py`。它会创建唯一临时模式，执行至 0023 再升 0028，并跑组织、口径、任务、巡检、导入、登录及权限回归。通过条件为退出码 0 且无失败或报错。
+- [ ] 18　PostgreSQL 专项。只在本机独立测试集群，准备可销毁的 `dc_test_native` 空库和专用测试角色。设置 `DATACONTROL_ENV=test` 和 `DATACONTROL_TEST_POSTGRES_URL=postgresql+psycopg://测试角色@127.0.0.1:5432/dc_test_native`，密码从独立安全渠道注入。角色需有建模式和迁移权限。不得指向门户运行库。运行 `python scripts/check_postgres.py`。它会创建唯一临时模式，执行至 0023 再升 0029，并跑组织、指标、规范、口径、任务、巡检、导入、登录及权限回归。通过条件为退出码 0 且无失败或报错。
 - [ ] 19　负载与独立恢复。沿用上一步隔离集群，恢复另需匹配版本的 pg_dump、pg_restore 和测试集群 CREATEDB 权限。脚本只在本机开临时服务，不接受任意业务目标。每轮结束删除自身创建的模式和恢复库。非零退出保存错误和统计数据，不得剔除失败轮次。每个命令独立执行。
 
 ```bash

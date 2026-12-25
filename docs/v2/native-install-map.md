@@ -32,7 +32,7 @@ python scripts/native_offline_layout.py assemble "$CANDIDATE" \
 |---|---|
 | frontend/web/dist、frontend/admin-web/dist | web/dist、admin-web/dist，每个文件核对大小与摘要 |
 | images/runtime/scripts | scripts 下仅含 staging_portal、native_operations、native_dictionary、scoped_worker 四个原脚本，以及新增的 native_dictionary_changes 字典变更工具，均为 Python 文件 |
-| images/runtime/alembic.ini、images/runtime/migrations | 原路径去掉 images/runtime 前缀，迁移覆盖 0001 至 0028，含 0023 和 0027 |
+| images/runtime/alembic.ini、images/runtime/migrations | 原路径去掉 images/runtime 前缀，迁移覆盖 0001 至 0029，含 0023、0027 和 0028 |
 | images/runtime/templates | templates 目录，保留双域预发布环境空模板和四个 systemd 单元模板。不复制任何有效环境配置 |
 | locks/install-map.json | 记录提交、目标平台、版本、每个源文件和目标文件以及摘要。核验时按固定白名单重新推导，拒绝外加路径 |
 | locks/python.txt、locks/web.json、locks/admin-web.json、wheelhouse | 作为离线依赖和构建证据保留在候选目录。运行环境另行安装 |
@@ -70,6 +70,6 @@ python -m venv "$DEST/.venv"
 ## 四、独立放行条件
 
 - 两台主机分别留存同一候选摘要、独立验签结果、安装前后清单、环境证明、依赖清单及文件数。缺一项即暂停。
-- 在临时应用库分别演练空库升级至 0028 与 0023 → 0027 → 0028 升级，逐表核对条数、原资产稳定 ID、部门归属、权限、口径版本和工单状态。出现差异先停机保全增量，不回写旧库。
+- 在临时应用库分别演练空库升级至 0029 与 0023 → 0027 → 0028 → 0029 升级，逐表核对条数、原资产稳定 ID、部门归属、权限、口径版本和工单状态。出现差异先停机保全增量，不回写旧库。
 - 独立检查两个前端均可打开，脚本入口可用，停用账号和跨部门访问拒绝。后续双域配置、证书、最小授权及回退按预发布手册执行。模板交付不代表已启用单元。
 - 仓库单测使用合成目录和惰性 wheel 元数据，覆盖映射、遗漏、变更、错误平台和中断回滚。它们没有替代真实锁、镜像、签名、双机实测或长期运行观察。

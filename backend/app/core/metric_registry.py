@@ -223,7 +223,10 @@ def project(db, actor, member, day: date, *, q="", topic="", kind="", offset=0, 
     """Page visible identities first. Pull their fixed cells, references and dependencies in batches."""
     allowed = permissions.readable_departments(actor.id, member.tenant_id)
     source = _rows(member.tenant_id, allowed, day)
-    topics = list(db.scalars(source.with_only_columns(Version.topic).distinct().order_by(Version.topic)))
+    # Detail and assessment only consume the one selected identity. The department
+    # directory is needed for navigation on the list, never for those two paths.
+    topics = [] if metric_id else list(db.scalars(
+        source.with_only_columns(Version.topic).distinct().order_by(Version.topic)))
     if metric_id:
         source = source.where(Metric.id == metric_id)
     if topic:
@@ -256,8 +259,16 @@ def project(db, actor, member, day: date, *, q="", topic="", kind="", offset=0, 
                                   Version.id.in_(linked)))
         ordering.append(case((or_(func.lower(Version.name) == term.lower(), func.lower(Metric.code) == term.lower()), 0),
                              else_=1))
-    total = db.scalar(select(func.count()).select_from(source.subquery()))
-    rows = list(db.execute(source.order_by(*ordering, Version.name, Metric.code, Metric.id).offset(offset).limit(limit)))
+    # Fetch one extra identity to detect the last page. Do not hydrate the sentinel.
+    # Exact-code searches and single-identity reads need no second scan of grants,
+    # dated report coordinates and approved versions for an identical count.
+    rows = list(db.execute(source.order_by(*ordering, Version.name, Metric.code, Metric.id)
+                           .offset(offset).limit(limit + 1)))
+    if len(rows) > limit or (offset and not rows):
+        total = db.scalar(select(func.count()).select_from(source.subquery()))
+        rows = rows[:limit]
+    else:
+        total = offset + len(rows)
     data = _hydrate(db, actor, member.tenant_id, rows, day)
     return dict(code="OK", data=data, topics=topics, total=total, nextOffset=offset+limit if offset+limit < total else None)
 

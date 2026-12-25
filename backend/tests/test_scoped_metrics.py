@@ -122,6 +122,17 @@ def test_graph_withdrawal_and_supersession(users):
     assert read(users, SEP, q="LOAN")[0]["version"] == 1
 
 
+def test_search_total_with_next_page_last_page_and_past_end(users):
+    for code in ("A", "B", "C"):
+        publish(users, spec(code, results=[]))
+    for start, codes, following in ((0, ["A", "B"], 2), (2, ["C"], None), (5, [], None)):
+        params = dict(period=SEP, q="贷款", offset=start, limit=2)
+        response = users["reader"].get(URL, params=params)
+        assert [item["code"] for item in ok(response)] == codes
+        assert (response.json()["total"], response.json()["nextOffset"]) == (3, following)
+    assert not read(users, q="未命中")
+
+
 def test_field_loss_masks_binding_search(users, factory):
     publish(users, spec())
     with factory.begin() as db:
