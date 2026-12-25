@@ -9,7 +9,7 @@ from sqlalchemy.engine import make_url
 from backend.app.core import access_policy
 from backend.app.core.config import DATABASE_URL
 
-SCHEMA = "20261224_0028"
+SCHEMA = "20261225_0029"
 HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}")
 
 

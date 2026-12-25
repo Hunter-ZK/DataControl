@@ -27,6 +27,7 @@ from backend.app.db.application_models import AuditLog, KnowledgeEpoch
 from backend.app.db.lineage_models import ColumnLineage
 from backend.app.db.models import Catalog, ChangeLog, Column, CommonSqlDataset, Dataset, Metric, TableLineage, User
 from backend.app.db.organization_models import AssetScope, OrganizationAudit, ScopedKnowledgeRule, Tenant
+from backend.app.db.metric_models import ResultBinding
 from backend.app.db.report_models import ReportItem, ReportVersion
 from backend.app.db.work_models import WorkItem
 from scripts import native_dictionary as first
@@ -187,6 +188,7 @@ def _impact(db, spec, did):
         select(TableLineage.id).where(or_(TableLineage.src_asset_id == did, TableLineage.dst_asset_id == did)).exists(),
         select(ColumnLineage.id).where(or_(ColumnLineage.src_dataset_id == did,
                                            ColumnLineage.dst_dataset_id == did)).exists(),
+        select(ResultBinding.version_id).where(ResultBinding.dataset_id == did).exists(),
         select(Metric.asset_id).where(Metric.source_dataset_id == did).exists(),
         select(CommonSqlDataset.dataset_id).where(CommonSqlDataset.dataset_id == did).exists())))
     return {"reports": reports, "rules": rules, "work": work, "otherDependencies": linked}

@@ -24,7 +24,8 @@ def make_candidate(tmp_path, monkeypatch):
     for path in layout.STATIC:
         write(source / path.replace("templates/", "deploy/linux/"), b"approved template")
     for n in range(1, int(layout.SCHEMA[-4:]) + 1):
-        write(source / f"migrations/versions/20261224_{n:04d}_change.py", b"# synthetic migration")
+        revision = layout.SCHEMA if n == int(layout.SCHEMA[-4:]) else f"20261224_{n:04d}"
+        write(source / f"migrations/versions/{revision}_change.py", b"# synthetic migration")
     for app in layout.SURFACES:
         write(source / f"{app}/dist/index.html", b'<script src="/assets/entry.js"></script>')
         write(source / f"{app}/dist/assets/entry.js", b"void 0")

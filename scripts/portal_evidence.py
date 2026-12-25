@@ -182,12 +182,12 @@ def capacity(data, *, servers, mixed):
     return {"observations": len(identifiers), "mixed": mixed}
 
 
-# Frozen minimum for Alembic 0028. Older 55-table drills miss both append-only
-# governance tables. Match any additional local tables too, never silently skip.
+# Require the 0029 metric registry, frozen bindings and dependency graph in recovery.
 SCHEMA_TABLES = frozenset("""
     alembic_version ast_catalog ast_change_log ast_column ast_common_sql ast_common_sql_dataset ast_dataset
     ast_dataset_tag ast_tag biz_business_rule biz_business_rule_asset biz_metric biz_report_decision
     biz_report_issue biz_report_issue_event biz_report_item biz_report_transfer biz_report_version
+    biz_scoped_metric biz_scoped_metric_version biz_metric_binding rel_metric_dependency
     biz_scoped_knowledge_rule biz_stat_system rel_column_lineage rel_table_lineage std_category std_code_table
     std_code_value std_data_standard std_word_root sys_agent_business_task sys_agent_conversation sys_agent_debug_event
     sys_agent_run_grant sys_agent_task_artifact sys_agent_task_checkpoint sys_agent_task_decision sys_agent_tool_event
