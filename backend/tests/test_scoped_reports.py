@@ -197,6 +197,10 @@ def test_authorized_search_timeline_and_comparison(directory, factory):
     clients, ids = directory
     reader = clients["reader"]
     path = PORTAL + "/items"
+    facets = _get(reader, path, period=SEP, includeTopics=True, limit=1, q="没有命中")
+    assert facets["total"] == 0 and sum(topic["count"] for topic in facets["topics"]) == 2
+    assert not _get(clients["hidden"], path, period=SEP, includeTopics=True)["topics"]
+    assert not _get(reader, path, period=SEP, includeTopics=True, datasetId="a2")["topics"]
     pair = {"leftId": ids["monthly"], "rightId": ids["quarterly"]}
     assert _post(reader, PORTAL + "/comparisons", {**pair, "period": SEP})["comparable"]
     compared = _post(reader, PORTAL + "/comparisons", {**pair, "period": NOV})

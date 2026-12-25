@@ -9,7 +9,8 @@
       <form class="criteria" @submit.prevent="search()">
         <label>统计日期<input type="date" v-model="period" required></label>
         <label class="query">查找表项<input type="search" v-model="q" placeholder="表项、报表、制度或字段" maxlength="128"></label>
-        <label >报送专题<input v-model="topic" placeholder="全部专题" maxlength="128"></label>
+        <label>报送专题<input v-model="topic" placeholder="全部专题" maxlength="128" list="report-topics"></label>
+        <datalist id="report-topics"><option v-for="t in page?.topics" :key="t.name" :value="t.name"/></datalist>
         <el-button type="primary" native-type="submit" :loading="loading">查询表项</el-button>
         <el-button @click="reset">重置</el-button>
         <el-button v-if="access.available && !applied.asOf" :disabled="loading || selected?.underReview"
@@ -22,6 +23,12 @@
         <el-button link type="primary" @click="recentMonth(1)">上季末</el-button>
         <span v-if="!historical">采用当前已发布且适用于统计日的版本</span>
         <el-button v-if="datasetId" link type="primary" @click="datasetId=''; search()">取消来源表筛选</el-button>
+      </div>
+      <div v-if="page?.topics?.length" class="topic-strip" role="group" aria-label="本期报送专题">
+        <strong>本期专题</strong>
+        <button :aria-pressed="!applied.topic" @click="chooseTopic('')">全部 <small>{{topicCount}}</small></button>
+        <button v-for="t in page.topics" :key="t.name" :aria-pressed="applied.topic===t.name"
+          @click="chooseTopic(t.name)">{{t.name}} <small>{{t.count}}</small></button>
       </div>
       <p class="note" v-if="applied.datasetId">影响范围仅含当前授权部门内直接引用此表的生效表项。未登记下游和外部副本不在范围内。</p>
       <details v-if="mode==='reports' && !applied.asOf" class="recheck">
@@ -306,7 +313,7 @@ async function load(start: number, focusId?: string) {
     }
     const result = sheet.value
       ? await api.fixedForm(sheet.value,lookup.period,lookup.asOf,start,pageSize.value)
-      : await api.items(lookup, start)
+      : await api.items({...lookup,includeTopics:true}, start)
     if (id !== epoch) return
     page.value = result
     if (focusId) await open(focusId)
@@ -315,6 +322,11 @@ async function load(start: number, focusId?: string) {
   } finally {
     if (id === epoch) loading.value = false
   }
+}
+const topicCount=computed(()=>page.value?.topics?.reduce((sum,t)=>sum+t.count,0) || 0)
+function chooseTopic(name:string){
+  topic.value=name
+  search()
 }
 function reset() {
   q.value = topic.value = datasetId.value = recorded.value = ''
@@ -523,4 +535,12 @@ textarea { display: block; min-height: 88px; width: 100%; margin: 8px 0 }
 .notice { color: var(--dc-success) }
 .historical { font-size: 14px; color: #914608 }
 @media(max-width: 980px) { .split { grid-template-columns: minmax(0,1fr) } .dc-card { padding: 15px } }
+</style>
+
+<style scoped>
+.topic-strip{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding-top:10px;margin-top:10px;border-top:1px solid var(--dc-border);font-size:13px}
+.topic-strip strong{margin-right:6px;color:var(--dc-text-2)}
+.topic-strip button{display:inline-flex;gap:7px;align-items:baseline;padding:5px 9px;border:0;color:var(--dc-text-2);background:transparent;cursor:pointer;border-radius:6px;font-size:13px}
+.topic-strip button:hover,.topic-strip button[aria-pressed=true]{background:var(--dc-primary-soft);color:var(--dc-primary)}
+.topic-strip small{color:inherit;opacity:.82;font-variant-numeric:tabular-nums}
 </style>

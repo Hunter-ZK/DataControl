@@ -87,6 +87,7 @@ export interface Comparison {
 }
 
 export interface Lookup {
+  includeTopics?: boolean
   columnId?: string
   period: string
   q?: string
@@ -95,7 +96,7 @@ export interface Lookup {
   topic?: string
 }
 interface Envelope<T> { code: string; data: T }
-export interface ReportPage<T> extends Envelope<T[]> { total: number; nextOffset: number | null }
+export interface ReportPage<T> extends Envelope<T[]> { topics?:{name:string;count:number}[]; total: number; nextOffset: number | null }
 export type FormIdentity = Pick<Report,'departmentId'|'reportCode'|'formVersion'>
 const portal = '/scoped/reports'
 const admin = '/admin/organization/reports'

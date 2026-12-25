@@ -64,9 +64,9 @@ async function setup(page:Page, role:'author'|'review'|'publish', status:Version
 test('author selects an approved ADS column and identifies a fixed report cell', async({page})=>{
   const {click,writes,queries}=await setup(page,'author','PUBLISHED')
   await click('新增指标')
-  const field=(label:string)=>page.getByLabel(label)
+  const field=(label:string)=>page.getByRole('dialog').getByLabel(label)
   for(const [label,value] of Object.entries({
-    指标编码:'GREEN_BAL',指标名称:'绿色贷款余额',业务主题:'绿色金融',计量单位:'元',地区归属:'客户所在地',指标定义:'合规绿色贷款余额',
+    指标编码:'GREEN_BAL',指标名称:'绿色贷款余额',业务体系:'重点领域金融',业务主题:'绿色金融',计量单位:'元',地区归属:'客户所在地',指标定义:'合规绿色贷款余额',
   }))await field(label).fill(value)
   await click('添加结果绑定')
   await field('检索 ADS 表').fill('贷款')
@@ -84,7 +84,7 @@ test('author selects an approved ADS column and identifies a fixed report cell',
   await field('行列位置').fill('c06')
   await click('保存指标草稿')
   await expect(page.getByText('指标草稿已保存')).toBeVisible()
-  expect(writes[0]).toMatchObject({method:'POST',path:api,body:{departmentId:'d',spec:{code:'GREEN_BAL'}}})
+  expect(writes[0]).toMatchObject({method:'POST',path:api,body:{departmentId:'d',spec:{code:'GREEN_BAL',systemCode:'重点领域金融'}}})
   expect(writes[0].body.spec.results).toEqual([result])
 })
 

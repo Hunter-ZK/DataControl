@@ -14,6 +14,17 @@
       </label>
       <el-button type="primary" native-type="submit" :loading="busy">检索</el-button>
       <el-button @click="reset">重置</el-button>
+      <div class="directory-options" role="group" aria-label="目录筛选">
+        <label>目录排序
+          <select v-model="sort" @change="load(0)">
+            <option value="default">默认排序</option>
+            <option value="bindings">引用量从高到低</option>
+            <option value="coverage">{{ policies ? '覆盖报表最多' : '覆盖数据表最多' }}</option>
+          </select>
+        </label>
+        <label><input type="checkbox" v-model="reusedOnly" @change="load(0)">{{ policies ? '仅看多张报表引用' : '仅看多表复用' }}</label>
+        <label v-if="mode==='standards'"><input type="checkbox" v-model="differencesOnly" @change="load(0)">仅看存在差异的标准</label>
+      </div>
       <div v-if="policies" class="history">
         <label><input type="checkbox" v-model="history"> 按当时已知的资料回看</label>
         <label v-if="history">记录截止时间<input v-model="recorded" type="datetime-local" required></label>
@@ -24,7 +35,8 @@
     <div v-else-if="busy" class="dc-card dc-empty" role="status">正在读取{{ labels.title }}…</div>
     <div v-else-if="!catalog?.data.length" class="dc-card dc-empty">
       <component :is="labels.icon" :size="30"/>
-      <p>当前可见范围内未找到{{ labels.title }}。{{ policies?'请核对统计日期或关键词。':'请核对已授权字段是否登记了相应编号。' }}</p>
+      <p v-if="reusedOnly || differencesOnly">当前范围内未找到符合筛选条件的{{ labels.title }}。请调整目录筛选或关键词。</p>
+      <p v-else>当前可见范围内未找到{{ labels.title }}。{{ policies?'请核对统计日期或关键词。':'请核对已授权字段是否登记了相应编号。' }}</p>
       <el-button @click="reset">重置检索</el-button>
     </div>
     <div v-else class="workspace">
@@ -36,8 +48,14 @@
             <component :is="labels.icon" :size="17"/>
             <span>
               <b>{{ row.key }}</b>
-              <span v-if="policies">{{ row.clauses }} 条依据 · {{ row.reports }} 张报表</span>
-              <span v-else>{{ row.name || row.names+' 种字段名称' }} · {{ row.bindings }} 个字段</span>
+              <span v-if="policies">{{ row.bindings }} 个引用表项 · {{ row.reports }} 张报表 · {{ row.clauses }} 条依据</span>
+              <template v-else>
+                <span>{{ row.name || row.names+' 种字段名称' }}</span>
+                <span>{{ row.bindings }} 个绑定字段 · {{ row.tables }} 张表</span>
+                <small v-if="mode==='standards' && differences(row).length" class="difference">
+                  {{ differences(row).join('、') }}差异
+                </small>
+              </template>
               <small>{{ row.department }}</small>
             </span>
             <ChevronRight :size="15"/>
@@ -95,9 +113,8 @@
           </div>
           <div v-else class="quality">
             <p class="note">下列类型、单位和说明来自各表的实际登记，可按标准编号核对字段差异。</p>
-            <div v-if="(selected.types || 0)>1 || (selected.units || 0)>1 || (selected.codeTables || 0)>1" class="warning">
-              <TriangleAlert :size="16"/>同一标准存在
-              {{ [(selected.types||0)>1 && '数据类型',(selected.units||0)>1 && '计量单位',(selected.codeTables||0)>1 && '绑定码表'].filter(Boolean).join('、') }}差异，请核对。
+            <div v-if="differences(selected).length" class="warning">
+              <TriangleAlert :size="16"/>同一标准存在{{ differences(selected).join('、') }}差异，请核对。
             </div>
           </div>
           <form class="lookup" @submit.prevent="filterFields">
@@ -141,7 +158,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ArrowUpRight, BookOpen, BookOpenCheck, ChevronRight, Database, ListTree, Search, ShieldCheck, TriangleAlert } from 'lucide-vue-next'
 import { assetReferences, type BindingPage, type DictionaryMode, type FieldBinding, type PolicyItem,
-  type ReferenceMode, type ReferencePage, type ReferenceSummary } from '@/api/assetReferences'
+  type ReferenceMode, type ReferencePage, type ReferenceSort, type ReferenceSummary } from '@/api/assetReferences'
 import type { Section, NavigationRequest } from '@/api/portalNavigation'
 import { isUnavailable, reportError, today } from '@/api/scopedReports'
 
@@ -152,6 +169,9 @@ type Request = NavigationRequest & {
   bindingFilter?: string
   codeFilter?: string
   referenceOffset?: number
+  referenceSort?: ReferenceSort
+  referenceReused?: boolean
+  referenceDifferences?: boolean
 }
 const props = defineProps<{mode: ReferenceMode; initial: Request}>()
 const emit = defineEmits<{navigate:[page:Section,context:Request];remember:[context:Request]}>()
@@ -167,6 +187,13 @@ const labels = computed(()=>({
 
 const term=ref(props.initial.q || ''), period=ref(props.initial.period || today())
 const history=ref(Boolean(props.initial.asOf))
+const sort=ref<ReferenceSort>(props.initial.referenceSort || 'default')
+const reusedOnly=ref(Boolean(props.initial.referenceReused))
+const differencesOnly=ref(props.mode==='standards' && Boolean(props.initial.referenceDifferences))
+function differences(row:ReferenceSummary){
+  return [(row.names||0)>1 && '字段名称', (row.types||0)>1 && '数据类型',
+    (row.units||0)>1 && '计量单位', (row.codeTables||0)>1 && '绑定码表'].filter(Boolean)
+}
 function localDate(input?:string){
   if(!input)return ''
   const d=new Date(input)
@@ -221,6 +248,8 @@ function reset(){
   term.value=recorded.value=''
   period.value=today()
   history.value=false
+  sort.value='default'
+  reusedOnly.value=differencesOnly.value=false
   search()
 }
 async function load(start:number,restore=false){
@@ -233,7 +262,8 @@ async function load(start:number,restore=false){
   busy.value=true
   offset.value=start
   try{
-    const result=await assetReferences.index(props.mode,now.q,start,{period:now.period,asOf:now.asOf},now.departmentId,request.signal)
+    const result=await assetReferences.index(props.mode,now.q,start,{period:now.period,asOf:now.asOf},now.departmentId,request.signal,
+      {sort:sort.value,reusedOnly:reusedOnly.value,differencesOnly:differencesOnly.value})
     if(request.signal.aborted)return
     if(!result.data.length && start){void load(0);return}
     catalog.value=result
@@ -297,6 +327,7 @@ async function loadDetail(start:number,scroll=false){
 function go(section:Section,context:Request){
   const {q,period,asOf,departmentId}=applied.value
   emit('remember',{q,period,asOf,withinDept:departmentId,resumeOffset:offset.value,
+    referenceSort:sort.value,referenceReused:reusedOnly.value,referenceDifferences:differencesOnly.value,
     referenceOffset:detailOffset.value,bindingFilter:bindingTerm.value,codeFilter:valueTerm.value,
     referenceKey:selected.value?.key,referenceDept:selected.value?.departmentId})
   emit('navigate',section,context)
@@ -330,9 +361,12 @@ h3{font-size:15px}
 .keyword svg{position:absolute;left:11px;pointer-events:none;color:var(--dc-text-3)}
 input{min-width:0;max-width:100%;height:36px;border:1px solid var(--dc-border-strong);border-radius:7px;background:#fff;padding:6px 10px;color:var(--dc-text);font-size:14px;font-weight:400}
 .keyword input{padding-left:35px;width:100%}
-.history{font-size:13px;color:var(--dc-text-2);flex-basis:100%}
-.history label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.history input[type=checkbox]{margin:0;height:16px;width:16px;accent-color:var(--dc-primary)}
+.directory-options{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;flex-basis:100%;border-top:1px solid var(--dc-border);padding-top:12px}
+.directory-options select{font:inherit;color:var(--dc-text);background:var(--dc-surface);padding:6px 8px;border-radius:6px;border:1px solid var(--dc-border-strong);cursor:pointer}
+.directory-options label{cursor:pointer}
+.directory-options,.history{font-size:13px;color:var(--dc-text-2);flex-basis:100%}
+.directory-options label,.history label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.directory-options input,.history input[type=checkbox]{margin:0;height:16px;width:16px;accent-color:var(--dc-primary)}
 .workspace{display:grid;grid-template-columns:minmax(235px,27%) minmax(0,1fr);gap:16px;align-items:start;margin-top:16px}
 .directory,.detail,.keyword,.entries button>span,.clause-items button>span{min-width:0}
 .directory{overflow:hidden}
@@ -350,6 +384,7 @@ button:focus-visible{outline-offset:-2px}
 .entries button b{font-size:14px;color:var(--dc-text)}
 .entries button.chosen b{color:var(--dc-primary-strong)}
 .entries small,.clause-items small{display:block;color:var(--dc-text-3);font-size:12px}
+.entries .difference{color:#825a09}
 .pager{border-top:1px solid var(--dc-border);font-size:13px;padding:13px 10px}
 .pager button,.link,.table-link:hover{color:var(--dc-primary-strong)}
 .message,.references>.dc-empty{margin-top:16px}

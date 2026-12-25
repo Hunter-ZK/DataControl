@@ -145,3 +145,63 @@ def test_whole_form_is_exact_per_department_and_effective_version(directory, fac
     with factory.begin() as db:
         db.delete(db.get(RoleBinding, "reports-reader-BASIC"))
     assert reader.get(path, params=params).status_code == 404
+
+
+def test_catalog_filters_and_ordering_apply_before_paging_and_after_authorization(demo):  # noqa: F811
+    db, _, _ = demo
+    actor = db.get(User, 1)
+    # A is heavily referenced on just one table. Only B differs across visible
+    # tables. The C entries outside the caller's scope must not change its status.
+    for code, ids in (
+        ("A", ["visible-001-0", "visible-001-1", "visible-001-2", "visible-001-3"]),
+        ("B", ["visible-002-0", "visible-003-0"]),
+        ("C", ["visible-004-0", "visible-005-0", "hidden-101-0", "hidden-111-0"]),
+    ):
+        for cid in ids:
+            col = db.get(Column, cid)
+            col.standard_no, col.code_table_no = "S-LOOK-" + code, "C-LOOK-" + code
+            col.cn_name = "名称差异" if cid.startswith("hidden-") else "区域"
+            col.unit = "万元" if cid == "visible-003-0" else "元"
+    db.flush()
+
+    for method, prefix in ((refs.standards, "S-LOOK-"), (refs.codes, "C-LOOK-")):
+        first = method(actor, db, q=prefix, sort="bindings", limit=1)
+        assert first["total"] == 3 and first["nextOffset"] == 1
+        assert first["data"][0]["key"] == prefix + "A" and first["data"][0]["bindings"] == 4
+        next_page = method(actor, db, q=prefix, sort="bindings", offset=1)
+        assert [r["key"] for r in next_page["data"]] == [prefix + "B", prefix + "C"]
+        assert next_page["data"][-1]["bindings"] == next_page["data"][-1]["tables"] == 2
+        by_coverage = method(actor, db, q=prefix, sort="coverage")
+        assert [r["key"] for r in by_coverage["data"]] == [prefix + s for s in "BCA"]
+        reused = method(actor, db, q=prefix, reusedOnly=True, sort="bindings", limit=1)
+        assert reused["total"] == 2 and reused["data"] == next_page["data"][:1]
+        beyond = method(actor, db, q=prefix, reusedOnly=True, offset=20)
+        assert beyond == {"code": "OK", "total": 2, "nextOffset": None, "data": []}
+
+    differences = refs.standards(actor, db, q="S-LOOK-", reusedOnly=True, differencesOnly=True)
+    assert [r["key"] for r in differences["data"]] == ["S-LOOK-B"]
+    # Matching a field or table on one side must retain both sides for comparison.
+    result = refs.standards(actor, db, q="source3", differencesOnly=True)
+    assert next(r for r in result["data"] if r["key"] == "S-LOOK-B")["units"] == 2
+    db.get(Dataset, "visible-003").status = "OFFLINE"
+    db.flush()
+    assert not refs.standards(actor, db, q="S-LOOK-", differencesOnly=True)["data"]
+
+
+def test_definition_reuse_requires_multiple_current_authorized_reports(directory, factory):  # noqa: F811
+    clients, ids = directory
+    reader = clients["reader"]
+    query = {"period": NOV, "sort": "bindings", "reusedOnly": True, "q": "M01"}
+    directory_url = ROOT + "/definitions"
+    data = reader.get(directory_url, params=query).json()
+    assert data["total"] == 1 and data["data"][0]["bindings"] == data["data"][0]["reports"] == 2
+    assert not clients["other"].get(directory_url, params=query).json()["data"]
+    for mode in ("standards", "codes", "definitions"):
+        assert reader.get(f"{ROOT}/{mode}", params={**query, "sort": "unknown"}).status_code == 422
+    with factory.begin() as db:
+        current = db.scalar(select(ReportVersion).where(ReportVersion.item_id == ids["monthly"],
+                                                       ReportVersion.version == 2))
+        current.status = "WITHDRAWN"
+    assert not reader.get(directory_url, params={**query, "q": ""}).json()["data"]
+    previous = reader.get(directory_url, params={**query, "period": SEP, "sort": "coverage"}).json()
+    assert previous["data"][0]["bindings"] == 2

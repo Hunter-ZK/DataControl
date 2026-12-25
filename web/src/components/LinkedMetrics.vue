@@ -6,7 +6,13 @@
     <p v-else-if="!data.total">当前统计日无可见的指标绑定。</p>
     <template v-else>
       <button class="metric" v-for="item in data.data" :key="item.id" @click="emit('open',{metricId:item.id,period:day})">
-        <span>{{item.name}}<small> {{item.code}} · v{{item.version}}</small></span>
+        <span>{{item.name}}<small> {{item.code}} · v{{item.version}}</small>
+          <small class="context">{{[item.systemName,item.topic,item.unit].filter(Boolean).join(' · ')}}</small>
+          <small v-for="cell in coordinates(item)" :key="cell.formCode+cell.itemCode+cell.position" class="context">
+            {{cell.formCode}} · {{cell.position}}　{{cell.columnName}} · {{frequencies[cell.frequency]}}
+            {{cell.dimensions.length?' × '+cell.dimensions.join(' × '):'合计'}}
+          </small>
+        </span>
         <span v-if="item.underReview">待核定</span><ArrowUpRight v-else :size="16"/>
       </button>
       <div v-if="offset>0 || data.nextOffset!==null" class="pager">
@@ -23,9 +29,15 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowUpRight } from 'lucide-vue-next'
 import { http } from '@/api/client'
 import { today } from '@/api/scopedReports'
-import type { MetricPage } from '@/api/metricLibrary'
+import {frequencies, type Metric, type MetricPage } from '@/api/metricLibrary'
 
 const props=defineProps<{datasetId?:string; reportVersionId?:string; period?:string}>()
+function coordinates(item:Metric){
+  const ref=item.references?.find(r=>r.versionId===props.reportVersionId)
+  return (item.results||[]).filter(cell=>props.datasetId?cell.datasetId===props.datasetId:
+    ref && ref.reportCode.toLowerCase()===cell.formCode.toLowerCase() &&
+    ref.itemCode.toLowerCase()===cell.itemCode.toLowerCase() && ref.formVersion===cell.formVersion).slice(0,3)
+}
 const emit=defineEmits<{open:[target:{metricId:string;period:string}]}>()
 const day=computed(()=>props.period || today())
 const data=ref<MetricPage>(), failed=ref(false), offset=ref(0)
@@ -57,4 +69,6 @@ button:disabled{color:var(--dc-text-2);cursor:default}
 button:hover:not(:disabled){text-decoration:underline}
 .metric,.pager{display:flex;justify-content:space-between;width:100%;align-items:center;gap:8px;overflow-wrap:anywhere}
 .metric svg{flex:none}
+.metric .context{display:block;line-height:1.45;margin-top:3px}
+.metric+.metric{border-top:1px solid var(--dc-border);margin-top:4px;padding-top:9px}
 </style>

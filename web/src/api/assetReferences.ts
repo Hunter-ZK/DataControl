@@ -2,6 +2,8 @@ import { http } from './client'
 
 export type ReferenceMode = 'standards' | 'codes' | 'definitions'
 export type DictionaryMode = Exclude<ReferenceMode, 'definitions'>
+export type ReferenceSort = 'default' | 'bindings' | 'coverage'
+interface DirectoryOptions { sort?: ReferenceSort; reusedOnly?: boolean; differencesOnly?: boolean }
 export interface ReferenceSummary {
   key: string
   departmentId: string
@@ -63,10 +65,11 @@ const base = '/scoped/references/'
 
 export const assetReferences = {
   index: async (mode: ReferenceMode, q: string, offset: number, dates: TimeFrame,
-                departmentId: string | undefined, signal: AbortSignal) => {
+                departmentId: string | undefined, signal: AbortSignal, options: DirectoryOptions = {}) => {
     const filter = mode === 'definitions' ? dates : {departmentId}
     return (await http.get<ReferencePage<ReferenceSummary>>(base + mode, {
-      params: {...filter, q, offset}, signal,
+      params: {...filter, q, offset, sort:options.sort, reusedOnly:options.reusedOnly,
+        differencesOnly:mode==='standards' ? options.differencesOnly : undefined}, signal,
     })).data
   },
   bindings: async (kind: DictionaryMode, item: Selected, q: string, offset: number, signal: AbortSignal) =>

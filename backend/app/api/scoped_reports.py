@@ -125,8 +125,11 @@ class Explanation(Objection):
 def items(period: date, actor: Actor, db: DB, q: str = Query("", max_length=160),
           columnId: str | None = Query(None, max_length=40),
           datasetId: str | None = Query(None, max_length=32), topic: str | None = Query(None, max_length=128),
-          offset: Offset = 0, limit: Limit = 50, asOf: datetime | None = None):
-    return service.search(db, actor, period, q, datasetId, topic, offset, limit, asOf, column_id=columnId)
+          offset: Offset = 0, limit: Limit = 50, asOf: datetime | None = None, includeTopics: bool = False):
+    result = service.search(db, actor, period, q, datasetId, topic, offset, limit, asOf, column_id=columnId)
+    if includeTopics:
+        result["topics"] = service.topics(db, actor, period, asOf, datasetId, columnId)
+    return result
 
 
 @router.get("/forms")

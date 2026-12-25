@@ -23,21 +23,36 @@ Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0, le=2_000_000)]
 DepartmentKey = Annotated[str, Query(min_length=1, max_length=36)]
 Kind = Literal["standards", "codes"]
+Sort = Literal["default", "bindings", "coverage"]
 
 
-def _page(db, stmt, order, offset, limit):
+def _page(db, stmt, order, offset, limit, *, descending=()):
+    def ordering(source):
+        return [source.c[key].desc() for key in descending] + [source.c[key] for key in order]
+
     # Compute totals and rows from the same authorized snapshot, including out-of-range pages.
     hits = stmt.cte("reference_hits")
-    keys = [hits.c[key] for key in order]
-    page = select(hits).order_by(*keys).offset(offset).limit(limit).cte("reference_page")
+    page = select(hits).order_by(*ordering(hits)).offset(offset).limit(limit).cte("reference_page")
     totals = select(func.count().label("total")).select_from(hits).subquery()
     rows = db.execute(select(totals.c.total, page).select_from(totals).outerjoin(page, true())
-                      .order_by(*(page.c[key] for key in order))).mappings().all()
+                      .order_by(*ordering(page))).mappings().all()
     count = rows[0]["total"]
     data = [{k: v for k, v in row.items() if k not in {"total", "rank"}} for row in rows
             if row["departmentId"] is not None]
     end = offset + len(data)
     return {"code": "OK", "total": count, "data": data, "nextOffset": end if end < count else None}
+
+
+def _directory(db, stmt, offset, limit, sort, coverage, reused, differences=False):
+    # Compare whole authorized groups, never the matching subset or just this page.
+    groups = stmt.subquery()
+    query = select(groups)
+    if reused:
+        query = query.where(groups.c[coverage] > 1)
+    if differences:
+        query = query.where(or_(*(groups.c[k] > 1 for k in ("names", "types", "units", "codeTables"))))
+    descending = {"default": (), "bindings": ("bindings",), "coverage": (coverage, "bindings")}[sort]
+    return _page(db, query, ("rank", "key", "departmentId"), offset, limit, descending=descending)
 
 
 def _match(q, fields):
@@ -52,7 +67,7 @@ def _bindings(db, actor):
     return authorized_assets(db, actor).join(Column, Column.dataset_id == Dataset.asset_id)
 
 
-def _dictionary(kind, db, actor, q, offset, limit, department_id):
+def _dictionary(kind, db, actor, q, offset, limit, department_id, sort, reused, differences=False):
     code = _reference(kind)
     term = q.strip()
     fields = (code, Column.cn_name, Column.column_name, Dataset.biz_name, Dataset.table_name)
@@ -77,19 +92,20 @@ def _dictionary(kind, db, actor, q, offset, limit, department_id):
     if term:
         # Count all bindings in an approved group even if only one field matched.
         stmt = stmt.having(func.max(case((_match(term, fields), 1), else_=0)) == 1)
-    return _page(db, stmt, ("rank", "key", "departmentId"), offset, limit)
+    return _directory(db, stmt, offset, limit, sort, "tables", reused, differences)
 
 
 @router.get("/standards")
 def standards(actor: Actor, db: DB, q: Keyword = "", offset: Offset = 0, limit: Limit = 30,
-              departmentId: DepartmentKey | None = None):
-    return _dictionary("standards", db, actor, q, offset, limit, departmentId)
+              departmentId: DepartmentKey | None = None, sort: Sort = "default",
+              reusedOnly: bool = False, differencesOnly: bool = False):
+    return _dictionary("standards", db, actor, q, offset, limit, departmentId, sort, reusedOnly, differencesOnly)
 
 
 @router.get("/codes")
 def codes(actor: Actor, db: DB, q: Keyword = "", offset: Offset = 0, limit: Limit = 30,
-          departmentId: DepartmentKey | None = None):
-    return _dictionary("codes", db, actor, q, offset, limit, departmentId)
+          departmentId: DepartmentKey | None = None, sort: Sort = "default", reusedOnly: bool = False):
+    return _dictionary("codes", db, actor, q, offset, limit, departmentId, sort, reusedOnly)
 
 
 @router.get("/bindings")
@@ -134,7 +150,7 @@ def _policies(db, actor, period, as_of, department_id=None):
 
 @router.get("/definitions")
 def definitions(period: date, actor: Actor, db: DB, asOf: datetime | None = None, q: Keyword = "",
-                offset: Offset = 0, limit: Limit = 30):
+                offset: Offset = 0, limit: Limit = 30, sort: Sort = "default", reusedOnly: bool = False):
     term = q.strip()
     source = Version.source_title
     rank = case((func.lower(source) == func.lower(term), 0), else_=1)
@@ -150,7 +166,7 @@ def definitions(period: date, actor: Actor, db: DB, asOf: datetime | None = None
         matched = _match(term, (source, Version.source_clause, Item.report_code, Version.report_name,
                                 Item.item_code, Version.position, Version.name))
         stmt = stmt.having(func.max(case((matched, 1), else_=0)) == 1)
-    return _page(db, stmt, ("rank", "key", "departmentId"), offset, limit)
+    return _directory(db, stmt, offset, limit, sort, "reports", reusedOnly)
 
 
 @router.get("/clauses")

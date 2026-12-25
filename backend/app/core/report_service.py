@@ -114,6 +114,18 @@ def _authorized_versions(db, actor, day, recorded, departments, item_id=None):
                    func.trim(Version.source_title) != "", func.trim(Version.source_clause) != ""))
 
 
+def topics(db, actor, period, as_of=None, dataset_id=None, column_id=None):
+    # Use the same effective window, active grants and field checks as the report directory.
+    stmt = _authorized_versions(db, actor, _day(period), _cutoff(as_of), None)
+    if dataset_id:
+        stmt = stmt.where(Version.dataset_id == dataset_id)
+    if column_id:
+        stmt = stmt.where(Version.column_id == column_id)
+    groups = (stmt.with_only_columns(Version.topic, func.count(Version.id).label("n"))
+              .group_by(Version.topic).order_by(func.count(Version.id).desc(), Version.topic))
+    return [dict(name=r.topic, count=r.n) for r in db.execute(groups) if r.topic]
+
+
 def _page(db, actor, period, q, dataset_id, topic, offset, limit, as_of, department_ids, item_id,
           column_id=None, form=None):
     if not 1 <= limit <= 100 or not 0 <= offset <= 2_000_000 or len(q) > 160:
