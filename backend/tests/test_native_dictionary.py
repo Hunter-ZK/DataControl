@@ -298,3 +298,26 @@ def test_field_links_reject_unknown_ambiguous_and_executable_input(case):
         with pytest.raises(tool.Refused, match="invalid_dictionary"):
             tool.execute(case.factory, case.path, **case.args)
     assert before == _counts(case)
+
+
+@pytest.mark.parametrize("name", ["source_key", "row_cnt", "record_dt", "cust_phone_flag", "raw_status"])
+def test_dictionary_technical_identifiers(name):
+    assert tool._physical(name) == name
+
+
+@pytest.mark.parametrize("label", ["T+1日均余额", "不良贷款率(%)", "客户证件类型", "GDP增长率（％）"])
+def test_dictionary_business_labels(label):
+    assert tool._label(label) == label
+
+
+@pytest.mark.parametrize("name", ["api_key", "phone", "cust_phone", "raw", "source_key_token", "phone_123456"])
+def test_dictionary_still_blocks_sensitive_tokens(name):
+    with pytest.raises(ValueError):
+        tool._physical(name)
+
+
+@pytest.mark.parametrize("label", ["客户证件号码", "本人身份证件类型", "T+12345余额", "客户姓名", "密码(%)",
+                                       "TOKEN余额", "PWD余额", "APIKEY编码"])
+def test_dictionary_still_blocks_sensitive_values(label):
+    with pytest.raises(ValueError):
+        tool._label(label)

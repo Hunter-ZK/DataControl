@@ -51,16 +51,42 @@ class Refused(Exception):
     """Use only fixed public messages. Never include payloads, paths or database exceptions."""
 
 
+# Only allow metadata uses of otherwise restricted tokens, never standalone
+# credentials, contact details, free text or unbounded numeric strings.
+def _identifier_tokens(value):
+    permitted_pairs = {("source", "key"), ("foreign", "key"), ("primary", "key"),
+                       ("row", "cnt"), ("row", "count"), ("record", "dt"),
+                       ("record", "date"), ("phone", "flag"), ("raw", "status")}
+    tokens = value.split("_")
+    for index, token in enumerate(tokens):
+        if token not in FORBIDDEN:
+            continue
+        if token == "key":
+            if index and (tokens[index - 1], token) in permitted_pairs:
+                continue
+        elif index + 1 < len(tokens) and (token, tokens[index + 1]) in permitted_pairs:
+            continue
+        return False
+    return True
+
+
 def _physical(value):
     if (not re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z][a-z0-9]*)*", value)
-            or re.search(r"[0-9]{5}", value) or set(value.split("_")) & FORBIDDEN
+            or re.search(r"[0-9]{5}", value) or not _identifier_tokens(value)
             or re.search(r"password|passwd|apikey|secret|credential|token|(?:^|_)sk_", value)):
         raise ValueError("Invalid physical identifier")
     return value
 
 
 def _label(value):
-    if not re.fullmatch(r"[一-鿿]{2,64}", value) or RESTRICTED.search(value):
+    # Bounded business abbreviations and a percent suffix, not a free-form value field.
+    abbreviation = re.match(r"^[A-Z]+", value)
+    if abbreviation and abbreviation[0].lower() in FORBIDDEN:
+        raise ValueError("Invalid label")
+    label = re.sub(r"^(?:T[+-][0-9]{1,2}|[A-Z]{1,6})", "", value)
+    label = re.sub(r"(?:[(]%[)]|（[%％]）|[%％‰])$", "", label)
+    check = label.removesuffix("证件类型") if label in {"客户证件类型", "证件类型"} else label
+    if not re.fullmatch(r"[一-鿿]{2,64}", label) or RESTRICTED.search(check):
         raise ValueError("Invalid label")
     return value
 

@@ -11,7 +11,7 @@
       <div><span>技术负责人</span><b>{{data.techOwner||'—'}}</b></div><div><span>业务负责人</span><b>{{data.bizOwner||'—'}}</b></div><div><span>更新频率</span><b>{{data.updateFreq||'—'}}</b></div><div><span>最近更新</span><b>{{formatTime(data.dataUpdatedAt)}}</b></div><div><span>工作空间</span><b>{{data.workspaceCode||'—'}}</b></div>
     </section>
 
-    <div v-if="data" class="detail-layout" :class="{wide:scoped && tab==='columns' && wideFields}">
+    <div v-if="data" class="detail-layout" :class="{wide:scoped && (tab==='relations' || (tab==='columns' && wideFields))}">
       <section class="dc-card detail-main">
         <nav class="dataset-tabs" aria-label="数据集详情页签" role="tablist">
           <button v-for="([id,title],index) in panes" :key="id" :id="'asset-tab-'+id" role="tab" type="button"
@@ -23,14 +23,17 @@
             <el-input v-model="columnKeyword" clearable placeholder="搜索字段" aria-label="搜索字段"/>
             <button v-if="scoped" class="wide-fields" :aria-pressed="wideFields" @click="wideFields=!wideFields">
               <component :is="wideFields?Minimize2:Maximize2" :size="14"/>{{wideFields?'还原布局':'展开字段区'}}
-            </button></div><div class="dc-table-wrap"><table class="dc-table"><thead><tr><th>序号</th><th>字段名</th><th>中文名</th><th>类型</th><th>业务定义</th><th>标准/码表</th></tr></thead><tbody><tr v-for="c in filteredColumns" :key="c.assetId"><td>{{c.ordinalNo}}</td><td><button v-if="scoped" class="field-link field-with-icon" @click="showColumn(c)"><AssetIcon type="COLUMN" :size="16" mode="inline"/><code class="dc-tech">{{c.columnName}}</code></button><RouterLink v-else class="field-link field-with-icon" :to="`/fields/${c.assetId}`"><AssetIcon type="COLUMN" :size="16" mode="inline"/><code class="dc-tech">{{c.columnName}}</code></RouterLink></td><td><button v-if="scoped" class="field-link" @click="showColumn(c)">{{c.cnName||'—'}}</button><RouterLink v-else class="field-link" :to="`/fields/${c.assetId}`">{{c.cnName||'—'}}</RouterLink></td><td><span class="data-type"><Code2 :size="13"/>{{c.dataType}}</span></td><td>{{c.bizDefinition||'—'}}</td><td><div class="reference-actions">
+            </button></div><div class="dc-table-wrap"><table class="dc-table"><thead><tr><th>序号</th><th>字段名</th><th>中文名</th><th>类型</th><th>业务定义</th><th>标准/码表</th><th v-if="scoped">字段血缘</th></tr></thead><tbody><tr v-for="c in filteredColumns" :key="c.assetId"><td>{{c.ordinalNo}}</td><td><button v-if="scoped" class="field-link field-with-icon" @click="showColumn(c)"><KeyRound v-if="c.isPrimaryKey" class="pk" aria-label="主键成员" :size="15"/><AssetIcon v-else type="COLUMN" :size="16" mode="inline"/><code class="dc-tech">{{c.columnName}}</code></button><RouterLink v-else class="field-link field-with-icon" :to="`/fields/${c.assetId}`"><AssetIcon type="COLUMN" :size="16" mode="inline"/><code class="dc-tech">{{c.columnName}}</code></RouterLink></td><td><button v-if="scoped" class="field-link" @click="showColumn(c)">{{c.cnName||'—'}}</button><RouterLink v-else class="field-link" :to="`/fields/${c.assetId}`">{{c.cnName||'—'}}</RouterLink></td><td><span class="data-type"><Code2 :size="13"/>{{c.dataType}}</span></td><td>{{c.bizDefinition||'—'}}</td><td><div class="reference-actions">
   <button v-if="c.standardNo" class="reference-preview" :title="'速览数据标准 '+c.standardNo" @click="openPreview('STANDARD',c.standardNo)"><AssetIcon type="STANDARD" :size="14" mode="inline"/>{{c.standardNo}}<PanelRightOpen :size="13"/></button>
   <button v-if="c.codeTableNo" class="reference-preview" :title="'速览码表 '+c.codeTableNo" @click="openPreview('CODE_TABLE',c.codeTableNo)"><AssetIcon type="CODE_TABLE" :size="14" mode="inline"/>{{c.codeTableNo}}<PanelRightOpen :size="13"/></button>
   <span v-if="!c.standardNo && !c.codeTableNo">—</span>
-</div></td></tr>
-            <tr v-if="!filteredColumns.length"><td colspan="6" class="dc-empty">{{columns.length?'没有匹配字段，请调整关键词。':'当前授权范围内暂无字段。'}}</td></tr>
+</div></td>
+            <td v-if="scoped"><button class="mapping-link" :aria-label="'追踪血缘 '+c.columnName" @click="traceField(c.assetId)">
+              <GitFork :size="15"/>{{linkCounts.get(c.assetId) ? linkCounts.get(c.assetId)+(scoped.fieldLinksTruncated?'+':'')+' 条' : '追踪'}}
+            </button></td></tr>
+            <tr v-if="!filteredColumns.length"><td :colspan="scoped?7:6" class="dc-empty">{{columns.length?'没有匹配字段，请调整关键词。':'当前授权范围内暂无字段。'}}</td></tr>
           </tbody></table></div></div>
-          <div id="asset-panel-relations" role="tabpanel" aria-labelledby="asset-tab-relations" v-show="tab==='relations'"><slot v-if="scoped" name="relations" :open-field="openField" :focus-field="focusField" :clear-focus="clearFocus"/><DatasetRelationPanel v-else :dataset-id="data.assetId" /></div>
+          <div id="asset-panel-relations" role="tabpanel" aria-labelledby="asset-tab-relations" v-show="tab==='relations'"><slot v-if="scoped" name="relations" :open-field="openField" :focus-field="focusField" :set-focus="setFocus"/><DatasetRelationPanel v-else :dataset-id="data.assetId" /></div>
           <div id="asset-panel-sql" role="tabpanel" aria-labelledby="asset-tab-sql" v-show="tab==='sql'">
           <ScopedSqlTemplates v-if="scoped" :row="scoped" :read-only="readOnly" :validate="validate"/>
           <div v-else-if="sqlRows.length" class="sql-list"><article v-for="x in sqlRows" :key="x.sqlCode"><div><span class="dc-chip">{{x.dialect}}</span><h3>{{x.title}}</h3><p>{{x.question}}</p></div><pre>{{x.sqlText}}</pre></article></div><div v-else class="dc-empty">暂无常用 SQL。</div></div>
@@ -116,7 +119,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, ArrowUpRight, CircleCheck, Clock3, Code2, GitFork, Maximize2, Minimize2, ListTree, PanelRightOpen, TriangleAlert, X } from 'lucide-vue-next'
+import { ArrowLeft, ArrowUpRight, CircleCheck, Clock3, Code2, KeyRound, GitFork, Maximize2, Minimize2, ListTree, PanelRightOpen, TriangleAlert, X } from 'lucide-vue-next'
 import AssetIcon from '@/components/AssetIcon.vue'
 import AssetOperationBar from '@/components/AssetOperationBar.vue'
 import api from '@/api/client'
@@ -146,7 +149,21 @@ const emit=defineEmits<{expandLineage:[];back:[];run:[id:string];find:[term:stri
 const column=ref<ScopedColumn>(),columnOpen=ref(false),naming=ref(false)
 const columnEdges=computed(()=>(props.scoped?.fieldLinks||[]).filter(e=>e.source.id===column.value?.assetId||e.target.id===column.value?.assetId))
 const focusField=ref<string>()
-function clearFocus(){focusField.value=undefined}
+const linkCounts=computed(()=>{
+  const counts=new Map<string,number>()
+  for(const link of props.scoped?.fieldLinks || []){
+    for(const id of new Set([link.source.id,link.target.id]))counts.set(id,(counts.get(id)||0)+1)
+  }
+  return counts
+})
+function traceField(id:string){
+  setFocus(id)
+  tab.value='relations'
+  void nextTick(()=>document.getElementById('asset-tab-relations')?.focus())
+}
+function setFocus(id?:string){
+  focusField.value=id && props.scoped?.columns.some(c=>c.assetId===id) ? id : undefined
+}
 function showColumn(c:ScopedColumn){column.value=c;columnOpen.value=true}
 function openField(id:string){
   const found=props.scoped?.columns.find(c=>c.assetId===id)
@@ -157,7 +174,7 @@ async function operation(op:string){
   if(op==='sql'&&!props.readOnly)tab.value='sql'
   else if(op==='naming')naming.value=true
   else if(op==='lineage'){
-    focusField.value=field?.assetId
+    setFocus(field?.assetId)
     columnOpen.value=false
     tab.value='relations'
     await nextTick()
@@ -245,8 +262,9 @@ async function openPreview(kind:'STANDARD'|'CODE_TABLE',code:string){
 }
 const filteredColumns=computed(()=>{const k=columnKeyword.value.trim().toLowerCase();return k?columns.value.filter(x=>[x.columnName,x.cnName,x.bizDefinition,x.dataType,x.standardNo,x.codeTableNo,x.unit].join(' ').toLowerCase().includes(k)):columns.value})
 function formatTime(v?:string){return v?String(v).replace('T',' ').slice(0,16):'—'}
-watch([tab,columnOpen,column],()=>{
-  if(props.scoped)emit('state',tab.value,columnOpen.value?column.value?.assetId:undefined)
+watch([tab,columnOpen,column,focusField],()=>{
+  // Inspecting another field in the drawer should not change the active trace.
+  if(props.scoped)emit('state',tab.value,tab.value==='relations' ? focusField.value : columnOpen.value ? column.value?.assetId : undefined)
 })
 watch(()=>route.params.id,async(value)=>{
   if(props.scoped){
@@ -256,7 +274,8 @@ watch(()=>route.params.id,async(value)=>{
     columnsLoaded.value=true
     tags.value=row.tags||[]
     changes.value=row.changes||[]
-    if(props.initialField){tab.value='columns';openField(props.initialField)}
+    if(tab.value==='relations')setFocus(props.initialField)
+    else if(props.initialField){tab.value='columns';openField(props.initialField)}
     return
   }
   const id=String(value)
@@ -279,9 +298,9 @@ watch(()=>route.query.tab,(value)=>{if(!props.scoped)tab.value=validTab(value)})
 </script>
 
 <style scoped>
-.detail-head{padding:26px 28px;display:flex;justify-content:space-between;gap:24px;align-items:center}.head-main{min-width:0}.head-tags{display:flex;gap:8px;align-items:center}.status{font-size:11px;color:var(--dc-success)}.detail-head h1{font-size:29px;margin:10px 0 6px}.detail-head code{font-size:12px}.detail-head p{font-size:11px;color:var(--dc-text-3);margin:7px 0 0}.head-actions{display:flex;gap:8px;flex-wrap:wrap}.head-actions :deep(.el-button>span){display:flex;align-items:center;gap:6px}.meta-strip{margin-top:14px;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}.meta-strip>div{padding:17px 20px;border-right:1px solid var(--dc-border)}.meta-strip>div:last-child{border:0}.meta-strip span,.kv-grid span,.schedule-grid span{display:block;color:var(--dc-text-3);font-size:10px;margin-bottom:5px}.meta-strip b{font-size:12px}.detail-layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;margin-top:16px;align-items:start}.detail-main{padding:6px 22px 22px;min-width:0}.detail-main :deep(.el-tabs__header){margin-bottom:20px}.section-block h2{font-size:19px;margin:6px 0 10px}.section-block>p{font-size:13px;line-height:1.75;color:var(--dc-text-2)}.caliber{margin-top:18px;padding:16px 18px;border-radius:12px;background:linear-gradient(135deg,#eef9fd,#f8fcfe);border:1px solid #d8ebf4}.caliber b{font-size:12px;color:#347d9d}.caliber p{font-size:12px;line-height:1.7;margin:7px 0 0}.kv-grid,.schedule-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}.kv-grid>div,.schedule-grid>div{padding:15px;border:1px solid var(--dc-border);border-radius:11px}.kv-grid b,.schedule-grid b,.schedule-grid code{font-size:12px;line-height:1.55}.detail-side{display:grid;gap:14px}.side-card{padding:18px}.side-card h3{font-size:15px;margin:6px 0 14px}.side-card dl{margin:0;display:grid;gap:12px}.side-card dl div{display:grid;gap:4px}.side-card dt{font-size:9px;color:var(--dc-text-3)}.side-card dd{margin:0;font-size:11px;overflow-wrap:anywhere}.tag-wrap{display:flex;gap:7px;flex-wrap:wrap}.table-actions{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.table-actions :deep(.el-input){width:240px}.field-link{color:var(--dc-primary-strong)}.sql-list{display:grid;gap:14px}.sql-list article{border:1px solid var(--dc-border);border-radius:12px;overflow:hidden}.sql-list article>div{padding:16px}.sql-list h3{font-size:14px;margin:8px 0 4px}.sql-list p{font-size:11px;color:var(--dc-text-2);margin:0}.sql-list pre{margin:0;padding:16px;overflow:auto;background:#122738;color:#d9eef9;font-size:11px;line-height:1.6}.timeline{display:grid;gap:0}.timeline article{display:grid;grid-template-columns:120px minmax(0,1fr);gap:18px;padding:14px 0;border-bottom:1px solid #edf2f5}.timeline article>span{font-size:10px;color:var(--dc-text-3)}.timeline b{font-size:12px}.timeline p{font-size:12px;color:var(--dc-text-2);margin:5px 0}.timeline small{color:#8ca0ad}.lineage-entry p{font-size:10px;line-height:1.6;color:var(--dc-text-2);margin:0 0 10px}.lineage-entry button{width:100%;border:1px solid #c8e0e9;background:#eef8fb;color:#176f92;border-radius:8px;padding:8px 10px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:10px;cursor:pointer}@media(max-width:1100px){.meta-strip{grid-template-columns:repeat(3,1fr)}.meta-strip>div:nth-child(3){border-right:0}.detail-layout{grid-template-columns:1fr}.detail-side{grid-template-columns:1fr 1fr 1fr}}@media(max-width:760px){.detail-head{align-items:flex-start;flex-direction:column}.meta-strip{grid-template-columns:1fr 1fr}.meta-strip>div{border-right:1px solid var(--dc-border)!important;border-bottom:1px solid var(--dc-border)}.meta-strip>div:nth-child(2n){border-right:0!important}.kv-grid,.schedule-grid,.detail-side{grid-template-columns:1fr}.table-actions{align-items:flex-start;flex-direction:column;gap:9px}.table-actions :deep(.el-input){width:100%}}@media(max-width:520px){.detail-main{padding:4px 14px 16px}.head-actions{width:100%}.head-actions :deep(.el-button){flex:1}.meta-strip{grid-template-columns:1fr}.meta-strip>div{border-right:0!important}}
+.detail-head{padding:26px 28px;display:flex;justify-content:space-between;gap:24px;align-items:center}.head-main{min-width:0}.head-tags{display:flex;gap:8px;align-items:center}.status{font-size:12px;color:var(--dc-success)}.detail-head h1{font-size:29px;margin:10px 0 6px}.detail-head code{font-size:12px}.detail-head p{font-size:12px;color:var(--dc-text-3);margin:7px 0 0}.head-actions{display:flex;gap:8px;flex-wrap:wrap}.head-actions :deep(.el-button>span){display:flex;align-items:center;gap:6px}.meta-strip{margin-top:14px;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}.meta-strip>div{padding:17px 20px;border-right:1px solid var(--dc-border)}.meta-strip>div:last-child{border:0}.meta-strip span,.kv-grid span,.schedule-grid span{display:block;color:var(--dc-text-3);font-size:12px;margin-bottom:5px}.meta-strip b{font-size:12px}.detail-layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;margin-top:16px;align-items:start}.detail-main{padding:6px 22px 22px;min-width:0}.detail-main :deep(.el-tabs__header){margin-bottom:20px}.section-block h2{font-size:19px;margin:6px 0 10px}.section-block>p{font-size:13px;line-height:1.75;color:var(--dc-text-2)}.caliber{margin-top:18px;padding:16px 18px;border-radius:12px;background:linear-gradient(135deg,#eef9fd,#f8fcfe);border:1px solid #d8ebf4}.caliber b{font-size:12px;color:#347d9d}.caliber p{font-size:12px;line-height:1.7;margin:7px 0 0}.kv-grid,.schedule-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}.kv-grid>div,.schedule-grid>div{padding:15px;border:1px solid var(--dc-border);border-radius:11px}.kv-grid b,.schedule-grid b,.schedule-grid code{font-size:12px;line-height:1.55}.detail-side{display:grid;gap:14px}.side-card{padding:18px}.side-card h3{font-size:15px;margin:6px 0 14px}.side-card dl{margin:0;display:grid;gap:12px}.side-card dl div{display:grid;gap:4px}.side-card dt{font-size:12px;color:var(--dc-text-3)}.side-card dd{margin:0;font-size:12px;overflow-wrap:anywhere}.tag-wrap{display:flex;gap:7px;flex-wrap:wrap}.table-actions{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.table-actions :deep(.el-input){width:240px}.field-link{color:var(--dc-primary-strong)}.sql-list{display:grid;gap:14px}.sql-list article{border:1px solid var(--dc-border);border-radius:12px;overflow:hidden}.sql-list article>div{padding:16px}.sql-list h3{font-size:14px;margin:8px 0 4px}.sql-list p{font-size:12px;color:var(--dc-text-2);margin:0}.sql-list pre{margin:0;padding:16px;overflow:auto;background:#122738;color:#d9eef9;font-size:12px;line-height:1.6}.timeline{display:grid;gap:0}.timeline article{display:grid;grid-template-columns:120px minmax(0,1fr);gap:18px;padding:14px 0;border-bottom:1px solid #edf2f5}.timeline article>span{font-size:12px;color:var(--dc-text-3)}.timeline b{font-size:12px}.timeline p{font-size:12px;color:var(--dc-text-2);margin:5px 0}.timeline small{color:#8ca0ad}.lineage-entry p{font-size:12px;line-height:1.6;color:var(--dc-text-2);margin:0 0 10px}.lineage-entry button{width:100%;border:1px solid #c8e0e9;background:#eef8fb;color:#176f92;border-radius:8px;padding:8px 10px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;cursor:pointer}@media(max-width:1100px){.meta-strip{grid-template-columns:repeat(3,1fr)}.meta-strip>div:nth-child(3){border-right:0}.detail-layout{grid-template-columns:1fr}.detail-side{grid-template-columns:1fr 1fr 1fr}}@media(max-width:760px){.detail-head{align-items:flex-start;flex-direction:column}.meta-strip{grid-template-columns:1fr 1fr}.meta-strip>div{border-right:1px solid var(--dc-border)!important;border-bottom:1px solid var(--dc-border)}.meta-strip>div:nth-child(2n){border-right:0!important}.kv-grid,.schedule-grid,.detail-side{grid-template-columns:1fr}.table-actions{align-items:flex-start;flex-direction:column;gap:9px}.table-actions :deep(.el-input){width:100%}}@media(max-width:520px){.detail-main{padding:4px 14px 16px}.head-actions{width:100%}.head-actions :deep(.el-button){flex:1}.meta-strip{grid-template-columns:1fr}.meta-strip>div{border-right:0!important}}
  .field-with-icon{display:inline-flex;align-items:center;gap:7px}
- .data-type{display:inline-flex;align-items:center;gap:6px;color:var(--dc-text-2);font-family:var(--dc-mono);font-size:12px}
+ .data-type{display:inline-flex;white-space:nowrap;align-items:center;gap:6px;color:var(--dc-text-2);font-family:var(--dc-mono);font-size:12px}
  .reference-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
  .reference-preview{display:inline-flex;align-items:center;gap:5px;padding:6px 8px;border:1px solid #dbeafe;border-radius:7px;background:#f8fbff;color:var(--dc-primary);font-size:12px;cursor:pointer}
  .reference-preview:hover{background:var(--dc-primary-soft);border-color:var(--dc-primary)}
@@ -328,7 +347,7 @@ button.field-link:hover{text-decoration:underline}
 .detail-head{flex-wrap:wrap}
 @media(max-width:760px){.detail-side{grid-template-columns:1fr}.meta-strip>div{padding:12px}.detail-head h1{overflow-wrap:anywhere}}
 </style>
-<style>
+<style scoped>
 .reference-drawer{padding:20px 4px 28px;color:var(--dc-text)}
 .drawer-header{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--dc-border);padding-bottom:18px}
 .drawer-header>div{flex:1}.drawer-header h2{font-size:19px;margin:4px 0 0}
@@ -348,11 +367,22 @@ button.field-link:hover{text-decoration:underline}
 .wide-fields{display:inline-flex;align-items:center;gap:6px;color:var(--dc-primary-strong);cursor:pointer;background:transparent;border:0;font-size:13px;padding:6px}
 .authorized #asset-panel-columns .dc-table-wrap{max-height:65vh;scrollbar-width:thin}
 .authorized #asset-panel-columns th{position:sticky;top:0;z-index:1;white-space:nowrap}
-.authorized #asset-panel-columns :is(th,td){padding:11px 9px;font-size:13px}
+.authorized #asset-panel-columns :is(th,td){padding:7px 9px;font-size:13px}
 .authorized #asset-panel-columns .field-with-icon code{white-space:nowrap;overflow-wrap:normal}
 .authorized #asset-panel-columns .dc-table td:nth-child(3){min-width:86px}
 .authorized #asset-panel-columns .dc-table td:nth-child(5){min-width:148px;line-height:1.7}
-.authorized #asset-panel-columns .dc-table td:last-child{width:20%}
+.authorized #asset-panel-columns .dc-table td:last-child{width:9%}
+.authorized #asset-panel-columns .dc-table td:nth-child(6){width:18%}
+.authorized .pk{color:#a75e05;flex:none}
+.mapping-link{display:inline-flex;gap:5px;align-items:center;font-size:13px;white-space:nowrap;color:var(--dc-primary-strong);border:0;background:none;padding:5px;cursor:pointer}
+.mapping-link:hover{background:var(--dc-primary-soft);border-radius:6px}
+.authorized .detail-head{background:#fff;box-shadow:var(--dc-shadow-sm);border-radius:12px 12px 0 0;border-bottom:0;padding-block:13px}
+.authorized .meta-strip{margin-top:0;border-radius:0 0 12px 12px;box-shadow:var(--dc-shadow-sm);padding:6px}
+.authorized .meta-strip>div{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;padding:4px 10px}
+.authorized .meta-strip b,.authorized .meta-strip span{font-size:13px;margin:0}
+.authorized .meta-strip{grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
+.authorized .detail-layout{gap:14px;margin-top:14px}
+.authorized .reference-preview{padding:3px 6px;font-size:12px}
 .authorized .reference-preview{white-space:nowrap}
 .preview-values .dc-table{min-width:0;table-layout:fixed;overflow-wrap:anywhere}
 .preview-values .dc-table :is(td,th){padding:10px}

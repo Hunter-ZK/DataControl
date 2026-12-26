@@ -5,25 +5,9 @@ from typing import Any
 
 from agent3.contracts.authz import AuthzContext
 from agent3.metadata.provider import MetadataProvider
+from agent3.semantic.filter_contract import FILTER_OPERATORS, valid_filter_value
 from agent3.semantic.models import Additivity, ComparisonKind, MetricKind, QueryIR
 from agent3.semantic.registry import SemanticRegistry
-
-_SUPPORTED_FILTERS = {
-    "eq",
-    "ne",
-    "gt",
-    "gte",
-    "lt",
-    "lte",
-    "in",
-    "not_in",
-    "between",
-    "contains",
-    "startswith",
-    "endswith",
-    "is_null",
-    "is_not_null",
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,7 +200,7 @@ class SemanticPlanValidator:
 
             for item in ir.filters:
                 op = item.op.strip().casefold()
-                if op not in _SUPPORTED_FILTERS:
+                if op not in FILTER_OPERATORS:
                     issues.append(
                         SemanticIssue(
                             "UNSUPPORTED_FILTER_OPERATOR",
@@ -232,22 +216,11 @@ class SemanticPlanValidator:
                             {"field": item.field},
                         )
                     )
-                if op in {"in", "not_in"} and (
-                    not isinstance(item.value, (list, tuple, set)) or not item.value
-                ):
+                if op in FILTER_OPERATORS and not valid_filter_value(item):
                     issues.append(
                         SemanticIssue(
                             "INVALID_FILTER_VALUE",
-                            f"筛选 {item.field} {item.op} 需要非空列表。",
-                        )
-                    )
-                if op == "between" and (
-                    not isinstance(item.value, (list, tuple)) or len(item.value) != 2
-                ):
-                    issues.append(
-                        SemanticIssue(
-                            "INVALID_FILTER_VALUE",
-                            f"筛选 {item.field} between 需要两个边界值。",
+                            f"筛选 {item.field} {item.op} 的值或边界不符合操作符要求。",
                         )
                     )
 

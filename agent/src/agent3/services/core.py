@@ -60,6 +60,7 @@ class Agent3Core:
                     "full_name": table.full_name,
                     "description": table.description,
                     "partition_fields": list(table.partition_fields),
+                    "partition_metadata_known": table.partition_metadata_known,
                     "row_count_estimate": table.row_count_estimate,
                     "warnings": list(scan_retrieved_evidence(table.description)),
                 }
@@ -108,6 +109,9 @@ class Agent3Core:
             "table": table.full_name,
             "description": table.description,
             "partition_fields": list(table.partition_fields),
+            "partition_metadata_known": table.partition_metadata_known,
+            "partition_filter_required": table.partition_filter_required,
+            "engine": table.engine,
             "columns": [asdict(column) for column in table.columns],
             "warnings": list(
                 scan_retrieved_evidence(

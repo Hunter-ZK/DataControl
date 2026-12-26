@@ -94,15 +94,15 @@
             <div class="group-items" :class="{ 'density-compact': compactResults }">
               <article v-for="item in group.items" :key="item.assetType+item.assetId"
                 class="result-asset" role="link" tabindex="0" @click="open(item)" @keydown.enter="open(item)">
-                <div class="asset-heading-block"><div class="asset-headline"><h4 v-html="safeMarkHtml(item.titleHighlight||item.title)"/>
+                <div class="asset-heading-block"><div class="asset-headline"><h4><SearchHighlight :text="item.title" :marked="item.titleHighlight"/></h4>
                   <span v-if="item.layerCode" class="layer-tag" :data-layer="item.layerCode">{{item.layerCode}}</span>
                   <span v-if="item.status" class="status-tag">{{statusText(item.status)}}</span>
                   <span v-if="mode==='smart' && item.matchReasons?.length" class="retrieval-tag">{{matchLabel(item.matchReasons)}}</span>
                 </div>
-                <code class="asset-tech" v-html="safeMarkHtml(item.technicalNameHighlight||item.technicalName)"/></div>
+                <code class="asset-tech"><SearchHighlight :text="item.technicalName" :marked="item.technicalNameHighlight"/></code></div>
                 <div class="asset-definition" v-if="!compactResults">
                   <span class="asset-definition-label">资产说明</span>
-                  <p v-html="safeMarkHtml(item.snippet||'打开资产详情查看业务定义与关联信息。')"/>
+                  <p><SearchHighlight :marked="item.snippet||'打开资产详情查看业务定义与关联信息。'"/></p>
                 </div>
                 <div class="asset-footer"><span v-if="item.catalogCode"><FolderTree :size="14"/>{{item.catalogCode}}</span>
                   <AssetQuickPreview :item="item" @open="open"/>
@@ -130,6 +130,7 @@ import { ArrowRight, Bookmark, BookmarkPlus, ChevronRight, Database, Filter, Fol
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useSavedSearchPresets, type SearchPreset } from '@/composables/useSavedSearchPresets'
 import AssetIcon from '@/components/AssetIcon.vue'
+import SearchHighlight from '@/components/SearchHighlight.vue'
 import AssetQuickPreview from '@/components/AssetQuickPreview.vue'
 import { buildCatalogTree, flattenCatalogs, type CatalogEntry, type CatalogNode } from '@/utils/catalogTree'
 import { activityApi, assetApi, type SearchItem, type SearchSuggestion } from '@/api/client'
@@ -232,8 +233,6 @@ const layerFacetItems = computed<FacetItem[]>(() => Object.entries(facets.value.
 const statusFacetItems = computed<FacetItem[]>(() => Object.entries(facets.value.statuses).sort((a,b)=>Number(b[1])-Number(a[1])).map(([key,count])=>({key,label:statusText(key),count:Number(count)})))
 function label(value: string) { return typeLabels[value] || value }
 function statusText(value?: string | null) { return value ? (statusLabels[value] || value) : '—' }
-function escapeHtml(value: string) { return value.replace(/[&<>"']/g, (ch) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'} as Record<string,string>)[ch]) }
-function safeMarkHtml(value: string) { return value.split(/(<\/?mark>)/gi).map(part => /^<\/?mark>$/i.test(part) ? part : escapeHtml(part)).join('') }
 
 async function runSearch(reset = false) {
   const value = q.value.trim()

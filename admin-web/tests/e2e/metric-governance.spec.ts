@@ -7,7 +7,7 @@ const result = {
 } as const
 const api = '/api/v1/admin/organization/metrics'
 
-async function setup(page:Page, role:'author'|'review'|'publish', status:Version['status'], userId={author:1,review:2,publish:3}[role]) {
+async function setup(page:Page, role:'author'|'review'|'publish', status:Version['status'], userId={author:1,review:2,publish:3}[role], override:Partial<Version>={}) {
   const details={tableName:'ads.loan',bizName:'贷款月报',columnName:'balance'}
   const item:Version={
     id:'m', departmentId:'d', versionId:'v', revision:4, version:1, authorId:1, reviewerId:status==='APPROVED'?2:null,
@@ -16,6 +16,7 @@ async function setup(page:Page, role:'author'|'review'|'publish', status:Version
     aggregation:'同一时点求和', filters:'仅贷款', sourceTitle:'贷款制度', sourceClause:'第一条', nullPolicy:'缺报须复核',
     results:[{...result, ...details, dimensions:[...result.dimensions], additiveDimensions:[...result.additiveDimensions]}],
   }
+  Object.assign(item,override)
   const writes:{method:string;path:string;body:{spec:Spec;action:Action;note:string}}[]=[]
   const queries:string[]=[]
   await page.route('**/api/v1/**', route=>{
@@ -25,6 +26,11 @@ async function setup(page:Page, role:'author'|'review'|'publish', status:Version
     if(path.endsWith('/knowledge/context'))return ok({userId,metricsEnabled:true,departments:[{id:'d',name:'合成部门',actions:[role]}]})
     if(path.endsWith('/knowledge/rules'))return ok([])
     if(method==='GET' && path.startsWith(api) && searchParams.get('departmentId')==='d'){
+      if(path===api && searchParams.has('beforeVersion')){
+        expect(searchParams.get('metricId')).toBe(item.id)
+        expect(searchParams.get('status')).toBe('PUBLISHED')
+        return ok([{...item,versionId:'previous',version:1,status:'PUBLISHED',results:item.results.map(r=>({...r,datasetId:'other-asset',columnId:'other-column'}))}])
+      }
       if(path===api)return ok([item])
       if(path===api+'/assets'){
         queries.push(searchParams.get('q')||'')
@@ -156,4 +162,14 @@ test('publisher releases and withdraws with an explicit reason',async({page})=>{
   await page.getByLabel('撤回原因').fill(note)
   await confirm('撤回')
   expect(writes.map(w=>w.body)).toEqual([{action:'publish',revision:4,note:''},{action:'withdraw',revision:5,note}])
+})
+
+test('filtered list cannot hide a later draft or a same-name source change',async({page})=>{
+  const {click,button}=await setup(page,'author','PUBLISHED',1,{version:2,isLatest:false})
+  await click('查看版本')
+  await expect(page.locator('.registry article')).toContainText('已有后续版本')
+  await expect(button('编制新版本')).toHaveCount(0)
+  const binding=page.locator('.registry article tr').filter({hasText:'结果绑定'})
+  await expect(binding).toContainText('other-asset')
+  await expect(binding).toContainText('other-column')
 })

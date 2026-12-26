@@ -218,12 +218,20 @@ class ContextService:
 
         table_payload = []
         for name, table in tables.items():
+            required[name].update(key.casefold() for key in table.partition_fields)
+            if not table.partition_metadata_known and "partition_metadata_unknown" not in warnings:
+                warnings.append("partition_metadata_unknown")
+            if table.partition_filter_required and (not table.partition_metadata_known or not table.partition_fields):
+                gap("PARTITION_METADATA_UNKNOWN", name, "要求分区过滤但缺少完整分区定义。")
             fields = select_columns(table, question, required[name])
             if not required[name].issubset({x.name.casefold() for x in fields}):
                 gap("FIELD_BUDGET_OR_MISSING", name, "必要字段缺失或超过上下文预算，请核验。")
             table_payload.append({"assetId": table.asset_id, "tableName": name,
                 "title": text(table.aliases[0] if table.aliases else name), "description": text(table.description),
                 "grain": text(table.grain) if table.grain else None, "status": table.status,
+                "engine": text(table.engine) if table.engine else None,
+                "partitionFields": list(table.partition_fields) if table.partition_metadata_known else None,
+                "partitionFilterRequired": table.partition_filter_required,
                 "roles": sorted(roles[name]), "columnCount": len(table.columns),
                 "columnsTruncated": len(fields) < len(table.columns),
                 "columns": [{"name": x.name, "dataType": x.data_type, "cnName": text(x.cn_name),

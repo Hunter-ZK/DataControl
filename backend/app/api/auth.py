@@ -127,26 +127,52 @@ def _login(body, request, response, db, *, audience):
         if (not login_throttle.admit(source, shared_exit=shared_exit)
                 or not shared_login_limit.admit(db, source, body.username, shared_exit=shared_exit)):
             raise HTTPException(429, "Too many login attempts", headers={"Retry-After": "60"})
-    user = db.execute(select(User).where(User.username == body.username)).scalar_one_or_none()
-    valid = verify_password(body.password, (user.password_hash if user and user.password_hash else _DUMMY_HASH))
-    if user is None or user.status != "ENABLED" or not user.password_hash or not valid:
-        raise HTTPException(status_code=401, detail="Invalid username or password")
-    if access_policy.ENV == "staging" and user.role != "SCOPED" and not (
-            audience == "admin" and user.role == "ADMIN"):
+    # Admission has committed separately. Copy only scalar values from this
+    # read, then return its connection before verification or a legacy rehash.
+    observed = db.execute(
+        select(User.id, User.password_hash, User.status, User.role, Membership.tenant_id,
+               Membership.must_change_password).outerjoin(Membership, Membership.user_id == User.id)
+        .where(User.username == body.username)
+    ).one_or_none()
+    grants = (set(scoped_permissions.grants(db, observed.id))
+              if observed and observed.role == "SCOPED" else None)
+    db.rollback()
+
+    encoded = observed.password_hash if observed else None
+    valid = verify_password(body.password, encoded or _DUMMY_HASH)
+    if not valid or not encoded or observed.status != "ENABLED":
+        raise HTTPException(401, "Invalid username or password")
+    if access_policy.ENV == "staging" and observed.role != "SCOPED" and not (
+            audience == "admin" and observed.role == "ADMIN"):
         raise HTTPException(403, "Organization access required")
-    if user.role == "SCOPED" and not scoped_permissions.active_membership(db, user.id):
-        raise HTTPException(403, "Organization access denied")
-    if audience == "admin" and not _admin_allowed(db, user):
-        raise HTTPException(403, "Management access denied")
-    # Lock the observed account credential in the same transaction as session creation.
-    # A concurrent password reset or disable cannot mint a new session from the old password.
-    observed = user.password_hash
-    upgraded = hash_password(body.password) if password_needs_upgrade(observed) else observed
-    if db.execute(update(User).where(User.id == user.id, User.password_hash == observed,
-                  User.status == "ENABLED", User.role == user.role).values(password_hash=upgraded)
-                  .execution_options(synchronize_session=False)).rowcount != 1:
+    upgraded = hash_password(body.password) if password_needs_upgrade(encoded) else encoded
+
+    # Match organization writers' tenant-before-user lock order. PostgreSQL
+    # allows other logins through a shared lock. SQLite serializes on UPDATE.
+    if observed.role == "SCOPED" and db.get_bind().dialect.name == "postgresql":
+        db.scalar(select(Tenant.id).where(Tenant.id == observed.tenant_id).with_for_update(read=True))
+    changed = db.execute(
+        update(User).where(User.id == observed.id, User.username == body.username,
+                           User.status == "ENABLED", User.password_hash == encoded,
+                           User.role == observed.role).values(password_hash=upgraded)
+        .execution_options(synchronize_session=False)
+    )
+    if changed.rowcount != 1:
         db.rollback()
         raise HTTPException(401, "Invalid username or password")
+
+    user = db.get(User, observed.id, populate_existing=True)
+    if user.role == "SCOPED":
+        member = scoped_permissions.active_membership(db, user.id)
+        if (not member or member.tenant_id != observed.tenant_id
+                or member.must_change_password != observed.must_change_password
+                or set(scoped_permissions.grants(db, user.id)) != grants):
+            db.rollback()
+            raise HTTPException(403, "Organization access denied")
+    if audience == "admin" and not _admin_allowed(db, user):
+        db.rollback()
+        raise HTTPException(403, "Management access denied")
+    identity = _identity(db, user)
     token = auth_sessions.issue(db, user, audience=audience)
     if body.transport == "cookie":
         response.set_cookie(browser_security.ADMIN_COOKIE if audience == "admin" else browser_security.COOKIE, token, httponly=True, samesite="strict",
@@ -155,7 +181,7 @@ def _login(body, request, response, db, *, audience):
         "code": "OK",
         "data": {
             **({"accessToken": token, "tokenType": "bearer"} if body.transport == "bearer" else {"tokenType": "cookie"}),
-            "user": _identity(db, user),
+            "user": identity,
         },
     }
 

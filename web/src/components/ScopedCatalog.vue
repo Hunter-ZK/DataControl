@@ -20,9 +20,9 @@
           :dataset-id="detail.assetId" :period="context?.period" @open="target=>emit('navigate','metrics',target)"/>
       </section>
     </template>
-    <template #relations="{openField,focusField,clearFocus}">
+    <template #relations="{openField,focusField,setFocus}">
       <ScopedRelations v-if="sectionState.lineage!=='idle'" ref="relationsPanel" :row="detail" :edges="lineage" :pages="lineagePages" :status="sectionState.lineage" @retry="loadSection('lineage')"
-        :more="more.lineage!==null" :focus-field="focusField" @clear-focus="clearFocus()"
+        :more="more.lineage!==null" :focus-field="focusField" @update:focus-field="setFocus"
         @more="loadSection('lineage',true)" @open="(id,field)=>id===activeId && field ? openField(field) : openAsset(id,true,true,field)"/>
     </template>
     <template #rules>
@@ -41,14 +41,13 @@
     </template>
   </DatasetDetailView>
   <div v-else-if="full && opening" class="dc-empty" role="status">正在读取资产详情…</div>
-  <div v-else class="dc-page catalog-atlas" :class="{'atlas-search':searchView,'inspecting': !!activeId}">
+  <div v-else class="dc-page catalog-atlas" :class="{'atlas-search':searchView,'inspecting': searchView && !!activeId}">
     <div class="dc-container">
       <header class="dc-page-head">
         <div>
-          <span class="dc-eyebrow">{{searchView ? 'UNIFIED ASSET SEARCH' : 'DATA ASSET DIRECTORY'}}</span>
           <h1 v-if="searchView" class="dc-title">资产检索</h1>
-          <h1 v-else class="dc-title" aria-label="部门授权数据资产">资产目录<span class="heading-accent"> / Explore</span></h1>
-          <p class="dc-subtitle">{{searchView ? '按业务名称、表名或字段定位数据集，查看字段定义和关联报表。' : '沿业务主题浏览数据集，按数仓分层定位来源与加工结果。'}}</p>
+          <h1 v-else class="dc-title" aria-label="部门授权数据资产">资产目录</h1>
+          <p v-if="current?.description" class="dc-subtitle">{{current.description}}</p>
         </div>
         <button class="explore-link" @click="switchView">
           <component :is="searchView ? FolderTree : Search" :size="18"/>
@@ -70,15 +69,6 @@
           </div>
           <button @click="emit('navigate','reports',{q:q.trim()})"><Files :size="16"/>查报送口径<ArrowRight :size="16"/></button>
         </div>
-      </section>
-      <section v-else class="catalog-banner">
-        <div class="banner-mark"><FolderTree :size="30"/></div>
-        <div>
-          <span>BUSINESS DATA CATALOG</span>
-          <h2>{{selectedName || '按业务主题发现数据'}}</h2>
-          <p>{{current?.description || '查看字段定义、上下游血缘与已发布的业务规则。'}}</p>
-        </div>
-        <div class="banner-metrics" v-if="catalogs.length"><strong>{{catalogs.length}}</strong><span>业务目录</span></div>
       </section>
       <div v-if="error" class="warning dc-card" role="alert">
         {{error}} <button type="button" @click="restart">重新加载</button>
@@ -113,21 +103,6 @@
             <span>{{selectedName || (searchView ? '搜索结果' : '全部资产')}}</span>
             <button v-if="catalog || layer || applied" class="reset" @click="clearFilters"><RotateCcw :size="13"/>重置筛选</button>
           </div>
-          <section v-if="!searchView && !catalog && !applied && !layer && catalogs.length" class="directory-section">
-            <div class="section-bar"><h3>业务主题</h3>
-              <button v-if="catalogs.length>3" :aria-expanded="expanded" @click="expanded=!expanded">
-                {{expanded ? '收起' : '全部 '+catalogs.length+' 个目录'}} <ChevronDown :size="15"/>
-              </button>
-            </div>
-            <div class="folder-grid">
-              <button v-for="node in (expanded ? catalogs : catalogs.slice(0,3))" :key="node.code"
-                class="folder-card" @click="chooseCatalog(node.code)">
-                <span class="folder-icon"><FolderClosed :size="24"/></span>
-                <span class="folder-copy"><b :title="node.name">{{node.name}}</b><small>{{node.total}} 张表</small></span>
-                <ChevronRight :size="18"/>
-              </button>
-            </div>
-          </section>
           <section ref="resultsPanel" class="dc-card datasets-section" tabindex="-1" aria-label="授权检索结果">
             <div class="datasets-header">
               <div><span class="dc-eyebrow">{{searchView?'SEARCH RESULTS':'DATASETS'}}</span>
@@ -178,7 +153,29 @@
                   <Columns3 :size="13"/><code>{{field.columnName}}</code><span v-if="field.cnName">{{field.cnName}}</span>
                 </button>
               </div>
-              <button class="quick-look" :aria-label="'速览 '+(row.bizName || row.tableName)" @click="openAsset(row.assetId,true,false)">速览</button>
+              <button class="quick-look" :aria-expanded="row.assetId===activeId" :aria-label="'速览 '+(row.bizName || row.tableName)" @click="openAsset(row.assetId,true,false)">{{row.assetId===activeId?'刷新速览':'速览 ＋'}}</button>
+              <section v-if="!searchView && row.assetId===activeId" class="peek" aria-label="资产速览" @keydown.esc="backToResults">
+                <p v-if="opening" role="status">正在核对资产权限…</p>
+                <template v-else-if="detail">
+                  <p>{{detail.bizDefinition || detail.description || '尚未登记业务定义'}}</p>
+                  <div class="peek-tools">
+                    <span>{{detail.columns.length}} 个字段</span>
+                    <span v-if="detail.grain">{{detail.grain}}</span>
+                    <button class="open-full" @click="openAsset(row.assetId,true,true,undefined,'relations')">查看血缘</button>
+                    <button class="open-full" @click="openAsset(row.assetId)">打开完整详情 ↗</button>
+                    <button class="open-full" @click="backToResults">收起</button>
+                  </div>
+                  <div v-if="published.length" class="peek-rules">
+                    <details v-for="rule in published" :key="rule.code"><summary>{{rule.name}} · v{{rule.version}}</summary><p>{{rule.content}}</p></details>
+                  </div>
+                  <div v-if="sectionState.rules==='error'">规则加载失败 <button class="open-full" @click="loadSection('rules')">重试业务规则</button></div>
+                  <div v-if="sectionState.lineage==='error'">关联表加载失败 <button class="open-full" @click="loadSection('lineage')">重试关联表</button></div>
+                  <div v-else-if="sectionState.lineage==='ready'">
+                    {{lineage.length?'已载入 '+lineage.length+' 条直接关联':'暂无可见直接关联'}}
+                    <span v-if="more.lineage!==null || more.rules!==null"> · 打开完整详情查看更多</span>
+                  </div>
+                </template>
+              </section>
               </div>
             </div>
             <footer v-if="rows.length" class="pager">
@@ -194,7 +191,7 @@
         </div>
       </div>
     </div>
-    <aside v-if="activeId" class="inspector" ref="inspector" aria-label="数据集详情" @keydown.esc="backToResults">
+    <aside v-if="searchView && activeId" class="inspector" ref="inspector" aria-label="数据集详情" @keydown.esc="backToResults">
       <div class="inspector-head">
         <button class="return" @click="backToResults"><ArrowLeft :size="16"/>返回检索结果</button>
         <button class="open-full" @click="openAsset(activeId)">打开完整详情 ↗</button>
@@ -304,7 +301,7 @@ const backLabel=computed(()=>({profile:'返回个人中心',home:'返回首页',
 const searchView = computed(()=>props.mode==='search')
 const catalogs = ref<Catalog[]>([]), layers = ref<Layer[]>([])
 const catalog = ref(''), layer = ref(''), treeKeyword = ref('')
-const mobileOpen = ref(false), expanded = ref(false), compact = ref(false)
+const mobileOpen = ref(false), compact = ref(false)
 const loadingCatalogs=ref(false), catalogError=ref(false)
 const catalogMap = computed(()=>new Map(catalogs.value.map(c=>[c.code,c])))
 const current = computed(()=>catalogMap.value.get(catalog.value))
@@ -476,8 +473,9 @@ function focusResults(){
   resultsPanel.value?.scrollIntoView({block:'start'})
 }
 function backToResults(){
+  const target=resultsPanel.value?.querySelector<HTMLElement>('.quick-look[aria-expanded=true]')
   clearDetail()
-  void nextTick(focusResults)
+  void nextTick(()=>target ? target.focus() : focusResults())
 }
 
 // Ordinary table and field reads do not need the neighbours' column inventory.
@@ -512,12 +510,12 @@ async function loadSection(section:Section,append=false){
   }
 }
 
-async function openAsset(asset:string,notify=true,complete=true,field?:string){
+async function openAsset(asset:string,notify=true,complete=true,field?:string,detailTab?:string){
   if(asset && notify && complete){
     if(!full.value)emit('remember',{q:applied.value,catalog:catalog.value,listLayer:layer.value,
       listCompact:compact.value,listOffset:offset.value,listFocus:asset})
     const {asOf,period,originItemId,originVersionId,datasetId}=props.context||{}
-    emit('navigate',props.mode,{assetId:asset,fieldId:field,asOf,period,originItemId,originVersionId,datasetId})
+    emit('navigate',props.mode,{assetId:asset,fieldId:field,detailTab,asOf,period,originItemId,originVersionId,datasetId})
     return
   }
   clearDetail()
@@ -533,7 +531,7 @@ async function openAsset(asset:string,notify=true,complete=true,field?:string){
     if(id!==detailVersion)return
     detail.value=row
     opening.value=false
-    if(!complete || (!field && props.context?.detailTab==='relations'))void loadSection('lineage')
+    if(!complete || props.context?.detailTab==='relations')void loadSection('lineage')
     if(!props.context?.asOf)void loadSection('rules')
     await nextTick()
     if(id===detailVersion){
@@ -558,7 +556,7 @@ function restart(){
   layer.value=props.context?.listLayer||''
   compact.value=props.context?.listCompact||false
   treeKeyword.value=''
-  expanded.value=mobileOpen.value=false
+  mobileOpen.value=false
   if(props.initialAsset){
     void openAsset(props.initialAsset,false,true,props.context?.fieldId)
     return
@@ -578,18 +576,9 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
 /* Atlas asset directory and search surfaces, with scoped data only. */
 
 .catalog-atlas{min-height:100%}
-.heading-accent{font-size:14px;color:#89a4cf;vertical-align:middle;letter-spacing:.05em;margin-left:8px}
 .explore-link{display:flex;align-items:center;gap:8px;background:#fff;padding:11px 15px;border:1px solid #c8dcf8;border-radius:10px;color:#285eb9;font-size:14px;font-weight:690;box-shadow:var(--dc-shadow-sm)}
 .explore-link:hover{background:#eff6ff}
-.catalog-banner{display:flex;align-items:center;gap:21px;position:relative;overflow:hidden;padding:22px 27px;margin-bottom:20px;border-radius:16px;background:linear-gradient(108deg,#17427e,#317be4);color:#fff;box-shadow:0 13px 31px rgba(33,91,166,.16)}
-.catalog-banner:after{content:'';position:absolute;width:340px;height:220px;right:45px;top:-60px;background:radial-gradient(circle,rgba(147,207,255,.28),transparent 72%);pointer-events:none}
-.banner-mark{display:grid;place-items:center;width:60px;height:60px;flex:none;border:1px solid #86b7ef;border-radius:16px;background:rgba(255,255,255,.15)}
-.catalog-banner span{font-size:12px;color:#c0e2ff;letter-spacing:.09em;font-weight:720}
-.catalog-banner h2{margin:3px 0 4px;font-size:21px;color:white}
-.catalog-banner p{margin:0;color:#e0eeff;font-size:13px}
-.banner-metrics{margin-left:auto;display:grid;justify-items:center;gap:2px;min-width:108px;z-index:1}
-.banner-metrics strong{font-size:31px}
-.catalog-workspace{display:grid;grid-template-columns:290px minmax(0,1fr);align-items:start;gap:18px}
+.catalog-workspace{display:grid;grid-template-columns:242px minmax(0,1fr);align-items:start;gap:18px}
 .tree-pane{position:sticky;top:80px;padding:17px 15px 19px;min-height:380px;background:linear-gradient(160deg,#fff,#fafcff)}
 .pane-title{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:3px 5px 15px;color:#1c3963}
 .pane-title>div{display:flex;align-items:center;gap:10px}.pane-title b{font-size:16px}
@@ -833,10 +822,10 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
   .pager>div{gap:4px}
 }
 .dataset-entry{position:relative}
-.dataset-entry .dataset-row{padding-right:74px}
+.dataset-entry .dataset-row{padding-right:90px}
 .cards .dataset-entry+.dataset-entry{margin-top:11px}
 .quick-look,.open-full{color:var(--dc-primary-strong);border:0;background:none;font-size:13px;font-weight:650}
-.quick-look{position:absolute;right:15px;top:50%;transform:translateY(-50%);padding:5px}
+.quick-look{position:absolute;right:14px;top:15px;padding:5px}
 .quick-look:hover{background:var(--dc-primary-soft);border-radius:6px}
 .source-context{margin:0 0 14px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;font-size:14px;color:var(--dc-text-2)}
 .impact-box{padding:18px}.impact-box h3,.published h3{font-size:16px;color:#274a7b;margin:6px 0 12px}
@@ -845,4 +834,23 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
 .published{margin:16px 0 4px;padding-top:14px;border-top:1px solid var(--dc-border)}
 .published summary{cursor:pointer;color:var(--dc-primary-strong);font-size:14px}
 .published p{white-space:pre-wrap;overflow-wrap:anywhere}
+
+.peek{background:#f5f9ff;color:#385572;padding:14px 22px;border-block:1px solid var(--dc-border);font-size:13px;overflow-wrap:anywhere}
+.peek p{margin:0 0 10px;font-size:14px}
+.peek-tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:8px}
+.peek-tools button:first-of-type{margin-left:auto}
+.peek button,.peek summary{cursor:pointer}
+.peek-rules{padding-block:5px}
+.catalog-atlas .dataset-row:not(.selected,:hover){background:white}
+.catalog-atlas .dataset-row.selected{box-shadow:inset 3px 0 var(--dc-primary);background:var(--dc-primary-soft)}
+.catalog-atlas .dataset-table{max-height:max(390px,calc(100dvh - 360px))}
+.datasets-header .dc-eyebrow{display:none}
+.catalog-atlas .dataset-entry .quick-look{font-size:13px}
+@media(min-width:1000px){
+  .catalog-atlas:not(.atlas-search) .dataset-entry{display:grid;grid-template-columns:minmax(0,1fr) minmax(175px,39%) 90px;border-bottom:1px solid var(--dc-border)}
+  .catalog-atlas:not(.atlas-search) .dataset-row{padding:11px 16px;min-height:74px;grid-column:1/3;border:0}
+  .catalog-atlas:not(.atlas-search) .dataset-row:has(+.matches){grid-column:1}
+  .catalog-atlas:not(.atlas-search) .matches{grid-column:2;padding:6px;align-self:center}
+  .peek{grid-column:1/-1}
+}
 </style>

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from sqlglot import exp, parse, parse_one
-from sqlglot.errors import ParseError
+from sqlglot.errors import SqlglotError
 
 from agent3.sql.analysis.models import SQLAnalysis, SQLColumnRef
 
@@ -89,9 +89,9 @@ class SQLAnalyzer:
             raise SQLAnalysisError("SQL cannot be empty")
         try:
             statements = tuple(parse(normalized, read=_dialect(dialect)))
-        except ParseError as exc:
+        except (SqlglotError, ValueError, RecursionError) as exc:
             raise SQLAnalysisError(str(exc)) from exc
-        if not statements:
+        if not statements or any(node is None for node in statements):
             raise SQLAnalysisError("SQL cannot be empty")
         return statements
 
@@ -101,5 +101,5 @@ class SQLAnalyzer:
             raise SQLAnalysisError("SQL cannot be empty")
         try:
             return parse_one(normalized, read=_dialect(dialect))
-        except ParseError as exc:
+        except (SqlglotError, ValueError, RecursionError) as exc:
             raise SQLAnalysisError(str(exc)) from exc

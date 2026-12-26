@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 
 from sqlglot import exp
 
 from agent3.contracts.authz import AuthzContext
-from agent3.metadata.models import TableMetadata
 from agent3.metadata.provider import MetadataProvider
+from agent3.semantic.compiler import SemanticCompileError, _filter_sql
 from agent3.semantic.models import Additivity, MandatoryFilter
 from agent3.semantic.registry import SemanticRegistry
 from agent3.sql.analysis.analyzer import SQLAnalysisError, SQLAnalyzer
+from agent3.sql.validation.scopes import guaranteed, validate_sources
 from agent3.sql.validation.models import (
     IssueAction,
     SQLOperation,
@@ -19,13 +19,6 @@ from agent3.sql.validation.models import (
     ValidationIssue,
     ValidationResult,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class _ResolvedTable:
-    full_name: str
-    metadata: TableMetadata
-    aliases: tuple[str, ...]
 
 
 _QUERY_KEYS = {"select", "union", "except", "intersect"}
@@ -163,40 +156,7 @@ class SQLValidator:
                 )
             )
 
-        cte_outputs = self._cte_outputs(tree)
-        target_table = self._target_table_name(tree)
-        resolved_tables = self._resolve_tables(
-            authz,
-            tree,
-            analysis.tables,
-            operation=operation,
-            target_table=target_table,
-            cte_outputs=cte_outputs,
-            issues=issues,
-        )
-        self._validate_columns(tree, analysis.columns, resolved_tables, cte_outputs, issues)
-
-        where_node = tree.find(exp.Where)
-        where_columns = (
-            {column.name.casefold() for column in where_node.find_all(exp.Column)}
-            if where_node
-            else set()
-        )
-        for table in resolved_tables:
-            if table.metadata.partition_fields and not any(
-                partition.casefold() in where_columns
-                for partition in table.metadata.partition_fields
-            ):
-                issues.append(
-                    ValidationIssue(
-                        "NO_PARTITION_FILTER",
-                        Severity.WARNING,
-                        f"{table.metadata.full_name} 未命中分区字段 {', '.join(table.metadata.partition_fields)}",
-                        "增加明确分区过滤，避免无界扫描",
-                        {"table": table.metadata.full_name},
-                        IssueAction.ADVISORY,
-                    )
-                )
+        issues.extend(validate_sources(self._metadata, authz, tree, dialect))
 
         if metric_id:
             issues.extend(self._validate_metric(authz, tree, metric_id))
@@ -240,173 +200,6 @@ class SQLValidator:
     def _table_name(table: exp.Table) -> str:
         parts = [part for part in (table.catalog, table.db, table.name) if part]
         return ".".join(parts)
-
-    @classmethod
-    def _table_from_expression(cls, node: exp.Expression | None) -> str | None:
-        if isinstance(node, exp.Table):
-            return cls._table_name(node)
-        if isinstance(node, exp.Schema) and isinstance(node.this, exp.Table):
-            return cls._table_name(node.this)
-        return None
-
-    @classmethod
-    def _target_table_name(cls, tree: exp.Expression) -> str | None:
-        if isinstance(
-            tree,
-            (
-                exp.Insert,
-                exp.Update,
-                exp.Delete,
-                exp.Merge,
-                exp.Create,
-                exp.Alter,
-                exp.Drop,
-            ),
-        ):
-            return cls._table_from_expression(tree.this)
-        return None
-
-    @staticmethod
-    def _cte_outputs(tree: exp.Expression) -> dict[str, set[str]]:
-        outputs: dict[str, set[str]] = {}
-        for cte in tree.find_all(exp.CTE):
-            alias = cte.alias_or_name
-            if not alias:
-                continue
-            columns: set[str] = set()
-            query = cte.this
-            selections = getattr(query, "selects", None)
-            if selections:
-                for selection in selections:
-                    name = selection.alias_or_name
-                    if name and name != "*":
-                        columns.add(name.casefold())
-            outputs[alias.casefold()] = columns
-        return outputs
-
-    def _resolve_tables(
-        self,
-        authz: AuthzContext,
-        tree: exp.Expression,
-        table_names: tuple[str, ...],
-        *,
-        operation: SQLOperation,
-        target_table: str | None,
-        cte_outputs: dict[str, set[str]],
-        issues: list[ValidationIssue],
-    ) -> list[_ResolvedTable]:
-        aliases_by_full_name: dict[str, set[str]] = {}
-        for table in tree.find_all(exp.Table):
-            full_name = self._table_name(table)
-            if not full_name:
-                continue
-            aliases = aliases_by_full_name.setdefault(full_name.casefold(), set())
-            aliases.add(table.name.casefold())
-            if table.alias:
-                aliases.add(table.alias.casefold())
-
-        resolved: list[_ResolvedTable] = []
-        target_key = target_table.casefold() if target_table else None
-        for table_name in table_names:
-            table_key = table_name.casefold()
-            base_name = table_name.rsplit(".", 1)[-1].casefold()
-            if "." not in table_name and base_name in cte_outputs:
-                continue
-
-            # CREATE introduces a new target by definition. Validate its source
-            # tables, but do not require the target to already exist in metadata.
-            if operation is SQLOperation.DDL and tree.key.casefold() == "create" and table_key == target_key:
-                continue
-
-            table = self._metadata.get_table(authz, table_name)
-            if table is None:
-                issues.append(
-                    ValidationIssue(
-                        "UNKNOWN_TABLE",
-                        Severity.ERROR,
-                        f"表不存在或元数据不可见: {table_name}",
-                        "先调用 search_tables/get_schema 选择已授权表；CREATE 的新目标表除外。",
-                        {"table": table_name},
-                        IssueAction.BLOCK,
-                    )
-                )
-                continue
-
-            aliases = aliases_by_full_name.get(table_key, {base_name})
-            resolved.append(
-                _ResolvedTable(
-                    full_name=table_name,
-                    metadata=table,
-                    aliases=tuple(sorted(aliases)),
-                )
-            )
-        return resolved
-
-    @staticmethod
-    def _validate_columns(
-        tree: exp.Expression,
-        columns: tuple,
-        resolved_tables: list[_ResolvedTable],
-        cte_outputs: dict[str, set[str]],
-        issues: list[ValidationIssue],
-    ) -> None:
-        del tree  # kept in the signature for the next scope-aware adapter step
-
-        alias_map: dict[str, TableMetadata] = {}
-        for resolved in resolved_tables:
-            for alias in resolved.aliases:
-                alias_map[alias.casefold()] = resolved.metadata
-
-        for ref in columns:
-            if ref.name == "*":
-                continue
-            name = ref.name.casefold()
-            qualifier = ref.table.casefold() if ref.table else None
-
-            if qualifier and qualifier in cte_outputs:
-                known_outputs = cte_outputs[qualifier]
-                if known_outputs and name not in known_outputs:
-                    issues.append(
-                        ValidationIssue(
-                            "UNKNOWN_CTE_COLUMN",
-                            Severity.ERROR,
-                            f"CTE {ref.table} 未输出字段 {ref.name}",
-                            "检查 CTE SELECT 输出字段或别名",
-                            {"cte": ref.table, "column": ref.name},
-                            IssueAction.BLOCK,
-                        )
-                    )
-                continue
-
-            if qualifier and qualifier in alias_map:
-                if alias_map[qualifier].column(ref.name) is None:
-                    issues.append(
-                        ValidationIssue(
-                            "UNKNOWN_COLUMN",
-                            Severity.ERROR,
-                            f"字段不存在: {ref.table}.{ref.name}",
-                            "调用 get_schema 获取真实字段",
-                            {"table_alias": ref.table, "column": ref.name},
-                            IssueAction.BLOCK,
-                        )
-                    )
-                continue
-
-            if any(table.metadata.column(ref.name) is not None for table in resolved_tables):
-                continue
-            if any(not outputs or name in outputs for outputs in cte_outputs.values()):
-                continue
-
-            issues.append(
-                ValidationIssue(
-                    "UNKNOWN_COLUMN",
-                    Severity.ERROR,
-                    f"字段不存在: {ref.name}",
-                    "调用 get_schema 获取真实字段",
-                    {"column": ref.name},
-                    IssueAction.BLOCK,
-                )
-            )
 
     def _validate_metric(
         self,
@@ -499,34 +292,26 @@ class SQLValidator:
     def _has_filter(where: exp.Where | None, required: MandatoryFilter) -> bool:
         if where is None:
             return False
-        classes = {
-            "eq": exp.EQ,
-            "ne": exp.NEQ,
-            "gt": exp.GT,
-            "gte": exp.GTE,
-            "lt": exp.LT,
-            "lte": exp.LTE,
-        }
-        target = classes.get(required.op)
-        if target is None:
+        # Compile the governed predicate once and compare its parsed structure.
+        # This shares every operator (including NOT, ESCAPE and typed values)
+        # without accepting unrelated literals or predicates in a subquery.
+        try:
+            expected = SQLAnalyzer().parse("SELECT 1 WHERE " + _filter_sql(required)).args["where"].this
+        except (SQLAnalysisError, SemanticCompileError):
             return False
-        def guaranteed(node: exp.Expression) -> bool:
-            if isinstance(node, exp.Paren):
-                return guaranteed(node.this)
-            if isinstance(node, exp.And):
-                return guaranteed(node.this) or guaranteed(node.expression)
-            if isinstance(node, exp.Or):
-                return guaranteed(node.this) and guaranteed(node.expression)
-            # A comparison in a subquery, NOT or unrelated expression does not
-            # prove that the outer result rows satisfy the governed predicate.
-            if not isinstance(node, target):
+
+        def matches(node: exp.Expression) -> bool:
+            if type(node) is not type(expected):
                 return False
-            left, right = node.this, node.expression
-            return (isinstance(left, exp.Column)
-                    and left.name.casefold() == required.field.casefold()
-                    and isinstance(right, exp.Literal)
-                    and str(right.this) == str(required.value))
-        return guaranteed(where.this)
+            candidate = node.copy()
+            columns = list(candidate.find_all(exp.Column))
+            if len(columns) != 1 or columns[0].name.casefold() != required.field.casefold():
+                return False
+            # The source is checked separately by the single-table metric gate.
+            columns[0].replace(exp.column(required.field))
+            return candidate == expected
+
+        return guaranteed(where.this, matches)
 
     @classmethod
     def _has_single_period(cls, where: exp.Where | None, field: str) -> bool:

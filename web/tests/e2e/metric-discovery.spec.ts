@@ -24,7 +24,7 @@ const prior = {...active, version:1, versionId:'v1', effectiveFrom:'2026-01-01',
 const action=(page:Page,name:string)=>page.getByRole('button',{name,exact:true})
 const open=(page:Page)=>action(page,'查看指标 各项贷款余额 LOAN_BALANCE')
 
-async function setup(page:Page) {
+async function setup(page:Page,home=false) {
   const state={visits:[] as unknown[], queries:[] as URLSearchParams[], discovery:[] as URLSearchParams[],
     assessments:[] as ReuseRequest[], denied:false, historyDenied:false, replaced:false, offline:false}
   await page.route('**/health',r=>r.fulfill({json:{status:'ok'}}))
@@ -34,6 +34,7 @@ async function setup(page:Page) {
     if(path.endsWith('/auth/me'))return ok({id:27,role:'SCOPED',scopedPilot:true,metricsEnabled:true})
     if(path.endsWith('/guidance/status'))return ok({available:false,work:false})
     if(path.endsWith('/permissions'))return ok({tenantId:'a',grants:[]})
+    if(path.endsWith('/catalogs'))return ok([{code:'credit',name:'信贷业务',total:1}],{datasets:1,fields:4,layers:[]})
     if(path.endsWith('/metrics')){
       state.queries.push(p)
       const rows = p.get('hasResult')==='no' ? [] :
@@ -61,10 +62,23 @@ async function setup(page:Page) {
     }
     return ok([])
   })
-  await page.goto('/scoped/metrics')
-  await expect(open(page)).toBeVisible()
+  await page.goto(home?'/scoped':'/scoped/metrics')
+  if(home)await expect(page.getByRole('region',{name:'常用指标'})).toBeVisible()
+  else await expect(open(page)).toBeVisible()
   return state
 }
+
+test('首页指标库快捷入口沿用首页统计日，目录名称作为搜索建议展示',async({page})=>{
+  await page.clock.setFixedTime(new Date('2026-10-15T12:00:00Z'))
+  const state=await setup(page,true)
+  const period=state.discovery[0].get('period')!
+  await expect(page.locator('.hero-links .hot')).toContainText('试试搜索')
+  await expect(page.locator('.hero-links .hot')).toContainText('信贷业务')
+  await page.getByRole('region',{name:'核心功能'}).getByRole('button',{name:/指标库/}).click()
+  await expect(open(page)).toBeVisible()
+  await expect(page.getByLabel('统计日期')).toHaveValue(period)
+  expect(state.queries.at(-1)?.get('period')).toBe(period)
+})
 
 test('体系与主题分层筛选，跨字段搜索及粒度筛选在返回详情后恢复',async({page})=>{
   const state=await setup(page)

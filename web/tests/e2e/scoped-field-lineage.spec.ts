@@ -27,14 +27,14 @@ const upstream=[
 ]
 const downstream={source:end(here,'balance'),target:end(destination,'sum'),evidence:'CONFIRMED',relationType:'DERIVED'}
 
-async function start(page:Page,mode:'complete'|'pages'|'none',entry:'tab'|'table'|'field'='tab'){
+async function start(page:Page,mode:'complete'|'pages'|'none',entry:'tab'|'table'|'field'|'column'='tab'){
   const requests:string[]=[]
   await page.route('**/health', route=>route.fulfill({json:{status:'ok'}}))
   await page.route('**/api/v1/**',route=>{
     const url=new URL(route.request().url())
     const path=url.pathname.slice('/api/v1'.length)
     const ok=(data:unknown,meta={})=>route.fulfill({json:{code:'OK',data,...meta}})
-    if(path==='/auth/me')return ok({role:'SCOPED',mustChangePassword:false,scopedPilot:true})
+    if(path==='/auth/me')return ok({id:27,role:'SCOPED',mustChangePassword:false,scopedPilot:true})
     if(path==='/scoped/permissions')return ok({tenantId:'t',grants:[{departmentId:'d',permission:'asset:read',implemented:true}]})
     if(path==='/scoped/guidance/status')return ok({available:false,work:false})
     if(path==='/scoped/catalogs')return ok([],{datasets:1,fields:4,layers:[]})
@@ -56,7 +56,10 @@ async function start(page:Page,mode:'complete'|'pages'|'none',entry:'tab'|'table
   })
   await page.goto('/scoped/assets')
   await page.getByText(here.bizName,{exact:true}).click()
-  if(entry==='field'){
+  if(entry==='column'){
+    await page.getByRole('tab',{name:'字段信息'}).click()
+    await page.getByRole('button',{name:'追踪血缘 amount',exact:true}).click()
+  }else if(entry==='field'){
     await page.getByRole('tab',{name:'字段信息'}).click()
     await page.getByRole('button',{name:'amount',exact:true}).click()
     await page.locator('.field-profile').getByRole('button',{name:'更多资产操作'}).click()
@@ -75,6 +78,32 @@ test('a table action can open the workspace before the lineage tab has been load
   const dialog=page.getByRole('dialog',{name:'关系与血缘工作区'})
   await expect(dialog).toBeVisible()
   await expect(dialog.locator('.node.center .field')).toHaveCount(4)
+})
+
+test('切换追踪字段后跨表查看，返回和刷新只恢复来源表自己的追踪字段',async({page})=>{
+  const panel=await start(page,'complete','column')
+  await expect(panel.locator('.selected code')).toHaveText('amount')
+  await panel.getByRole('button',{name:/追踪字段 ads\.loan\.stat_date/}).click()
+  await expect(panel.locator('.selected code')).toHaveText('stat_date')
+  await panel.getByRole('button',{name:/查看字段 dws\.daily\.dt/}).click()
+  await expect(page.locator('.detail-head h1')).toHaveText(source.bizName)
+  await expect(page.locator('.field-profile')).toContainText('日期')
+  await expect(page.getByRole('tab',{name:'字段信息'})).toHaveAttribute('aria-selected','true')
+  await expect(panel.locator('.selected')).toHaveCount(0)
+  await page.goBack()
+  await expect(page.locator('.detail-head h1')).toHaveText(here.bizName)
+  await expect(panel.locator('.node.center .selected code')).toHaveText('stat_date')
+  await expect(panel.locator('.field-edge.traced')).toHaveCount(1)
+  // Inspecting a different column in this table does not change the active trace.
+  await panel.getByRole('button',{name:'查看字段详情 amount'}).click()
+  await expect(page.locator('.field-profile')).toContainText('期末余额')
+  await page.reload()
+  await expect(panel.locator('.node.center .selected code')).toHaveText('stat_date')
+  await panel.getByRole('button',{name:'退出字段追踪'}).click()
+  await expect(panel.locator('.selected')).toHaveCount(0)
+  await page.reload()
+  await expect(panel.locator('.node.center .field')).toHaveCount(here.columns.length)
+  await expect(panel.locator('.selected')).toHaveCount(0)
 })
 
 test('a field action opens a focused graph before the lineage tab has been loaded',async({page})=>{

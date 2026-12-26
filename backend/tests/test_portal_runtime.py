@@ -27,6 +27,7 @@ def staging(monkeypatch):
 
 
 @pytest.mark.parametrize(("key", "value"), [
+    ("DATACONTROL_SCOPED_METRICS", "true"),
     ("DATACONTROL_ENV", "production"), ("DATACONTROL_SCOPED_PILOT", "0"),
     ("DATACONTROL_STAGING_PORTAL", "0"), ("DATACONTROL_ALLOW_EXTERNAL_TEST", "1"),
     ("DATACONTROL_ADMIN_ORIGIN", PORTAL), ("DATACONTROL_PORTAL_ORIGIN", "http://portal.example.invalid"),
@@ -78,3 +79,12 @@ def test_standalone_staging_does_not_require_agent_catalog(staging, tmp_path, mo
     monkeypatch.setenv("DATACONTROL_SCOPED_PILOT", "0")
     with pytest.raises(FileNotFoundError):
         history._allowed_tools()
+
+
+def test_metric_rollout_explicit_in_staging(staging, monkeypatch):
+    monkeypatch.delenv("DATACONTROL_SCOPED_METRICS", raising=False)
+    assert not access_policy.metrics_enabled()
+    for enabled in ("1", "0"):
+        monkeypatch.setenv("DATACONTROL_SCOPED_METRICS", enabled)
+        access_policy.check_startup()
+        assert access_policy.metrics_enabled() is (enabled == "1")

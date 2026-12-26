@@ -13,7 +13,7 @@ from backend.app.db.metric_models import (
     MetricDependency as Edge, MetricIdentity as Metric, MetricVersion as Version, ResultBinding as Binding,
 )
 from backend.app.db.models import Column, Dataset
-from backend.app.db.organization_models import AssetScope, Department
+from backend.app.db.organization_models import AssetScope, Department, OrganizationAudit
 from backend.app.db.report_models import ReportItem, ReportVersion
 
 
@@ -21,15 +21,20 @@ def conflict(message):
     raise HTTPException(409, message)
 
 
+def _intervals(*scope):
+    """Effective dates are half-open. A later revision closes all older ones at
+    its start date, even if it replaces a cancelled, later-dated schedule.
+    Include withdrawn rows in this window so an older version never reappears.
+    """
+    return (select(Version.id, Version.metric_id, Version.valid_from,
+                   func.min(Version.valid_from).over(partition_by=Version.metric_id,
+                                                      order_by=Version.version.desc(), rows=(None, -1)).label("until"))
+            .join(Metric, Metric.id == Version.metric_id)
+            .where(Version.published_at.is_not(None), *scope).subquery())
+
+
 def _timeline(tenant, departments, day):
-    """Resolve the effective version before filtering withdrawals. Never revive a predecessor."""
-    window = select(
-        Version.id, Version.metric_id, Version.valid_from,
-        func.lead(Version.valid_from, type_=Version.valid_from.type).over(
-            partition_by=Version.metric_id, order_by=(Version.valid_from, Version.version)).label("until")
-    ).join(Metric, Metric.id == Version.metric_id).where(
-        Metric.tenant_id == tenant, Metric.department_id.in_(departments), Version.published_at.is_not(None)
-    ).cte("metric_timeline")
+    window = _intervals(Metric.tenant_id == tenant, Metric.department_id.in_(departments))
     return select(window.c.id, window.c.until).where(
         window.c.valid_from <= day, or_(window.c.until.is_(None), window.c.until > day)).cte("applicable_metric")
 
@@ -148,9 +153,18 @@ def bind(db, actor, identity, row, spec: MetricSpec, *, verify=False):
     dept, tenant = identity.department_id, identity.tenant_id
     if spec.code != identity.code:
         conflict("指标编码不可更改。")
-    previous = db.scalar(select(func.max(Version.valid_from)).where(
-        Version.metric_id == identity.id, Version.published_at.is_not(None)))
-    if previous and spec.validFrom < previous:
+    # No withdrawal timestamp on the metric itself. Only an audited cancellation
+    # before the UTC effective day permits replacing a future schedule out of order.
+    previous = _intervals(Version.metric_id == identity.id)
+    cancellation = select(OrganizationAudit.id).where(
+        OrganizationAudit.tenant_id == tenant, OrganizationAudit.object_id == Version.id,
+        OrganizationAudit.action == "METRIC_WITHDRAW", OrganizationAudit.created_at >= Version.published_at,
+        func.date(OrganizationAudit.created_at) < Version.valid_from).exists()
+    blocked = (select(Version.id).join(previous, previous.c.id == Version.id)
+               .where(previous.c.valid_from > spec.validFrom,
+                      or_(previous.c.until.is_(None), previous.c.until > previous.c.valid_from),
+                      or_(Version.status != "WITHDRAWN", ~cancellation)).limit(1))
+    if db.scalar(blocked):
         conflict("不能倒插历史口径。请重新确认生效日。")
     parents = _check_graph(db, actor, identity, spec)
     fields = {(d.asset_id, c.asset_id): (d, c) for d, c in db.execute(
@@ -163,14 +177,17 @@ def bind(db, actor, identity, row, spec: MetricSpec, *, verify=False):
     reports = _bound_reports(db, actor, spec, dept)
     coordinates = {r.coordinate for r in spec.results}
     if coordinates:
-        # Also cover future-dated reservations, not just those effective today.
-        current = _timeline(tenant, [dept], spec.validFrom)
+        # Include future reservations, but not a superseded, empty interval.
+        periods = _intervals(Metric.tenant_id == tenant, Metric.department_id == dept)
+        reserved = select(periods.c.id).where(
+            or_(periods.c.until.is_(None), and_(periods.c.until > periods.c.valid_from,
+                                                periods.c.until > spec.validFrom)))
         others = db.scalars(select(Binding).join(Version, Version.id == Binding.version_id)
                             .join(Metric, Metric.id == Version.metric_id)
                             .where(Metric.tenant_id == tenant, Metric.department_id == dept, Metric.id != identity.id,
                                    Version.status == "PUBLISHED",
                                    func.lower(Binding.form_code).in_({c[0] for c in coordinates}),
-                                   or_(Version.id.in_(select(current.c.id)), Version.valid_from > spec.validFrom)))
+                                   Version.id.in_(reserved)))
         for other in others:
             cell = _cell(other.position)
             if cell and (other.form_code.casefold(), other.form_version.casefold(), *cell) in coordinates:
@@ -360,6 +377,9 @@ def _hydrate(db, actor, tenant, rows, day, *, forbidden=None):
             reasons[vid].add("结果绑定次序异常，请重新核对。")
             continue
         result = spec.results[b.ordinal]
+        if (result.frequency, " × ".join(result.dimensions)) != (b.frequency, b.grain):
+            reasons[vid].add("结果频率或统计维度与审核版本不一致。")
+            continue
         if (result.datasetId, result.columnId, result.formCode, result.itemCode, result.formVersion, result.position) != (
                 b.dataset_id, b.column_id, b.form_code, b.item_code, b.form_version, b.position):
             reasons[vid].add("结果字段或表样位置与审核版本不一致。")

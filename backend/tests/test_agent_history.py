@@ -162,3 +162,9 @@ def test_conversation_task_tier_persists_and_serializes(store):
     serialized = history.serialize(store, conv)
     assert serialized["taskTier"] == "multi"
     assert serialized["modelMode"] == "deepseek"
+
+
+def test_history_uses_utc_for_naive_dates_and_preserves_explicit_offset():
+    from datetime import datetime, timedelta, timezone
+    assert history._epoch_ms(datetime(1970, 1, 1)) == 0
+    assert history._epoch_ms(datetime(1970, 1, 1, 8, tzinfo=timezone(timedelta(hours=8)))) == 0

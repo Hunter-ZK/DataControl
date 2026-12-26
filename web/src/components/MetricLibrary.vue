@@ -16,9 +16,9 @@
           </button>
         </nav>
       </header>
-      <button v-else class="dc-back" @click="back"><ArrowLeft :size="16"/>返回指标库</button>
-      <form class="dc-card toolbar" role="search" @submit.prevent="submit">
-        <div v-if="metricId || view!=='search'" class="active-date">当前统计日 <b>{{ applied.period }}</b></div>
+      <form class="toolbar" :class="metricId ? 'detail-tools' : 'dc-card'" role="search" @submit.prevent="submit">
+        <button v-if="metricId" type="button" class="dc-back" @click="back"><ArrowLeft :size="16"/>返回指标库</button>
+        <div v-else-if="view!=='search'" class="active-date">当前统计日 <b>{{ applied.period }}</b></div>
         <label v-else class="query">
           <Search :size="18"/>
           <input type="search" v-model="search" aria-label="搜索指标" maxlength="128" placeholder="搜名称、编码、口径、报表或 ADS 字段" title="最多输入 8 个关键词，空格分隔，可组合匹配多个字段"/>
@@ -45,11 +45,10 @@
               <span class="dc-chip">{{ metricKinds[metric.kind] }}</span>
               <code class="dc-tech">{{ metric.code }}</code>
             </div>
-            <p>{{ metric.definition }}</p>
             <div class="meta">
               <span>{{ [metric.systemName,metric.topic].filter(Boolean).join(' / ') }}</span>
               <span v-if="metric.departmentName">{{ metric.departmentName }}</span>
-              <span>口径 v{{ metric.version }}</span>
+              <span class="current" :class="{pending:metric.underReview}">{{ metric.underReview ? '待核定' : '当期' }} v{{ metric.version }}</span>
               <span>{{ behaviors[metric.timeBehavior] }} · {{ metric.unit }}</span>
               <span>{{ metric.geography }}</span>
             </div>
@@ -59,6 +58,9 @@
             <div><dt>上游指标</dt><dd>{{ metric.inputs.length }} 项</dd></div>
             <div><dt>下游指标</dt><dd>{{ metric.dependents.length }} 项</dd></div>
           </dl>
+          <div class="tabs" role="group" aria-label="指标详情视图">
+            <button v-for="label in tabs" :key="label" :aria-pressed="tab===label" @click="tab=label">{{label}}</button>
+          </div>
         </section>
         <p v-if="viewFailed" class="warning" role="status">本次访问未能确认写入，最近访问和排名可能未更新。</p>
         <div v-if="metric.underReview" class="warning" role="alert">
@@ -68,10 +70,7 @@
         </div>
         <div class="layout">
           <section class="dc-card main">
-            <div class="tabs" role="group" aria-label="指标详情视图">
-              <button v-for="label in tabs" :key="label" :aria-pressed="tab===label" @click="tab=label">{{label}}</button>
-            </div>
-            <MetricResults v-if="tab==='固定报表结果'" :metric="metric" :period="applied.period" @locate="locate" @stale="stale"/>
+            <MetricResults v-if="tab==='固定报表结果'" :metric="metric" :period="applied.period" @locate="locate" @report="report" @stale="stale"/>
             <MetricHistory v-else-if="tab==='版本比较'" :version-id="metric.versionId"
               :id="metric.id" :period="applied.period" @stale="stale"/>
             <template v-else-if="tab==='口径与制度'">
@@ -110,6 +109,19 @@
           </section>
           <aside>
             <section class="dc-card side">
+              <h3><CalendarDays :size="17"/>当期口径 <span class="dc-chip">v{{ metric.version }}</span></h3>
+              <p>{{ metric.definition }}</p>
+              <dl class="guardrails">
+                <dt>适用期间</dt><dd>{{ validity }}</dd>
+                <dt>聚合方式</dt><dd>{{ metric.aggregation || '未登记聚合方式' }}</dd>
+                <dt>空值处理</dt><dd>{{ metric.nullPolicy || '未登记空值处理' }}</dd>
+              </dl>
+              <div class="reference-source">
+                <h3><BookOpen :size="17"/>制度依据</h3>
+                <p>{{ metric.sourceTitle || '未登记' }}</p>
+              </div>
+            </section>
+            <section class="dc-card side">
               <h3><FileSpreadsheet :size="17"/>引用报表 · {{ metric.references.length }}</h3>
               <button class="reference" v-for="ref in metric.references" :key="ref.versionId" @click="report(ref)">
                 <b>{{ ref.reportName }} <ArrowUpRight :size="14"/></b>
@@ -117,15 +129,6 @@
                 <small>表样 {{ ref.formVersion }}</small>
               </button>
               <p v-if="!metric.references.length">本期暂无可见的报表引用。</p>
-            </section>
-            <section class="dc-card side">
-              <h3><CalendarDays :size="17"/>口径 v{{ metric.version }}</h3>
-              <p>{{ validity }}</p>
-              <dl class="guardrails">
-                <dt>聚合方式</dt><dd>{{ metric.aggregation || '未登记聚合方式' }}</dd>
-                <dt>空值处理</dt><dd>{{ metric.nullPolicy || '未登记空值处理' }}</dd>
-                <dt>制度依据</dt><dd>{{ metric.sourceTitle || '未登记' }}</dd>
-              </dl>
             </section>
           </aside>
         </div>
@@ -472,9 +475,12 @@ select.chosen{color:var(--dc-primary-strong);background:var(--dc-primary-soft);b
 .summary{flex:none;align-self:center;margin-left:auto;gap:16px;text-align:center;border-left:1px solid var(--dc-border);padding:8px 0 8px 18px}
 .summary dt,.guardrails dt{color:var(--dc-text-2);font-size:13px}
 .summary dd{font-size:18px;font-weight:650;color:var(--dc-primary-strong)}
-.guardrails{font-size:14px}
-.guardrails dt{margin-top:12px;padding-top:10px;border-top:1px solid var(--dc-border)}
-.guardrails dd{margin-top:4px}
+.guardrails{display:grid;grid-template-columns:68px minmax(0,1fr);gap:13px 12px;font-size:14px;line-height:1.6}
+.guardrails,.reference-source{margin-top:15px;border-top:1px solid var(--dc-border);padding-top:15px}
+.guardrails dd{white-space:pre-wrap}
+.detail-tools{padding:0;gap:12px;margin-bottom:12px}
+.detail-tools .dc-back{margin:0 auto 0 0;display:inline-flex;align-items:center;gap:7px}
+.detail-tools input,.detail-tools .primary{height:36px}
 .flow{justify-content:center;gap:8px;font-size:14px;margin-top:18px}
 .flow span,.flow b{padding:8px 10px;border:1px solid var(--dc-border);border-radius:8px;text-align:center}
 .flow b{background:var(--dc-primary-soft);color:var(--dc-primary-strong)}
@@ -506,7 +512,7 @@ input,.query,.primary{font:inherit;font-size:14px;min-width:0;border-radius:8px;
 .active-date b{color:var(--dc-text);font-size:15px;padding-left:5px}
 .notice,.warning{margin:12px 0;padding:12px 16px;border-radius:9px;color:#8a5011;background:#fff8e8}
 .notice{justify-content:space-between}
-.layout{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:16px;align-items:start}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(260px,29%,350px);gap:16px;align-items:start}
 .browse{grid-template-columns:205px minmax(0,1fr)}
 .layout aside:not(.directory){display:grid;gap:15px;min-width:0}
 .side{padding:18px}
@@ -531,12 +537,16 @@ input,.query,.primary{font:inherit;font-size:14px;min-width:0;border-radius:8px;
 footer{justify-content:flex-end;margin-top:14px;gap:15px}
 footer span{margin-right:auto}
 .profile>div{min-width:0}
-.profile{display:flex;gap:14px;padding:20px 22px;margin-bottom:16px}
+.profile{display:flex;flex-wrap:wrap;gap:14px;padding:19px 22px 0;margin-bottom:16px;align-items:center}
+.profile .current{color:#08735c;font-weight:600}
+.profile .pending{color:#9e5b0c}
+.profile .identity{align-items:baseline}
+.profile .dc-tech{font-size:13px}
 .profile p,.related p,.side p,.source p{color:var(--dc-text-2);line-height:1.75;margin-top:9px;font-size:14px;white-space:pre-wrap}
 .profile .meta{font-size:13px;margin-top:12px;color:var(--dc-text-2);gap:6px 0}
 .meta span:not(:last-child){border-right:1px solid var(--dc-border-strong);padding-right:14px;margin-right:14px}
-.tabs{gap:5px 24px;margin:0 0 16px;border-bottom:1px solid var(--dc-border-strong)}
-.tabs button{margin-bottom:-1px;border-bottom:2px solid transparent;padding:0 0 11px;font-size:14px}
+.tabs{gap:5px 29px;flex-basis:100%;margin:0}
+.tabs button{margin-bottom:-1px;border-bottom:3px solid transparent;padding:6px 0 13px;font-size:15px;color:var(--dc-text-2)}
 .tabs button[aria-pressed=true]{color:var(--dc-primary-strong);font-weight:650;border-color:var(--dc-primary)}
 .facts{display:grid;grid-template-columns:92px minmax(0,1fr);font-size:14px}
 .facts dt,.facts dd{padding-block:11px;border-bottom:1px solid var(--dc-border)}
@@ -568,7 +578,9 @@ footer span{margin-right:auto}
   .flow{gap:4px;font-size:13px}
   .flow span,.flow b{padding:6px}
   .metric-row .title small{margin:0}
-  .main,.profile,.toolbar{padding:14px}
+  .main,.profile,.toolbar:not(.detail-tools){padding:14px}
+  .profile{padding-bottom:0}
+  .detail-tools .dc-back{flex:1 1 100%}
   .query,.active-date{flex:1 1 100%}
   .query input{font-size:13px}
   .profile{gap:10px}

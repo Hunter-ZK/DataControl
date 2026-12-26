@@ -35,6 +35,10 @@ class TableMetadata:
     asset_id: str = ""
     grain: str = ""
     status: str = ""
+    # Empty fields and unknown metadata are distinct for legacy catalogs.
+    partition_metadata_known: bool = True
+    partition_filter_required: bool = False
+    engine: str = ""
 
     def column(self, name: str) -> ColumnMetadata | None:
         folded = name.casefold()

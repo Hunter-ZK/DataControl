@@ -115,6 +115,11 @@ def _display(db, rows):
     visible = registry.visible_bindings(rows[0][0].tenant_id, {m.department_id for m, _ in rows})
     bindings = {(b.version_id, b.ordinal): dict(tableName=table, columnName=column, bizName=biz or "")
                 for b, _, biz, table, column, _ in db.execute(visible.where(ResultBinding.version_id.in_(keys)))}
+    # A filtered page may hide later drafts. Determine the head for authorized identities only.
+    latest = dict(db.execute(
+        select(Version.metric_id, func.max(Version.version))
+        .where(Version.metric_id.in_({metric.id for metric, _ in rows})).group_by(Version.metric_id)
+    ).all())
     data = []
     for metric, row in rows:
         spec = MetricSpec.model_validate_json(row.spec).model_dump(mode="json")
@@ -125,18 +130,24 @@ def _display(db, rows):
             else:
                 r.update(datasetId="", columnId="", tableName="结果字段已失效，请重新选择", columnName="", bizName="")
         data.append(dict(**spec, id=metric.id, versionId=row.id, departmentId=metric.department_id,
-                         version=row.version, status=row.status, revision=row.revision, authorId=row.author_id,
+                         version=row.version, isLatest=row.version == latest.get(metric.id),
+                         status=row.status, revision=row.revision, authorId=row.author_id,
                          reviewerId=row.reviewer_id, publisherId=row.publisher_id, reviewNote=row.review_note))
     return data
 
 
 @admin_router.get("")
 def versions(departmentId: ID, actor: Actor, db: DB, limit: Limit = 50, offset: Offset = 0,
-             q: Search = "", systemCode: Search = "", status: Search = ""):
+             q: Search = "", systemCode: Search = "", status: Search = "",
+             metricId: ID | None = None, beforeVersion: Annotated[int | None, Query(gt=0)] = None):
     tenant = _department(db, actor, departmentId)
     stmt = (select(Metric, Version).join(Version, Metric.id == Version.metric_id)
             .where(Metric.tenant_id == tenant, Metric.department_id == departmentId))
     systems = list(db.scalars(stmt.with_only_columns(Version.system_code).distinct().order_by(Version.system_code)))
+    if metricId:
+        stmt = stmt.where(Metric.id == metricId)
+    if beforeVersion is not None:
+        stmt = stmt.where(Version.version < beforeVersion)
     if systemCode:
         stmt = stmt.where(Version.system_code == systemCode)
     if status:

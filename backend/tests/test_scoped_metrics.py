@@ -218,3 +218,101 @@ def test_history_respects_date_and_never_includes_drafts(users):
     after = ok(users["reader"].get(url + NOV))
     assert [v["version"] for v in after] == [2, 1] and after[1]["effectiveTo"] == "2026-11-01"
     assert after[0]["systemName"] == "资产" and after[1]["grain"] == "无可见结果粒度"
+
+
+def test_cancelled_metric_keeps_boundary_until_replacement_is_published(users, factory):
+    from scripts import native_operations
+
+    original = publish(users, spec(results=[]))
+    future = publish(users, spec(validFrom="2099-01-01", results=[]), original["versionId"])
+    replacement = spec(validFrom="2098-12-01", results=[])
+    assert create(users, replacement, future["versionId"]).status_code == 409
+    ok(change(users, future, "withdraw", "publish"))
+    assert not read(users, "2099-01-01")
+    assert read(users, "2098-11-30")[0]["version"] == 1
+
+    row = ok(create(users, replacement, future["versionId"]))
+    for step, who in (("submit", "author"), ("approve", "review"), ("publish", "publish")):
+        assert not read(users, "2099-01-01")
+        row = ok(change(users, row, step, who))
+    assert read(users, "2098-11-30")[0]["validTo"] == "2098-12-01"
+    assert read(users, "2098-12-01")[0]["version"] == 3
+    assert read(users, "2099-02-01")[0]["version"] == 3
+    url = URL + "/" + row["id"] + "/history?period=2099-02-01"
+    assert [(v["version"], v["effectiveTo"]) for v in ok(users["reader"].get(url))] == [
+        (3, None), (1, "2098-12-01")]
+    assert native_operations.run(factory)["status"] == "ok"
+
+
+def test_metric_withdrawal_after_effective_date_cannot_backdate(users):
+    first = publish(users, spec(validFrom="2000-01-01", results=[]))
+    second = publish(users, spec(validFrom="2001-01-01", results=[]), first["versionId"])
+    ok(change(users, second, "withdraw", "publish"))
+    assert not read(users, "2001-01-01")
+    assert create(users, spec(validFrom="2000-12-31", results=[]), second["versionId"]).status_code == 409
+    publish(users, spec(validFrom="2001-01-01", results=[]), second["versionId"])
+    assert read(users, "2001-01-01")[0]["version"] == 3
+
+
+def test_missing_metric_cancellation_audit_blocks_backdating(users, factory):
+    from sqlalchemy import delete
+    from backend.app.db.organization_models import OrganizationAudit
+
+    row = publish(users, spec(validFrom="2099-01-01", results=[]))
+    ok(change(users, row, "withdraw", "publish"))
+    with factory.begin() as db:
+        db.execute(delete(OrganizationAudit).where(OrganizationAudit.object_id == row["versionId"],
+                                                   OrganizationAudit.action == "METRIC_WITHDRAW"))
+    assert create(users, spec(validFrom="2098-12-31", results=[]), row["versionId"]).status_code == 409
+
+
+def test_reuse_fence_ignores_drafts_but_blocks_binding_drift_and_replaced_results(users, factory):
+    from backend.app.db.metric_models import ResultBinding
+
+    original = publish(users, spec())
+    url = URL + "/" + original["id"]
+    need = dict(versionId=original["versionId"], period=SEP, frequency="MONTH", unit="万元",
+                dimensions=["地区"], geography="机构所在地")
+    client = users["reader"]
+    row = ok(create(users, spec(), original["versionId"]))
+    assert ok(client.post(url + "/assess", json=need))[0]["decision"] == "DIRECT"
+    for step, who in (("submit", "author"), ("approve", "review"), ("publish", "publish")):
+        row = ok(change(users, row, step, who))
+    assert client.post(url + "/assess", json=need).status_code == 409
+    need["versionId"] = row["versionId"]
+    assert ok(client.post(url + "/assess", json=need))[0]["decision"] == "DIRECT"
+    with factory.begin() as db:
+        db.get(ResultBinding, (row["versionId"], 0)).frequency = "DAY"
+    assert client.post(url + "/assess", json=need).status_code == 409
+    item, = read(users, SEP)
+    assert not item["results"] and item["underReview"]
+    history, = ok(client.get(url + "/history?period=" + SEP))
+    assert history["grain"] == "无可见结果粒度"
+    ok(change(users, row, "withdraw", "publish"))
+    assert client.post(url + "/assess", json=need).status_code == 404
+
+
+def test_only_nonempty_future_intervals_reserve_cells(users):
+    result = spec()["results"][0] | {"formCode": "OTHER"}
+    scheduled = publish(users, spec(validFrom="2099-01-01", results=[result]))
+    alternative = spec("OTHER", validFrom="2098-01-01", results=[result])
+    assert create(users, alternative).status_code == 409
+    publish(users, spec(validFrom="2099-01-01", results=[]), scheduled["versionId"])
+    assert ok(create(users, alternative))["status"] == "DRAFT"
+
+
+def test_admin_previous_published_version_respects_scope_and_version(users):
+    publish(users, spec("AAA", results=[]))
+    first = publish(users, spec(results=[]))
+    second = publish(users, spec(results=[], validFrom="2026-11-01"), first["versionId"])
+    draft = ok(create(users, spec(results=[], validFrom="2026-12-01"), second["versionId"]))
+    params = dict(departmentId="a1", metricId=first["id"], beforeVersion=draft["version"],
+                  status="PUBLISHED", limit=1)
+    client = users["review_admin"]
+    previous, = ok(client.get(ADMIN, params=params))
+    assert draft["isLatest"] and not previous["isLatest"]
+    assert previous["versionId"] == second["versionId"]
+    older, = ok(client.get(ADMIN, params=params | {"beforeVersion": second["version"]}))
+    assert older["versionId"] == first["versionId"]
+    assert not ok(client.get(ADMIN, params=params | {"beforeVersion": first["version"]}))
+    assert users["hidden_admin"].get(ADMIN, params=params).status_code == 404

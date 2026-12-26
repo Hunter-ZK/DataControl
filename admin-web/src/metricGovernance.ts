@@ -19,6 +19,7 @@ export interface Version extends Omit<Spec, 'results'> {
   id: string
   versionId: string
   version: number
+  isLatest?: boolean
   revision: number
   status: keyof typeof statuses
   authorId: number
@@ -41,6 +42,11 @@ export const limit = 50
 export const governance = {
   list: async (departmentId: string, offset: number, signal: AbortSignal, filter:{q:string;systemCode:string;status:string}) =>
     (await http.get<Page<Version>>(path, {params:{departmentId, offset, limit, ...filter}, signal})).data,
+  previous: async (row: Version, signal: AbortSignal) => {
+    const params={ departmentId: row.departmentId, metricId: row.id, beforeVersion: row.version, status: 'PUBLISHED', limit: 1 }
+    const page=(await http.get<Page<Version>>(path, {params,signal})).data
+    return page.data.find(v=>v.id===row.id && v.departmentId===row.departmentId && v.status==='PUBLISHED' && v.version<row.version)
+  },
   assets: async (departmentId: string, q: string, offset: number, signal: AbortSignal) =>
     (await http.get<Page<Asset>>(path + '/assets', {params:{departmentId, q, offset, limit}, signal})).data,
   create: async (departmentId: string, spec: Spec, baseVersionId?: string) =>

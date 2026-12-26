@@ -2,31 +2,21 @@
   <div class="dc-page atlas-home">
     <div class="dc-container">
       <section class="atlas-hero">
-        <div class="hero-lead">
-          <span class="dc-eyebrow">✦ DATA INTELLIGENCE WORKSPACE</span>
-          <h1>数据触手可及，<em>分析从此开始。</em></h1>
-          <p>查找数据集和字段，核对报送口径、统计标准与制度依据。</p>
-        </div>
-        <div class="hero-art" aria-hidden="true">
-          <div class="orbital-ring orbital-ring-a"></div><div class="orbital-ring orbital-ring-b"></div>
-          <div class="data-node data-node-main"><Database :size="30"/><b>DATA</b></div>
-          <div class="data-node data-node-up"><ChartNoAxesCombined :size="20"/><span>METRIC</span></div>
-          <div class="data-node data-node-down"><Sparkles :size="21"/><span>AI AGENT</span></div>
-          <span class="signal signal-a"></span><span class="signal signal-b"></span>
-        </div>
+        <div class="hero-lead"><h1>查找数据资产，核对报送口径</h1></div>
+        <WorkspaceArt/>
         <div class="hero-content">
           <form class="hero-search" role="search" @submit.prevent="submitSearch">
             <Search :size="20" aria-hidden="true"/>
             <input v-model="keyword" @input="suggest" @keydown.esc="clearResults" maxlength="128"
-              placeholder="搜索数据集、字段、指标，或描述你的问题…"
+              placeholder="搜索数据集、字段、指标或报表名称"
               aria-label="数据资产检索与 DataAgent 统一入口"/>
             <button type="submit" class="search-primary">检索资产 <ArrowRight :size="16"/></button>
           </form>
-          <div class="search-mode">
-            <button class="mode-active" @click="submitSearch"><Search :size="14"/>查找资产</button>
-            <button v-if="agent.available" @click="navigate('agent', { q: keyword.trim() })"><Sparkles :size="14"/>向 DataAgent 提问</button>
-            <button v-else @click="navigate('reports',{ q: keyword.trim(), period })"><BookOpenCheck :size="14"/>查报送口径</button>
-            <span>Enter 搜索</span>
+          <div class="hero-links">
+            <div v-if="hot.length" class="hot"><span>试试搜索</span>
+              <button v-for="term in hot" :key="term" @click="quick(term)">{{term}}</button>
+            </div>
+            <button v-if="agent.available && keyword.trim()" class="ask" @click="navigate('agent',{q:keyword.trim()})"><Sparkles :size="15"/>向 DataAgent 提问</button>
           </div>
           <section v-if="submitted || results.length" :class="submitted ? 'home-search-results' : 'search-suggestions'"
             aria-label="资产检索结果" aria-live="polite">
@@ -50,63 +40,40 @@
               <button class="link" @click="navigate('reports',{ q: keyword.trim(), period })">按统计日期查口径 <ArrowUpRight :size="14"/></button>
             </div>
           </section>
-          <div v-if="hot.length" class="hot"><span>试试搜索</span>
-            <button v-for="term in hot" :key="term" @click="quick(term)">{{term}}</button>
-          </div>
         </div>
       </section>
       <section class="quick-capabilities" aria-label="核心功能">
         <button class="capability" @click="navigate('assets')">
-          <span class="cap-icon cap-blue"><Database :size="27"/></span>
-          <span><b>资产目录</b><small>按业务目录浏览表与字段</small></span><ArrowUpRight :size="19"/>
+          <span class="cap-icon cap-blue"><Database :size="23"/></span>
+          <span><b>资产目录</b><small>按业务主题找表和字段</small></span><ArrowUpRight :size="19"/>
         </button>
-        <button class="capability" @click="navigate(metricsEnabled===false?'definitions':'metrics')">
-          <span class="cap-icon cap-purple"><ChartNoAxesCombined :size="27"/></span>
-          <span><b>{{metricsEnabled===false?'统计制度':'指标库'}}</b><small>{{metricsEnabled===false?'查找制度依据与适用表项':'查口径、固定表样与 ADS 结果位置'}}</small></span><ArrowUpRight :size="19"/>
+        <button class="capability" @click="navigate(metricsEnabled===false?'definitions':'metrics',{period})">
+          <span class="cap-icon cap-purple"><ChartNoAxesCombined :size="23"/></span>
+          <span><b>{{metricsEnabled===false?'统计制度':'指标库'}}</b><small>{{metricsEnabled===false?'查找制度依据与适用表项':'查口径，判断能否复用'}}</small></span><ArrowUpRight :size="19"/>
+        </button>
+        <button class="capability" @click="navigate('reports',{period})">
+          <span class="cap-icon cap-report"><Files :size="23"/></span>
+          <span><b>报送专题</b><small>定位报表与单元格</small></span><ArrowUpRight :size="18"/>
         </button>
         <button class="capability" @click="navigate('standards')">
-          <span class="cap-icon cap-cyan"><BookOpenCheck :size="27"/></span>
-          <span><b>标准规范</b><small>查看字段标准、单位与粒度</small></span><ArrowUpRight :size="19"/>
-        </button>
-        <button v-if="agent.available || agent.work" class="capability cap-agent" @click="navigate('agent')">
-          <span class="cap-icon cap-violet"><Sparkles :size="27"/></span>
-          <span><b>DataAgent</b><small>{{agent.available ? '核对口径、追溯取数依据' : '查看任务进度与成果'}}</small></span><ArrowUpRight :size="19"/>
-        </button>
-        <button v-else class="capability cap-agent" @click="navigate('reports')">
-          <span class="cap-icon cap-violet"><Files :size="27"/></span>
-          <span><b>报送专题</b><small>定位报表行列与适用版本</small></span><ArrowUpRight :size="19"/>
+          <span class="cap-icon cap-cyan"><BookOpenCheck :size="23"/></span>
+          <span><b>标准规范</b><small>查定义、码值和制度</small></span><ArrowUpRight :size="19"/>
         </button>
       </section>
-      <section v-if="metricsEnabled && discovery?.systems?.length" class="dc-card metric-start" aria-label="常用指标">
-        <div class="business-links">
-          <h3><ChartNoAxesCombined :size="17"/>指标体系</h3>
-          <div>
-            <button v-for="group in discovery.systems" :key="group.code"
-              @click="navigate('metrics',{period, metricSystem:group.code})">{{group.name}} <small>{{group.count}}</small></button>
-          </div>
-          <button class="link" @click="navigate('metrics',{period})">全部 {{discovery.total}} 项 <ArrowUpRight :size="14"/></button>
-        </div>
-        <div v-if="discovery.recent?.length || discovery.rankings?.length" class="business-links">
-          <h3>{{discovery.recent.length?'最近访问':'近 7 日热门'}}</h3>
-          <div>
-            <button v-for="item in (discovery.recent.length?discovery.recent:discovery.rankings).slice(0,4)" :key="item.id"
-              :title="item.code" @click="navigate('metrics',{period,metricId:item.id})">{{item.name}}</button>
-          </div>
-          <button class="link" @click="navigate('metrics',{period,metricView:'rankings'})">访问排名 <ArrowUpRight :size="14"/></button>
-        </div>
-      </section>
-      <div class="workspace-heading">
-        <div><span class="dc-eyebrow">YOUR WORKSPACE</span><h2>继续你的工作</h2></div>
-        <button class="link" @click="navigate('assets')">浏览资产目录 <ArrowUpRight :size="14"/></button>
-      </div>
       <div class="workspace-grid">
         <section class="dc-card recent-panel">
           <div class="panel-head">
-            <div><h3>本期报送来源</h3><p>{{period}} · 从已发布表项进入来源数据集</p></div>
+            <div><h3>继续上次工作</h3><p>最近访问的指标与 {{period}} 适用的报送来源</p></div>
             <button class="link" @click="navigate('reports',{period})">全部表项 <ArrowUpRight :size="14"/></button>
           </div>
-          <div v-if="sources.length" class="asset-list">
-            <button v-for="row in sources" :key="row.datasetId" class="recent-item row-action"
+          <div v-if="sources.length || discovery?.recent.length" class="asset-list">
+            <button v-for="item in discovery?.recent.slice(0,2)" :key="item.id" class="recent-item row-action"
+              @click="navigate('metrics',{period,metricId:item.id})">
+              <AssetIcon type="METRIC" :size="19"/>
+              <span><b>{{item.name}}</b><code>{{item.code}} · {{item.topic}}</code></span>
+              <span class="dc-chip">指标库</span><ArrowRight :size="16"/>
+            </button>
+            <button v-for="row in sources.slice(0,4-Math.min(discovery?.recent.length || 0,2))" :key="row.datasetId" class="recent-item row-action"
               @click="navigate('assets',{assetId: row.datasetId})">
               <AssetIcon type="TABLE" :size="19"/>
               <span><b>{{row.name}}</b><code>{{row.tableName}} · {{row.columnName}}</code></span>
@@ -153,6 +120,24 @@
           </section>
         </div>
       </div>
+      <section v-if="metricsEnabled && discovery?.systems?.length" class="dc-card metric-start" aria-label="常用指标">
+        <div class="business-links">
+          <h3><ChartNoAxesCombined :size="17"/>指标体系</h3>
+          <div>
+            <button v-for="group in discovery.systems" :key="group.code"
+              @click="navigate('metrics',{period, metricSystem:group.code})">{{group.name}} <small>{{group.count}}</small></button>
+          </div>
+          <button class="link" @click="navigate('metrics',{period})">全部 {{discovery.total}} 项 <ArrowUpRight :size="14"/></button>
+        </div>
+        <div v-if="discovery.rankings?.length" class="business-links">
+          <h3>近 7 日热门</h3>
+          <div>
+            <button v-for="item in discovery.rankings.slice(0,4)" :key="item.id"
+              :title="item.code" @click="navigate('metrics',{period,metricId:item.id})">{{item.name}}</button>
+          </div>
+          <button class="link" @click="navigate('metrics',{period,metricView:'rankings'})">访问排名 <ArrowUpRight :size="14"/></button>
+        </div>
+      </section>
     </div>
   </div>
 </template>
@@ -165,6 +150,7 @@ import { http, scopedAssetApi, type ScopedCatalogIndex, type ScopedDataset } fro
 import { reportApi, today, type Report, type ReportPage } from '@/api/scopedReports'
 import { metricApi, type MetricDiscovery } from '@/api/metricLibrary'
 import type { NavigationRequest as Request } from '@/api/portalNavigation'
+import WorkspaceArt from './WorkspaceArt.vue'
 import AssetIcon from '@/components/AssetIcon.vue'
 
 const props=defineProps<{metricsEnabled?:boolean}>()
@@ -288,7 +274,24 @@ onBeforeUnmount(()=>{home.abort();clearResults()})
 
 <style scoped src="../styles/atlas-home.css"></style>
 <style scoped>
-.atlas-home{padding-bottom:0}
+.atlas-home{padding:22px 0 0}
+.atlas-hero{padding:26px 32px 23px;border-radius:16px;background:linear-gradient(113deg,#103b80,#1553b6 57%,#3883ed);box-shadow:none}
+.hero-lead h1{font-size:27px;line-height:1.35;font-weight:650;margin:0}
+.hero-content{margin-top:17px;max-width:775px}
+.hero-search{min-height:54px;border:0;padding:7px 8px 7px 16px;border-radius:10px;box-shadow:0 4px 18px #05245424}
+.search-primary{height:40px;background:var(--dc-primary)}
+.hero-links,.ask{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ask{margin:13px 0 0 auto;background:none;border:none;color:white;cursor:pointer;font-size:14px}
+.hot{margin-top:13px;gap:12px}.hot button{border:0;background:none;color:white;font-size:14px;padding:4px 6px}
+.hot span{color:#dcecff;font-size:14px}
+.capability{min-height:92px;padding:14px;gap:12px;border:1px solid var(--dc-border);background:#fff;border-radius:12px;box-shadow:var(--dc-shadow-sm)}
+.cap-icon{width:44px;min-width:44px;height:44px;border-radius:11px;border:0;box-shadow:none}
+.cap-report{background:#e7faf4;color:#008569}.cap-cyan{background:#fff6e6;color:#a65e10}
+.capability b{font-size:16px}.capability small{font-size:13px;color:#506984}
+.workspace-grid{margin-top:18px;gap:18px}
+.recent-item{min-height:66px}
+@media(max-width:720px){.atlas-hero{padding:20px 15px}.hero-lead h1{font-size:22px}.hot{gap:5px}.hot button{font-size:13px}.capability{padding:10px;gap:6px;min-height:72px}.cap-icon{min-width:32px;width:32px;height:34px}.capability b{font-size:14px}.capability small,.capability>svg{display:none}}
+
 .atlas-hero:after{right:0}
 .hero-lead h1 em{display:inline-block}
 .hero-search input{overflow:hidden;text-overflow:ellipsis}

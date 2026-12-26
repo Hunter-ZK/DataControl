@@ -52,16 +52,38 @@
         <b>结果位置 · {{ metric.results.length }}</b>
         <span role="status" aria-live="polite">{{ decisions.size ? '已核对，逐项查看下方结论' : '仅展示元数据' }}</span>
       </div>
-      <article v-for="{row, verdict, key} in entries" :key="key" class="binding" :aria-label="row.formCode+' '+row.position">
+      <article v-for="{row, verdict, key, reference} in entries" :key="key" class="binding" :aria-label="row.formCode+' '+row.position">
         <header>
           <div class="address"><FileSpreadsheet :size="18"/><b>{{ row.formCode }}</b> <span>表样 {{ row.formVersion }}</span>
             <span>表项 {{ row.itemCode }}</span></div>
           <strong class="cell">单元格 {{ row.position }}</strong>
+          <button v-if="reference" type="button" class="locate" @click="emit('report', reference)">
+            <LocateFixed :size="16"/>定位表项
+          </button>
         </header>
-        <section v-if="verdict" class="verdict" :class="verdict.decision">
-          <b>{{ labels[verdict.decision] }}</b>
-          <p v-for="(reason, i) in verdict.reasons" :key="i">{{ reason }}</p>
-        </section>
+        <template v-if="verdict">
+          <section class="verdict" :class="verdict.decision" role="status">
+            <CircleCheck v-if="verdict.decision==='DIRECT'" :size="20" aria-hidden="true"/>
+            <TriangleAlert v-else :size="20" aria-hidden="true"/>
+            <div>
+              <b>{{ labels[verdict.decision] }}</b>
+              <p v-for="(reason, i) in verdict.reasons" :key="i">{{ reason }}</p>
+            </div>
+          </section>
+          <table class="audit" aria-label="复用条件对照">
+            <thead>
+              <tr><th>核对项</th><th>本次需求</th><th>已发布结果 · {{ row.formCode }} {{ row.position }}</th><th>对照</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="line in criteriaFor(row)" :key="line.label">
+                <th scope="row">{{ line.label }}</th><td>{{ line.need }}</td><td>{{ line.published }}</td>
+                <td><span :class="line.same ? 'same' : 'diff'">
+                  <Check v-if="line.same" :size="15" aria-hidden="true"/>{{ line.same ? '一致' : '有差异' }}
+                </span></td>
+              </tr>
+            </tbody>
+          </table>
+        </template>
         <dl>
           <dt>结果表</dt><dd>
             <button class="link" @click="emit('locate', row)">
@@ -84,14 +106,14 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { ArrowRight, ArrowUpRight, Check, FileSpreadsheet, ListChecks } from 'lucide-vue-next'
-import { frequencies, metricApi, resultKey, type Metric, type MetricDecision, type MetricResult, type ReuseRequest } from '@/api/metricLibrary'
+import { ArrowRight, ArrowUpRight, Check, CircleCheck, FileSpreadsheet, ListChecks, LocateFixed, TriangleAlert } from 'lucide-vue-next'
+import { frequencies, metricApi, resultKey, type Metric, type MetricDecision, type MetricRef, type MetricResult, type ReuseRequest } from '@/api/metricLibrary'
 import { isConflict, isUnavailable } from '@/api/scopedReports'
 
 import type { ReuseGoal } from '@/utils/metricIntent'
 
 const props = defineProps<{ metric: Metric; period: string; goal?: ReuseGoal }>()
-const emit = defineEmits<{ locate: [row: MetricResult, field?: boolean]; stale: [] }>()
+const emit = defineEmits<{ locate: [row: MetricResult, field?: boolean]; report: [reference: MetricRef]; stale: [] }>()
 const labels: Record<MetricDecision['decision'], string> = {
   DIRECT: '可直接复用', AGGREGATE: '需要汇总', REVIEW: '需要复核', REJECT: '不可复用',
 }
@@ -123,10 +145,33 @@ const needsConfirmation = computed(()=>props.goal && !props.goal.dimensions && !
 const decisions = ref(new Map<string, MetricDecision>())
 const error = ref('')
 const busy = ref(false)
+// Normalize A1 coordinates the same way as the reporting registry (C06 and C6).
+const address = (value: string) => value.toUpperCase().replace(/^([A-Z]+)0*([1-9][0-9]*)$/, '$1$2')
 const entries = computed(() => props.metric.results.map(row => {
   const key = resultKey(row)
-  return {row, key, verdict: decisions.value.get(key)}
+  // Only jump to a unique reference supplied by this authorized metric. An ADS
+  // result and its report source can belong to different datasets.
+  const refs = props.goal ? [] : props.metric.references.filter(ref=>
+    ref.reportCode.toLowerCase()===row.formCode.toLowerCase() && ref.itemCode.toLowerCase()===row.itemCode.toLowerCase() &&
+    ref.formVersion===row.formVersion && address(ref.position)===address(row.position))
+  const reference = refs.length===1 ? refs[0] : undefined
+  return {row, key, reference, verdict: decisions.value.get(key)}
 }))
+
+// Explain exact matches only. The server alone decides whether a difference
+// allows aggregation, requires review or makes reuse impossible.
+function criteriaFor(row: MetricResult) {
+  const { frequency, geography, unit } = request.value
+  const dims = target.value
+  return [
+    {label:'统计频度',need:frequency && frequencies[frequency],published:frequencies[row.frequency],
+      same:frequency===row.frequency},
+    {label:'统计维度',need:dims.join(' × ') || '全部合计',published:row.dimensions.join(' × ') || '全部合计',
+      same:dims.length===row.dimensions.length && dims.every(d=>row.dimensions.includes(d))},
+    {label:'计量单位',need:unit.trim(),published:props.metric.unit,same:unit.trim()===props.metric.unit},
+    {label:'地区归属',need:geography.trim(),published:props.metric.geography,same:geography.trim()===props.metric.geography},
+  ]
+}
 let active: AbortController | undefined
 function invalidate() {
   active?.abort()
@@ -182,11 +227,11 @@ async function assess() {
 </script>
 
 <style scoped>
-.results{display:grid;gap:14px;line-height:1.6;overflow-wrap:anywhere}
+.results{display:grid;grid-template-columns:minmax(0,1fr);container:reuse / inline-size;gap:12px;line-height:1.6;overflow-wrap:anywhere}
 header,footer,.list-caption,.address,.dimensions,.submit,h3,.link{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 header,footer,.list-caption{justify-content:space-between}
 h3,p,dl,dd{margin:0}
-h3{font-size:15px}
+h3{font-size:17px}
 button{border:0;background:none;padding:0;cursor:pointer;color:inherit}
 .link,.address svg{color:var(--dc-primary-strong)}
 .link{text-align:left;font-size:13px;min-width:0;max-width:100%}
@@ -194,10 +239,10 @@ button{border:0;background:none;padding:0;cursor:pointer;color:inherit}
 .compare p,.grain small{font-size:13px;color:var(--dc-text-2);font-weight:400;display:block}
 .compare p{margin:4px 0 10px}
 .grain{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) auto;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--dc-border);font-size:14px}
-.assessment{background:var(--dc-surface-soft);border:1px solid var(--dc-border);border-radius:11px;padding:15px 18px;display:grid;gap:12px}
+.assessment{display:grid;gap:12px;border-bottom:1px solid var(--dc-border);padding-bottom:14px}
 .confirm-total{display:flex;align-items:center;gap:8px;cursor:pointer}
 .confirm-total input{width:16px;height:16px;flex:none}
-.criteria{display:grid;grid-template-columns:minmax(75px,1fr) minmax(100px,1.25fr) 2fr;gap:12px}
+.criteria{display:grid;grid-template-columns:minmax(100px,1fr) minmax(120px,1.25fr) minmax(120px,2fr);gap:12px}
 label,.dimensions>span,.list-caption span,.address span,footer span,dt{font-size:13px;color:var(--dc-text-2)}
 input,select{display:block;min-width:0;width:100%;border-radius:7px;border:1px solid var(--dc-border-strong);background:#fff;color:var(--dc-text);font:inherit;font-size:14px;height:34px;padding:4px 9px}
 label{display:grid;gap:4px;min-width:0}
@@ -210,20 +255,36 @@ label{display:grid;gap:4px;min-width:0}
 footer span{flex:1 1 215px}
 p[role=alert]{color:var(--dc-danger);font-size:13px}
 .binding{border:1px solid var(--dc-border);border-radius:10px;overflow:hidden}
-.binding header{padding:10px 15px;background:#f7faff;border-bottom:1px solid var(--dc-border)}
+.binding header{padding:11px 15px;background:#f6f9fd;border-bottom:1px solid var(--dc-border)}
+.address{margin-right:auto}
+.locate{display:inline-flex;align-items:center;gap:5px;padding:6px 10px;border-radius:7px;background:var(--dc-primary);color:#fff;font-size:13px}
+.audit{border-collapse:collapse;table-layout:fixed;width:100%;text-align:left;font-size:14px;line-height:1.6}
+.audit th,.audit td{padding:10px 14px;border-bottom:1px solid var(--dc-border)}
+.audit th{font-weight:500}
+.audit thead th{font-size:13px;background:#f4f7fb;color:var(--dc-text-2)}
+.audit th:first-child{width:21%}
+.audit th:last-child{width:17%}
+.audit td span{display:inline-flex;align-items:center;gap:4px}
+.same{color:#08735c}.diff{color:#985409;font-weight:600}
 .cell{font:600 14px var(--dc-mono);color:#2057b9}
 dl{display:grid;grid-template-columns:86px minmax(0,1fr);gap:9px 10px;font-size:14px;padding:14px 16px}
 code{font:13px var(--dc-mono)}
-.verdict{margin:0 14px 14px;padding:10px 13px;border-radius:8px;color:#855313;background:#fff7df;font-size:14px}
+.verdict{display:flex;align-items:flex-start;gap:10px;margin:14px;padding:13px 15px;border-radius:8px;color:#855313;background:#fff7df;font-size:14px}
 .verdict.DIRECT{background:#e9faf5;color:#076953}
 .verdict.REJECT{background:#fff2f0;color:#ad3842}
+.verdict svg{flex:none;margin-top:2px}
+.verdict b{font-size:16px}
 .verdict p{margin-top:4px;font-size:13px}
-@media(max-width:720px){
+@container reuse (max-width:550px){
+  .audit th,.audit td{font-size:13px;padding:9px 6px}
+  .audit th:first-child,.audit th:last-child{width:20%}
+  .audit td span svg{display:none}
+  .verdict{margin:9px;padding:11px}
+
   .grain{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr)}
   .grain button{grid-column:1/-1}
   .criteria{grid-template-columns:1fr 1fr}
   .criteria label:last-child{grid-column:1/-1}
-  .assessment{padding:12px}
   dl{grid-template-columns:1fr;gap:3px}
   dd+dt{margin-top:7px}
 }

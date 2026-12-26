@@ -332,3 +332,52 @@ def test_cell_conflicts_expiry_and_drift_fail_closed(directory, factory):
         db.commit()
     assert _get(reader, path, period=NOV)["total"] == 0
     assert _get(author, versions, departmentId="a1")["total"] == 0
+
+
+def test_cancelled_schedule_replaced_at_earlier_date_with_audited_history(directory, factory):
+    from scripts import native_operations
+
+    clients, _ = directory
+    author, review, publish = (clients[k + "_admin"] for k in ("author", "review", "publish"))
+    reader = clients["reader"]
+    versions = ADMIN + "/versions"
+
+    def release(**kwargs):
+        row = _post(author, versions, _draft(**kwargs), 201)
+        return _act(publish, _act(review, _act(author, row, "submit"), "approve"), "publish")
+
+    original = release(validFrom="2098-01-01", validTo="2098-12-01")
+    path = PORTAL + "/items/" + original["itemId"]
+    future = release(validFrom="2099-01-01", baseVersionId=original["versionId"])
+    replacement = _draft(validFrom="2098-12-01", baseVersionId=future["versionId"])
+    _post(author, versions, replacement, 409)
+    _act(publish, future, "withdraw")
+    assert reader.get(path, params={"period": "2099-01-01"}).status_code == 404
+    # Cancellation must not defeat the predecessor's explicit end date.
+    _post(author, versions, {**replacement, "validFrom": "2098-11-30"}, 409)
+    draft = _post(author, versions, replacement, 201)
+    pending = _act(review, _act(author, draft, "submit"), "approve")
+    before = _get(reader, path, period="2098-11-30")["data"]
+    assert before["version"] == 1
+    assert reader.get(path, params={"period": "2099-01-01"}).status_code == 404
+    _act(publish, pending, "publish")
+    assert _get(reader, path, period="2098-12-01")["data"]["version"] == 3
+    assert _get(reader, path, period="2099-02-01")["data"]["version"] == 3
+    assert reader.get(path, params={"period": "2099-02-01", "asOf": before["asOf"]}).status_code == 404
+    events = _get(author, versions + "/" + future["versionId"] + "/decisions")["data"]
+    assert [e["action"] for e in events][-2:] == ["withdraw", "supersede"]
+    assert native_operations.run(factory)["status"] == "ok"
+
+
+def test_report_withdrawal_after_effective_date_does_not_allow_backdating(directory):
+    clients, _ = directory
+    author, review, publish = (clients[k + "_admin"] for k in ("author", "review", "publish"))
+    versions = ADMIN + "/versions"
+    first = _post(author, versions, _draft(validFrom="2000-01-01"), 201)
+    _act(publish, _act(review, _act(author, first, "submit"), "approve"), "publish")
+    second = _post(author, versions, _draft(validFrom="2001-01-01", baseVersionId=first["versionId"]), 201)
+    active = _act(publish, _act(review, _act(author, second, "submit"), "approve"), "publish")
+    _act(publish, active, "withdraw")
+    path = PORTAL + "/items/" + first["itemId"]
+    assert clients["reader"].get(path, params={"period": "2001-01-01"}).status_code == 404
+    _post(author, versions, _draft(validFrom="2000-12-31", baseVersionId=second["versionId"]), 409)

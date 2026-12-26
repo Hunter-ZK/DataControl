@@ -30,6 +30,8 @@ def validate():
         raise RuntimeError("Staging release gate requires scoped organization mode")
     if os.getenv("DATACONTROL_STAGING_PORTAL") != "1":
         raise RuntimeError("Staging release gate requires explicit Portal opt-in")
+    if os.getenv("DATACONTROL_SCOPED_METRICS", "0") not in {"0", "1"}:
+        raise RuntimeError("DATACONTROL_SCOPED_METRICS must be 0 or 1")
     if origin(False) == origin(True):
         raise RuntimeError("Staging requires separate Portal and Admin origins")
     url = make_url(DATABASE_URL)

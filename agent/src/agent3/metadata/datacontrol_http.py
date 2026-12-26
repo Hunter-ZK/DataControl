@@ -24,6 +24,34 @@ def _search_phrase(value: str) -> str:
     return cleaned.strip(" ，,。；;：:") or value.strip()
 
 
+def _partition_fields(row: dict[str, Any]) -> tuple[str, ...] | None:
+    """None means not supplied. Only an explicit declaration proves no partition."""
+    fields = row.get("partitionFields")
+    columns = row.get("columns") or []
+    if fields is None and columns and all(type(c.get("isPartitionKey")) is bool for c in columns):
+        keys = [c for c in columns if c["isPartitionKey"]]
+        if len(keys) > 1:
+            order = [c.get("partitionOrdinal") for c in keys]
+            if not all(type(n) is int and n > 0 for n in order) or len(set(order)) != len(order):
+                return None
+            keys.sort(key=lambda c: c["partitionOrdinal"])
+        fields = [c.get("columnName") for c in keys]
+    if fields is None:
+        return None
+    if not isinstance(fields, list) or not all(isinstance(f, str) and f.strip() for f in fields):
+        raise PortalMetadataError("Invalid partition metadata")
+    names = {str(c.get("columnName") or "").casefold() for c in columns}
+    field_names = {f.casefold() for f in fields}
+    if len(field_names) != len(fields) or not field_names.issubset(names):
+        raise PortalMetadataError("Unresolved partition fields")
+    for c in columns:
+        flag = c.get("isPartitionKey")
+        expected = str(c.get("columnName")).casefold() in field_names
+        if flag is not None and flag is not expected:
+            raise PortalMetadataError("Inconsistent partition metadata")
+    return tuple(fields)
+
+
 class PortalMetadataProvider:
     """Read-only MetadataProvider backed by the local DataControl Portal API.
 
@@ -50,6 +78,7 @@ class PortalMetadataProvider:
     @staticmethod
     def _brief(row: dict[str, Any]) -> TableMetadata:
         return TableMetadata(
+            partition_metadata_known=False,
             full_name=str(row.get("tableName") or row.get("technicalName") or row.get("assetId") or ""),
             description=str(row.get("bizDefinition") or row.get("snippet") or ""),
             aliases=tuple(value for value in (row.get("bizName"), row.get("title")) if value),
@@ -59,6 +88,10 @@ class PortalMetadataProvider:
 
     @staticmethod
     def _detail(row: dict[str, Any]) -> TableMetadata:
+        partitions = _partition_fields(row)
+        required = row.get("partitionFilterRequired", False)
+        if type(required) is not bool:
+            raise PortalMetadataError("Invalid partition filter policy")
         columns = tuple(
             ColumnMetadata(
                 name=str(item.get("columnName") or ""),
@@ -85,7 +118,10 @@ class PortalMetadataProvider:
             full_name=str(row.get("tableName") or row.get("assetId") or ""),
             description=description,
             columns=columns,
-            partition_fields=(),
+            partition_fields=partitions or (),
+            partition_metadata_known=partitions is not None,
+            partition_filter_required=required,
+            engine=str(row.get("engine") or ""),
             row_count_estimate=row.get("rowCount"),
             aliases=tuple(value for value in (row.get("bizName"),) if value),
             asset_id=str(row.get("assetId") or ""),

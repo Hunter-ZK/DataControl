@@ -197,3 +197,11 @@ def test_upgrade_from_existing_0008_creates_business_rule_lifecycle_table(tmp_pa
         assert {"rule_id", "asset_type", "asset_id"} <= _columns(connection, "biz_business_rule_asset")
     finally:
         connection.close()
+
+
+def test_fresh_upgrade_matches_alembic_metadata(tmp_path: Path) -> None:
+    # Separate interpreters are essential. Loading the API or previous migrations
+    # in the same process could mask incomplete metadata in env.py.
+    env = {**os.environ, "DATACONTROL_DATABASE_URL": f"sqlite:///{tmp_path / 'metadata.db'}"}
+    for args in (("upgrade", "head"), ("check",)):
+        subprocess.run([sys.executable, "-m", "alembic", *args], cwd=ROOT, check=True, env=env)

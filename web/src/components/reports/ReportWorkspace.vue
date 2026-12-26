@@ -3,7 +3,7 @@
     <section v-if="sheet" class="dc-card sheet-head">
       <el-button link type="primary" @click="backToMatches">返回原筛选结果</el-button>
       <strong>{{ sheet.reportCode }} · 表样 {{ sheet.formVersion }}</strong>
-      <span>整张表样按原统计日期和授权范围查询，已移除关键词、专题和来源表筛选。</span>
+      <span>统计日 {{ applied.period }} · 仅显示获授权的表项，已移除关键词、专题和来源表筛选。</span>
     </section>
     <section v-else-if="mode !== 'home'" class="dc-card filters">
       <form class="criteria" @submit.prevent="search()">
@@ -47,7 +47,7 @@
       <span>可更改统计日期或选择另一份报表。</span>
       <el-button link @click="cancelBaseline">取消基准</el-button>
     </div>
-    <div class="grid" :class="{ split: !!selected }">
+    <div class="grid" :class="{ split: !!selected || switchingCell }">
       <section v-if="mode !== 'home'" class="dc-card results" ref="results" tabindex="-1" v-loading="loading">
         <header>
           <h2>{{ sectionTitle }}</h2>
@@ -60,7 +60,7 @@
         <p v-if="applied.asOf" class="historical">历史资料 · {{ new Date(applied.asOf).toLocaleString('zh-CN') }} 前已记录</p>
         <p v-if="page && !page.data.length" class="dc-empty">当前统计日及授权范围内无匹配表项，请更换检索词或统计日期。</p>
         <FixedForms v-else-if="page && forms" :items="page.data" :offset="offset" :total="page.total"
-          :selected="selected?.versionId" :whole="!!sheet" @inspect="inspect" @expand="expand"/>
+          :selected="selected?.versionId" :initial-item="focusItem" :whole="!!sheet" @inspect="inspect" @expand="expand"/>
         <div v-else-if="page" class="table-wrap">
           <table>
             <thead><tr>
@@ -119,11 +119,17 @@
           <el-button :disabled="tickets.nextOffset == null" @click="tickets.nextOffset != null && loadIssues(tickets.nextOffset)">下页工单</el-button>
         </footer>
       </section>
-      <aside class="dc-card preview" ref="preview" v-if="selected" tabindex="-1" aria-label="表项详情">
+      <aside v-if="switchingCell" class="dc-card preview" role="status">正在核验表项与授权范围…</aside>
+      <aside class="dc-card preview" ref="preview" v-else-if="selected" tabindex="-1" aria-label="表项详情">
         <header>
-          <span>统计日 {{ applied.period }}</span>
+          <h2>表项详情</h2><span>统计日 {{ applied.period }}</span>
           <el-button link @click="closePreview">返回表项列表</el-button>
         </header>
+        <div class="source-links">
+          <el-button link type="primary" @click="visitSource(selected)">查看来源表</el-button>
+          <el-button link type="primary" @click="emit('navigate','reports',sourceContext(selected))">查看影响</el-button>
+          <el-button link type="primary" v-if="!applied.asOf && access.available" :disabled="selected.underReview" @click="emit('navigate','agent',{ itemId: selected.itemId, period: applied.period })">交给 Data Agent</el-button>
+        </div>
         <ReportFacts :row="selected"/>
         <LinkedMetrics v-if="metricsEnabled && !applied.asOf" :report-version-id="selected.versionId"
           :period="applied.period" @open="target=>emit('navigate','metrics',target)"/>
@@ -133,11 +139,6 @@
           <el-button v-if="baseline" type="primary" :disabled="acting || same" @click="compare">比较口径</el-button>
           <el-button v-if="!applied.asOf" :disabled="acting || !selected.citation || selected.underReview" @click="cite">核验并复制引用</el-button>
           <el-button v-if="!applied.asOf" :disabled="acting" @click="feedback = !feedback">提交纠错</el-button>
-        </div>
-        <div class="dc-toolbar">
-          <el-button link type="primary" @click="visitSource(selected)">查看来源表</el-button>
-          <el-button link type="primary" @click="emit('navigate','reports',sourceContext(selected))">查看影响</el-button>
-          <el-button link type="primary" v-if="!applied.asOf && access.available" :disabled="selected.underReview" @click="emit('navigate','agent',{ itemId: selected.itemId, period: applied.period })">交给 Data Agent</el-button>
         </div>
         <p v-if="notice" role="status" class="notice">{{ notice }}</p>
         <textarea v-if="copyText" aria-label="已核验引用" readonly :value="copyText" @focus="selectText"></textarea>
@@ -196,6 +197,7 @@ type Sheet = FormIdentity & { fromOffset:number }
 type ReportRequest = WorkspaceRequest & { reportView?: 'items' | 'forms'; sheet?: Sheet }
 const props = defineProps<{ metricsEnabled?: boolean; mode: 'home' | 'reports'; initial: ReportRequest }>()
 const forms=ref(props.initial.reportView !== 'items')
+const focusItem=ref<string>()
 const sheet=ref<Sheet | undefined>(props.initial.sheet)
 const pageSize=computed(()=>sheet.value ? 50 : 30)
 const emit = defineEmits<{
@@ -224,6 +226,7 @@ const page = ref<ReportPage<Report>>(), offset = ref(0)
 const loading = ref(false), acting = ref(false), error = ref(''), notice = ref(''), copyText = ref('')
 const feedback = ref(false), reason = ref('')
 const selected = ref<Report | null>(null)
+const switchingCell = ref(false)
 const comparison = ref<Comparison | null>(null)
 const baseline = ref<{ id: string; label: string; period: string; asOf?:string; version: number; versionId: string }>()
 const same = computed(() => baseline.value?.id === selected.value?.itemId && baseline.value?.period === applied.value.period && baseline.value?.asOf === applied.value.asOf)
@@ -237,6 +240,7 @@ let returnTo: HTMLElement | null = null
 function cancelBaseline() { baseline.value = undefined; comparison.value = null }
 function clearDetail() {
   clearVerification()
+  switchingCell.value = false
   selected.value = null
   comparison.value = null
   acting.value = feedback.value = false
@@ -315,6 +319,7 @@ async function load(start: number, focusId?: string) {
       ? await api.fixedForm(sheet.value,lookup.period,lookup.asOf,start,pageSize.value)
       : await api.items({...lookup,includeTopics:true}, start)
     if (id !== epoch) return
+    focusItem.value = focusId
     page.value = result
     if (focusId) await open(focusId)
   } catch (cause) {
@@ -372,7 +377,9 @@ function inspect(row: Report, event: MouseEvent) {
 async function open(itemId: string, expectedVersion?: string) {
   const id = ++epoch
   loading.value = false
+  const keepPanel = !!selected.value || switchingCell.value
   clearDetail()
+  switchingCell.value = keepPanel
   acting.value = true
   error.value = ''
   try {
@@ -391,14 +398,20 @@ async function open(itemId: string, expectedVersion?: string) {
       cancelBaseline()
       return
     }
+    switchingCell.value = false
     selected.value = item
     await nextTick()
+    if (id !== epoch) return
+    if (preview.value) preview.value.scrollTop = 0
     preview.value?.focus({ preventScroll: true })
     preview.value?.scrollIntoView({ block: 'nearest' })
   } catch (cause) {
     if (id === epoch) failed(cause)
   } finally {
-    if (id === epoch) acting.value = false
+    if (id === epoch) {
+      switchingCell.value = false
+      acting.value = false
+    }
   }
 }
 function closePreview() {
@@ -496,7 +509,7 @@ onBeforeUnmount(() => { ++epoch; ++ticketsEpoch })
 .recheck,.note,.outcome{margin-top:12px;font-size:13px;color:var(--dc-text-2);line-height:1.7}
 .recheck summary{color:var(--dc-primary-strong);cursor:pointer}.recheck .el-input{max-width:540px;margin:10px 10px 8px 0}
 .outcome{background:#f4f8ff;padding:10px 14px;border-radius:8px}
-.workspace { display: grid; gap: 16px; overflow-wrap: anywhere }
+.workspace { display: grid; grid-template-columns:minmax(0,1fr);container:report / inline-size; gap: 16px; overflow-wrap: anywhere }
 .dc-card { padding: 20px; min-width: 0 }
 .criteria { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px }
 .criteria label { display: grid; gap: 6px; color: var(--dc-text-2); font-size: 13px; font-weight: 650 }
@@ -508,7 +521,14 @@ onBeforeUnmount(() => { ++epoch; ++ticketsEpoch })
 .options { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; margin-top: 12px; font-size: 13px; color: var(--dc-text-2) }
 .options label { cursor: pointer }
 .grid { display: grid; gap: 14px; grid-template-columns: minmax(0,1fr) }
-.split { grid-template-columns: minmax(0,1.05fr) minmax(390px,1fr); align-items: start }
+.split { grid-template-columns: minmax(0,1fr) clamp(340px,32%,432px); align-items: start }
+.source-links { display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;margin-bottom:16px }
+.preview { position: sticky; top: 76px; max-height:calc(100dvh - 94px); overflow:auto; scrollbar-width:thin; scroll-margin-top:76px }
+.preview h2 { font-size:17px;color:var(--dc-text) }
+@container report (max-width:800px) {
+  .grid.split { grid-template-columns:minmax(0,1fr) }
+  .grid .preview {position:static;max-height:none;overflow:visible}
+}
 h2 { font-size: 18px; margin: 0 }
 .views { margin-left: auto; display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: #eff3f9 }
 .views button { cursor: pointer; padding: 6px 10px; background: transparent; color: var(--dc-text-2); border: 0; border-radius: 6px; font-size: 13px }
@@ -534,7 +554,7 @@ tr.chosen, tbody tr:hover { background: #f3f8ff }
 textarea { display: block; min-height: 88px; width: 100%; margin: 8px 0 }
 .notice { color: var(--dc-success) }
 .historical { font-size: 14px; color: #914608 }
-@media(max-width: 980px) { .split { grid-template-columns: minmax(0,1fr) } .dc-card { padding: 15px } }
+@media(max-width: 980px) { .dc-card { padding: 15px } }
 </style>
 
 <style scoped>

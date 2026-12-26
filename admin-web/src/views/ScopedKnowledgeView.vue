@@ -1,12 +1,17 @@
 <template>
-  <main class="knowledge">
-    <header class="head"><div><h1>部门业务知识治理</h1><p>编制、审核、发布由不同账户完成，仅可绑定本部门已授权资产。</p></div><el-button @click="refresh" :loading="busy">刷新</el-button></header>
-    <el-alert v-if="error" :title="error" type="error" :closable="false"/>
-    <section class="dc-card panel">
-      <div class="toolbar"><el-select v-model="department" :disabled="busy" placeholder="选择部门" @change="changeDepartment"><el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id"/></el-select>
+  <div class="governance-layout">
+    <nav aria-label="业务知识治理" class="governance-menu">
+      <div class="label">业务知识治理</div>
         <el-button :type="!reportMode && !metricMode ? 'primary' : 'default'" :aria-pressed="!reportMode && !metricMode" :disabled="busy" @click="setMode(false)">业务规则</el-button>
         <el-button :type="reportMode ? 'primary' : 'default'" :aria-pressed="reportMode" :disabled="busy" @click="setMode(true)">报送口径</el-button>
         <el-button v-if="metricsEnabled" :type="metricMode?'primary':'default'" :aria-pressed="metricMode" :disabled="busy" @click="setMode(false,true)">指标治理</el-button>
+      <p>编制、审核和发布需由不同账户完成。</p>
+    </nav>
+  <main class="knowledge">
+    <header class="head"><div><h1>部门业务知识治理</h1><p>仅可使用当前部门已授权的资产。</p></div><el-button @click="refresh" :loading="busy">刷新</el-button></header>
+    <el-alert v-if="error" :title="error" type="error" :closable="false"/>
+    <section class="dc-card panel">
+      <div class="toolbar"><el-select v-model="department" :disabled="busy" placeholder="选择部门" @change="changeDepartment"><el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id"/></el-select>
         <el-button v-if="!reportMode && !metricMode && can('author')" type="primary" @click="newDraft()">新增规则</el-button></div>
       <template v-if="!reportMode && !metricMode">
       <el-table :data="rules" v-loading="busy" empty-text="暂无规则">
@@ -42,6 +47,7 @@
       </el-form>
     </el-dialog>
   </main>
+  </div>
 </template>
 <script setup lang="ts">
 import {computed,defineAsyncComponent,onMounted,ref} from 'vue'
@@ -89,4 +95,21 @@ async function save(){if(busy.value)return;busy.value=true;dialogError.value='';
 async function transition(action:string){const row=selected.value;if(!row||busy.value)return;try{await ElMessageBox.confirm('确认执行该状态变更？','知识治理')}catch{return}busy.value=true;try{await api.transition(row.id,row.revision,action,note.value);await load()}catch(e){error.value=msg(e)}finally{busy.value=false}}
 onMounted(refresh)
 </script>
-<style scoped>.knowledge{max-width:1440px;margin:24px auto;padding:0 24px}.head,.toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.head h1{margin:0}.head p{color:var(--dc-text-2)}.panel{padding:20px;margin:16px 0}.toolbar{justify-content:flex-start;margin:12px 0}.toolbar .el-select,.toolbar .el-input{width:260px}.el-table{margin:16px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;line-height:1.7}</style>
+<style scoped>.knowledge{max-width:1440px;margin:24px auto;padding:0 24px}.head,.toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.head h1{margin:0}.head p{color:var(--dc-text-2)}.panel{padding:20px;margin:16px 0}.toolbar{justify-content:flex-start;margin:12px 0}.toolbar .el-select,.toolbar .el-input{width:260px}.el-table{margin:16px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;line-height:1.7}
+.governance-layout{display:grid;grid-template-columns:204px minmax(0,1fr);min-height:calc(100dvh - 68px)}
+.knowledge{width:100%;min-width:0;padding-inline:24px;margin:22px auto}
+.head h1{font-size:24px}.head p{font-size:14px;margin:4px 0}
+.governance-menu{padding:26px 14px;background:#10274a;display:flex;flex-direction:column;gap:6px}
+.governance-menu .label{font-size:13px;padding:0 14px 12px;color:#b3c9e7}
+.governance-menu .el-button{margin:0;justify-content:flex-start;color:#d9e6f7;border:0;background:none;height:44px;font-size:15px;border-radius:8px}
+.governance-menu .el-button:hover{background:#193862}
+.governance-menu .el-button[aria-pressed=true]{color:#fff;background:#244779;box-shadow:inset 3px 0 #6fb3ff}
+.governance-menu p{color:#adc5e6;border-top:1px solid #355076;margin:24px 12px 0;font-size:13px;padding-top:18px}
+.knowledge .panel{min-width:0}.panel>.toolbar{margin-top:0}
+@media(max-width:920px){
+  .governance-layout{display:block}.governance-menu{flex-direction:row;padding:8px;flex-wrap:wrap}
+  .governance-menu .label,.governance-menu p{display:none}
+  .governance-menu .el-button{height:36px;padding:0 10px;font-size:14px}
+  .knowledge{padding:0 12px}.panel{padding:12px}.toolbar .el-select{max-width:100%}
+}
+</style>

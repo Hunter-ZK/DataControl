@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -99,6 +99,13 @@ def public_answer(result: dict) -> dict:
     return {key: value for key, value in result.items() if key != "sessionId"}
 
 
+def _epoch_ms(value: datetime) -> int:
+    # Legacy database timestamps are naive UTC, irrespective of the portal host's timezone.
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return int(value.timestamp() * 1000)
+
+
 def serialize(db: Session, conv: AgentConversation) -> dict:
     messages = _decode(conv.legacy_messages_json, [])[:80]
     turns = db.execute(
@@ -126,8 +133,8 @@ def serialize(db: Session, conv: AgentConversation) -> dict:
         "sessionId": None,
         "pinned": conv.pinned, "messages": messages[-80:],
         "contextAsset": _decode(conv.context_asset_json, {}) if conv.context_asset_json else None,
-        "createdAt": int(conv.created_at.timestamp() * 1000),
-        "updatedAt": int(conv.updated_at.timestamp() * 1000),
+        "createdAt": _epoch_ms(conv.created_at),
+        "updatedAt": _epoch_ms(conv.updated_at),
         "lastRunStatus": turns[-1].status if turns else None,
     }
 

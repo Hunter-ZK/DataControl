@@ -1,6 +1,10 @@
 <template>
-  <el-dialog :model-value="true" width="min(960px,96vw)" top="4vh" :title="edit?'编辑指标草稿':base?'编制指标新版本':'新增指标'"
+  <el-drawer :model-value="true" size="min(900px,98vw)" :title="edit?'编辑指标草稿':base?'编制指标新版本':'新增指标'"
     :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving" @close="emit('cancel')">
+    <nav aria-label="编制步骤">
+      <button type="button" v-for="(label,index) in ['基本口径','计算关系','结果绑定']" :key="label"
+        @click="jump(index)">{{index+1}}　{{label}}</button>
+    </nav>
     <form id="metric-editor" @submit.prevent="save">
       <p class="tip">本表单登记指标定义、计算关系与 ADS 结果位置。请勿填写实际数值、样本行、SQL 或数据库凭据。</p>
       <fieldset :disabled="saving">
@@ -62,7 +66,7 @@
           <section v-for="(cell,i) in cells" :key="cell.key" :aria-label="'结果 '+(i+1)">
             <div class="tools">
               <b>结果 {{i+1}}</b>
-              <span v-if="cell.formCode">{{cell.formCode}} · {{cell.position}}</span>
+              <span v-if="cell.formCode" class="position">{{cell.formCode}} · {{cell.position.toUpperCase() || '待定位'}}　{{form.name}}</span>
               <el-button type="danger" link :disabled="saving" @click="cells.splice(i,1)">移除结果</el-button>
             </div>
             <div class="fields">
@@ -117,7 +121,7 @@
       <el-button @click="emit('cancel')" :disabled="saving">取消</el-button>
       <el-button type="primary" form="metric-editor" native-type="submit" :loading="saving">保存指标草稿</el-button>
     </template>
-  </el-dialog>
+  </el-drawer>
 </template>
 <script setup lang="ts">
 import {computed, onBeforeUnmount, onMounted, reactive, ref} from 'vue'
@@ -167,6 +171,11 @@ function resetAdditive(){
 }
 function limitAdditive(cell:Cell){
   cell.additiveDimensions=cell.additiveDimensions.filter(d=>split(cell.grain).includes(d))
+}
+function jump(index:number){
+  const fieldset=document.querySelectorAll<HTMLFieldSetElement>('#metric-editor fieldset')[index]
+  fieldset?.scrollIntoView({block:'start'})
+  fieldset?.querySelector<HTMLElement>('input:not(:disabled),select,textarea,button')?.focus({preventScroll:true})
 }
 function addResult(){
   if(!cells.value.length && !assets.value.length)search()
@@ -257,7 +266,10 @@ async function save(){
 </script>
 
 <style scoped>
-form { max-height:60vh; padding:0 8px; overflow:auto; color:var(--dc-text) }
+nav{display:flex;gap:10px;margin:0 8px 14px;flex-wrap:wrap}
+nav button,.position{color:var(--dc-primary-strong);border:none;border-radius:6px;background:#edf4ff;padding:6px 12px;font-size:14px}
+nav button{cursor:pointer}nav button:hover{background:#dbeafe}
+form { max-height:calc(100dvh - 290px); min-height:160px; padding:0 8px; overflow:auto; color:var(--dc-text) }
 fieldset { border:1px solid var(--dc-border); padding:16px; border-radius:10px; min-width:0; margin:12px 0 18px }
 legend { font-weight:700; padding:0 8px; color:var(--dc-primary-strong) }
 .tip,small { color:var(--dc-text-2); font-size:13px; margin:6px 0; text-align:left }

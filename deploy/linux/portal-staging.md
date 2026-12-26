@@ -47,6 +47,7 @@
 1. 按[签收记录](../../docs/v2/native-signoff.md)分开管理门户、智能指引、长任务与合成试验。仅供隔离预发布。部门资产入口通过组织角色逐批授予。授权变动后需复查历史链接与结果。
 2. 指引试验在同一部门内同时授予 BASIC、AGENT。设置 `DATACONTROL_SCOPED_GUIDANCE=1` 和 `DATACONTROL_GUIDANCE_COHORT='[["单位ID","部门ID"]]'`，将两个标识换成实际 ID。未列入的单位或部门不能访问。空值、非法格式均不开通。答案来自内部授权元数据，无模型、无外部工具。
 3. 任务使用 `DATACONTROL_SCOPED_WORK=1` 与 `DATACONTROL_WORK_COHORT`，名单采用同一格式，只列已通过指引核验的部门。新配置需同时应用于 API、两个 Worker 和接替节点，按批次重新启动。关闭时先停新提交并排空或取消工作，紧急撤权先撤销用户授权并检查所有副本。任务结果仅供本人确认，不能发布或执行 SQL。
+4. 指标库在预发布默认关闭。按 [指标库验收手册](../../docs/v2/metric-library.md) 确认资产与发布授权、历史可见范围和复用判定，获批后在全部副本统一设置 `DATACONTROL_SCOPED_METRICS=1` 并重启。分别核对门户、管理端入口及授权 API。回退时全量恢复为 `0`，核对两端菜单隐藏及指标 API 返回 404。配置仅接受 `0` 或 `1`。
 4. 把审核后的 `datacontrol-worker@.service`、`datacontrol-maintenance.service` 和 `datacontrol-maintenance.timer` 放入 systemd 单元目录。核对路径、权限和应用库地址。先用相同环境运行 `.venv/bin/python scripts/native_operations.py` 检查对账。它只输出汇总数字。退出码 0 正常，1 有告警，2 配置或执行错误，3 另一个副本持锁。定时巡检默认只读，每 15 分钟加随机延时。另行批准 `--cleanup` 后每批最多删除 1,000 条已过期且创建超过 24 小时的核对引用。审计和任务保留。
 5. 两个 API 和两个 Worker 按每进程最多 10 个连接估算为 40 个连接。另加巡检、导入、迁移、接管及 DBA 余量。每个 API 进程最多 8 个进库请求，登录在进入共享名额前独立排队。超载返回 503 和 Retry-After。Worker 进程各有连接池。仍须用目标机器确认预算。
 6. `DATACONTROL_OBSERVABILITY=1` 时收集 stderr 脱敏请求事件。按路由模板、状态码、耗时、complete 和响应 X-Request-ID 定位。代理、Uvicorn、APM 和异常收集器不得记录请求参数、正文、票据、Cookie 或连接参数。将 503、积压、失联租约、对账异常和未完成响应接入值班告警，演练到人。复核权限与保留期。

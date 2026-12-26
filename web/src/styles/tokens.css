@@ -1,14 +1,14 @@
 :root {
   /* DataControl professional light workspace */
-  --dc-bg: #edf4fd;
+  --dc-bg: #f2f6fc;
   --dc-surface: #ffffff;
   --dc-surface-soft: #f1f7ff;
-  --dc-border: #d6e3f5;
+  --dc-border: #dce6f2;
   --dc-border-strong: #b8cdea;
   --dc-text: #172c4d;
   --dc-text-2: #586c87;
-  --dc-text-3: #8393a8;
-  --dc-primary: #2563eb;
+  --dc-text-3: #60758f;
+  --dc-primary: #205dea;
   --dc-primary-strong: #1d4ed8;
   --dc-primary-soft: #eef4ff;
   --dc-accent: #3979ed;
@@ -17,12 +17,12 @@
   --dc-danger: #cb3845;
   --dc-radius-sm: 8px;
   --dc-radius-md: 12px;
-  --dc-radius-lg: 16px;
-  --dc-shadow-sm: 0 4px 16px rgba(31, 76, 151, 0.075);
+  --dc-radius-lg: 13px;
+  --dc-shadow-sm: 0 3px 10px rgba(29, 63, 120, .04);
   --dc-shadow-md: 0 16px 42px rgba(26, 69, 141, 0.13);
   --dc-container: 1450px;
-  --dc-sidebar: 228px;
-  --dc-agent: #2563eb;
+  --dc-sidebar: 204px;
+  --dc-agent: #205dea;
   --dc-agent-soft: #eef4ff;
   --dc-font-xs: 13px;
   --dc-font-sm: 13px;
@@ -33,7 +33,7 @@
   --dc-space-unit: 4px;
   --dc-topbar: 64px;
   --dc-mono: "SFMono-Regular", "JetBrains Mono", Consolas, "Liberation Mono", monospace;
-  --el-color-primary: #2563eb;
+  --el-color-primary: var(--dc-primary);
   --el-border-color: #e3eaf4;
   --el-text-color-primary: #172c4d;
   --el-text-color-regular: #586c87;

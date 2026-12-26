@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -312,9 +312,19 @@ def _save(db, actor, item, row, action, note="", recorded=None):
     return envelope(_admin_records(db, actor, [(item, row)])[0])
 
 
+def _cancelled_after(row):
+    # Dates are compared with the immutable UTC withdrawal day, not today's date.
+    # An absent or inconsistent timestamp is not proof of a pre-effective cancellation.
+    return and_(Version.item_id == row.item_id, Version.status == "WITHDRAWN",
+                Version.superseded_at.is_(None), Version.published_at.is_not(None),
+                Version.withdrawn_at.is_not(None), Version.withdrawn_at >= Version.published_at,
+                func.date(Version.withdrawn_at) < Version.valid_from, Version.valid_from > row.valid_from)
+
+
 def _validate_period(db, row):
     prior = db.scalar(select(Version).where(Version.item_id == row.item_id,
-                      Version.published_at.is_not(None), Version.superseded_at.is_(None))
+                      Version.published_at.is_not(None), Version.superseded_at.is_(None),
+                      ~_cancelled_after(row))
                       .order_by(Version.valid_from.desc()).limit(1))
     if prior:
         if row.valid_from < prior.valid_from:
@@ -442,13 +452,21 @@ def _publish(db, actor, item, row, at):
     for other in peers:
         if other.position == row.position or (other.topic, other.report_name) != (row.topic, row.report_name):
             raise HTTPException(409, "同版表样的位置重复或专题、报表名称不一致")
+    # A withdrawal still stops the predecessor until a new independently approved
+    # revision takes over. Keep the old boundary for historical as-of queries.
+    replaced = list(db.scalars(select(Version).where(_cancelled_after(row))))
     if prior and prior.valid_from == row.valid_from:
-        prior.superseded_at = at
-        if prior.status == "PUBLISHED":
-            prior.status = "SUPERSEDED"
-        prior.revision += 1
-        _decision(db, actor, prior, "supersede", "由同一生效日的核准修订替代", at)
-        audit(db, actor, "REPORT_SUPERSEDE", prior.id, item.tenant_id)
+        replaced.append(prior)
+    for old in replaced:
+        old.superseded_at = at
+        if old.status == "PUBLISHED":
+            old.status = "SUPERSEDED"
+        old.revision += 1
+        note = ("由同一生效日的核准修订替代" if old.valid_from == row.valid_from
+                else "生效前已撤回，由较早起日的核准修订替代")
+        _decision(db, actor, old, "supersede", note, at)
+        audit(db, actor, "REPORT_SUPERSEDE", old.id, item.tenant_id)
+    if replaced:
         _flush(db)
     row.status, row.publisher_id, row.published_at = "PUBLISHED", actor.id, at
 

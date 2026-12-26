@@ -3,7 +3,7 @@
     <aside class="sidebar">
       <RouterLink class="brand" :to="portal ? '/scoped' : '/'">
         <span class="brand-mark"><Layers3 :size="21" :stroke-width="2.2"/></span>
-        <span class="brand-copy"><b>DataControl</b><small>数据资产与智能工作台</small></span>
+        <span class="brand-copy"><b>DataControl</b><small>数据资产工作台</small></span>
       </RouterLink>
 
       <button class="collapse-nav" :aria-label="navCollapsed ? '展开侧边栏' : '折叠侧边栏'" :title="navCollapsed ? '展开导航' : '收起导航'" @click="navCollapsed=!navCollapsed"><PanelLeftClose :size="16"/></button>
@@ -46,10 +46,10 @@
           <AssetIcon :type="breadcrumbType" :size="17" mode="inline"/>
           <span class="crumb">{{ portal ? sections[portal].label : route.meta.title || '工作台' }}</span>
         </div>
-        <button class="command" aria-label="打开全局资产搜索" @click="commandOpen=true">
+        <button v-if="portal!=='home'" class="command" aria-label="打开全局资产搜索" @click="commandOpen=true">
           <Search :size="17" /><span>搜索数据集、字段、指标、标准…</span><kbd>{{ isMac ? '⌘ K' : 'Ctrl K' }}</kbd>
         </button>
-        <div class="top-actions">
+        <div class="top-actions" :class="{'home-actions':portal==='home'}">
           <button v-if="portal && access.available" class="soft-action" @click="navigate('agent')"><Sparkles :size="17" />智能问数</button>
           <RouterLink v-else-if="!portal" to="/agent" class="soft-action"><Sparkles :size="17" />智能问数</RouterLink>
           <button v-if="portal" class="icon-button help-link" title="使用说明" aria-label="使用说明" @click="help=true"><CircleHelp :size="17"/></button>
@@ -335,25 +335,13 @@ onBeforeUnmount(() => {clearTimeout(lookupTimer); window.removeEventListener('ke
 @media(max-width:1080px){.nav-section{display:none}.nav-group{margin-bottom:13px}}
 @media(max-width:820px){.top-left{min-width:0}}
 
-/* Visual hierarchy: active navigation is a vivid anchored rail, not a pale text row. */
-.shell{background:transparent}
-.sidebar{background:linear-gradient(180deg,#fdfefe 0%,#f7fbff 100%);border-right:1px solid #d6e5f6;box-shadow:4px 0 26px rgba(38,83,153,.035)}
-.brand{height:67px}
-.brand-mark{width:46px;height:46px;border-radius:14px;background:linear-gradient(145deg,#2767eb,#4aa1fa);box-shadow:0 9px 24px rgba(37,99,235,.23)}
-.brand-copy b{font-size:19px;color:#14294d}
-.brand-copy small{font-size:12px;color:#8496ae}
-.nav-section{font-size:12px;font-weight:790;color:#92a0b5;padding:15px 14px 7px}
-.nav-item{min-height:49px;padding:12px 14px;font-size:14px;font-weight:590;border-radius:11px;gap:13px}
-.nav-item:hover{background:#eaf3ff}
-.nav-item.router-link-exact-active{background:linear-gradient(95deg,#e7f1ff,#f1f7ff);color:#195bd0;box-shadow:inset 4px 0 #3274ed,0 4px 13px rgba(42,93,172,.08)}
-.topbar{background:rgba(255,255,255,.96);border-bottom:1px solid #d4e2f4;box-shadow:0 3px 15px rgba(30,75,153,.045)}
-.command{border:1px solid #d4e1f4;background:#f1f6fe;height:42px;border-radius:11px}
-.command:hover{background:white;border-color:#a7c5f5}
-.soft-action{background:linear-gradient(105deg,#2767ec,#4485f2);color:white!important;border:0;border-radius:9px;padding:11px 15px;font-size:13px;box-shadow:0 6px 17px rgba(37,99,235,.17)}
-.soft-action:hover{filter:brightness(1.045)}
-.crumb{font-size:14px;font-weight:680}
-.sidebar-foot{background:rgba(240,246,255,.67);border-radius:10px}
-
+.brand-mark{width:39px;height:39px;border-radius:12px;background:linear-gradient(135deg,#164cea,#429dff);box-shadow:0 4px 11px #0f66ff26}
+.brand-copy small{font-size:12px;color:var(--dc-text-2)}
+.home-actions{margin-left:auto}
+.soft-action{border:0;background:var(--dc-primary);color:white!important;font-size:14px;font-weight:560}
+.home-actions .soft-action{background:white;color:var(--dc-primary)!important;border:1px solid var(--dc-border)}
+.crumb{font-size:14px;font-weight:650}
+.scoped-nav .nav-item{font-size:15px;gap:12px}
 .nav{overflow-y:auto;scrollbar-width:thin;scrollbar-color:#d0dff4 transparent;min-height:0}.sidebar{min-height:0}.mobile-links a{font-size:14px}.command-results button{font-size:14px}.command-results code{font-size:12px}
 button.nav-item{background:none;border:none;cursor:pointer;width:100%;text-align:left}
 button.nav-item:hover{background:#eaf3ff}

@@ -2,7 +2,7 @@
 from datetime import timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -40,23 +40,28 @@ def visit(db, actor, member, day, metric_id, version_id):
 
 def history(db, actor, member, day, metric_id):
     allowed, _ = _selected(db, actor, member, day, metric_id)
-    # Supersession still applies when a successor was later withdrawn.
-    last = (select(Version.id, func.lead(Version.valid_from, type_=Version.valid_from.type).over(
-        order_by=(Version.valid_from, Version.version)).label("until"))
-        .where(Version.metric_id == metric_id, Version.published_at.is_not(None)).subquery())
+    last = registry._intervals(Version.metric_id == metric_id)
     rows = db.execute(select(Version, last.c.until).join(last, last.c.id == Version.id)
-                      .where(registry.approved(), Version.valid_from <= day)
+                      .where(registry.approved(), Version.valid_from <= day,
+                             or_(last.c.until.is_(None), last.c.until > Version.valid_from))
                       .order_by(Version.valid_from.desc(), Version.version.desc())).all()
     grains = {}
     visible = registry.searchable_bindings(db, actor, member.tenant_id, allowed, day)
-    for v, freq, grain in db.execute(visible.with_only_columns(Binding.version_id, Binding.frequency, Binding.grain)
-                                     .where(Binding.version_id.in_([v.id for v, _ in rows]))
-                                     .order_by(Binding.ordinal)):
+    specs = {row.id: MetricSpec.model_validate_json(row.spec) for row, _ in rows}
+    for v, ordinal, freq, grain in db.execute(
+            visible.with_only_columns(Binding.version_id, Binding.ordinal, Binding.frequency, Binding.grain)
+            .where(Binding.version_id.in_(list(specs))).order_by(Binding.ordinal)):
+        results = specs[v].results
+        if not 0 <= ordinal < len(results):
+            continue
+        signed = results[ordinal]
+        if (signed.frequency, " × ".join(signed.dimensions)) != (freq, grain):
+            continue
         label = {"DAY": "日", "MONTH": "月", "QUARTER": "季", "YEAR": "年"}[freq]
         grains.setdefault(v, []).append(label + " × " + (grain or "合计"))
     result = []
     for row, until in rows:
-        spec = MetricSpec.model_validate_json(row.spec)
+        spec = specs[row.id]
         result.append(dict(versionId=row.id, version=row.version, name=row.name, topic=row.topic,
                            systemCode=row.system_code, systemName=row.system_code, effectiveFrom=row.valid_from,
                            effectiveTo=until, definition=spec.definition, unit=spec.unit,

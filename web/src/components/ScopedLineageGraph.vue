@@ -13,7 +13,7 @@
   <div class="chart">
     <div class="legend">
       <span><KeyRound :size="12" />主键</span>
-      <span class="sample">表关系</span><span class="sample mapped">字段映射</span>
+      <span v-if="!pin" class="sample">表关系</span><span class="sample mapped">字段映射</span>
       <span class="sample unknown">推断或待核验</span>
       <span class="mobile-hint">追踪时上下游字段同步高亮</span>
     </div>
@@ -200,7 +200,7 @@ function draw(){
   const current=visible[1].get(props.row.assetId)
   for(const side of [0,2]){
     for(const card of lanes.value[side].items){
-      if(card.fieldOnly)continue
+      if(props.pin || card.fieldOnly)continue
       const peer=visible[side].get(card.id)
       if(side===0)connect(peer?.head,current?.head,card.confirmed,false)
       else connect(current?.head,peer?.head,card.confirmed,false)
@@ -257,7 +257,7 @@ p{padding:12px 0;text-align:center}
 .reveal span{overflow-wrap:anywhere}
 .reveal svg,.meta svg,.pk{flex-shrink:0}
 .chart{padding:12px 14px 18px;background:radial-gradient(#d9e4f7 1px,transparent 1px) 0 0/15px 15px,#f7faff}
-.legend{font-size:11px;flex-wrap:wrap;gap:6px 16px;justify-content:center;padding:2px 0 6px}
+.legend{font-size:12px;flex-wrap:wrap;gap:6px 16px;justify-content:center;padding:2px 0 6px}
 .legend .mobile-hint{display:none}
 .sample::before{content:'';width:18px;border-top:2px solid #477edf}
 .mapped::before{border-color:#008579}
@@ -269,15 +269,15 @@ p{padding:12px 0;text-align:center}
 .field-edge.traced{stroke-width:2.25}
 .lane{display:grid;grid-template-rows:36px auto;min-width:0}
 .lane-head{justify-content:center;gap:5px;font-weight:600;font-size:12px}
-.pager{font-size:11px;gap:1px}.pager button{display:grid;place-items:center;width:19px;height:25px}
+.pager{font-size:12px;gap:1px}.pager button{display:grid;place-items:center;width:19px;height:25px}
 .nodes{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-content:center}
 .node{background:white;border:1px solid #b7cdef;border-radius:10px;overflow:hidden;box-shadow:var(--dc-shadow-sm);color:var(--dc-text)}
 .node.maybe{border-style:dashed;border-color:#91a9c5}
 .node.center{border-color:#3673d4;box-shadow:0 4px 14px #24579820}
 .node-head{display:grid;gap:4px;padding:9px 10px;box-sizing:border-box;width:100%;color:inherit;text-align:left;background:#f0f6ff}
 .node-head b,.node-head code,.meta span,.identity code,.identity small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.node-head code{display:block;font-family:var(--dc-mono);font-size:11px;color:var(--dc-text-2)}
-.meta{font-size:11px;color:#3760a3}
+.node-head code{display:block;font-family:var(--dc-mono);font-size:12px;color:var(--dc-text-2)}
+.meta{font-size:12px;color:#3760a3}
 .meta .count{margin-left:auto}
 button.node-head:hover{background:#e0eeff}
 .center .node-head{background:linear-gradient(115deg,#215add,#397de8);color:white}
@@ -285,11 +285,11 @@ button.node-head:hover{background:#e0eeff}
 .columns{max-height:clamp(390px,55vh,640px);overflow-y:auto;scrollbar-width:thin;scrollbar-color:#b8cae4 transparent}
 .field{gap:0;border-top:1px solid #edf1f8}
 .field:hover,.field:focus-within{background:#f2f7ff}
-.field-name{padding:7px 8px;min-width:0;flex:1;text-align:left;color:inherit}
+.field-name{padding:6px 9px;min-width:0;flex:1;text-align:left;color:inherit}
 .identity{display:flex;gap:7px;min-width:0;align-items:baseline}
-.identity code{font:500 12px var(--dc-mono);flex-shrink:0;max-width:100%}
-.identity small{color:var(--dc-text-2);font-size:11px}
-.matches{margin-left:auto;color:#00786c;background:#e3f7f3;padding:1px 4px;border-radius:4px;font-size:11px;font-weight:600}
+.identity code{font:500 13px var(--dc-mono);flex-shrink:0;max-width:100%}
+.identity small{color:var(--dc-text-2);font-size:12px}
+.matches{margin-left:auto;color:#00786c;background:#e3f7f3;padding:1px 4px;border-radius:4px;font-size:12px;font-weight:600}
 .hit,.selected{color:#075e5b;background:#def6f2;box-shadow:inset 3px 0 #008579}
 .hit .matches,.selected .matches{background:#fff}
 .pk,.legend svg{color:#9b6609}

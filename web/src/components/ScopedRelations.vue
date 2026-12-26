@@ -15,9 +15,13 @@
           </button>
         </header>
         <dl class="summary-grid">
-          <div><dt>上游资产</dt><dd>{{ ready ? upstreamCount : '—' }}</dd></div>
-          <div><dt>下游资产</dt><dd>{{ ready ? downstreamCount : '—' }}</dd></div>
-          <div><dt>字段映射</dt><dd>{{ mappings.length }}{{ truncated ? '+' : '' }}</dd></div>
+          <div v-if="pin" class="trace-summary" aria-live="polite">
+            <dt>当前追踪　{{selectedColumn?.columnName}}</dt>
+            <dd>{{fields.length}} 条映射 · {{fields.filter(e=>e.target.id===pin).length}} 上游 / {{fields.filter(e=>e.source.id===pin).length}} 下游</dd>
+          </div>
+          <div v-if="!pin"><dt>上游资产</dt><dd>{{ ready ? upstreamCount : '—' }}</dd></div>
+          <div v-if="!pin"><dt>下游资产</dt><dd>{{ ready ? downstreamCount : '—' }}</dd></div>
+          <div><dt>已载入字段映射</dt><dd>{{ mappings.length }}{{ truncated ? '+' : '' }}</dd></div>
           <div><dt>已确认表关系</dt><dd>{{ ready ? confirmed : '—' }}</dd></div>
         </dl>
 
@@ -93,7 +97,7 @@ import type { ScopedDatasetDetail, ScopedFieldEnd, ScopedLineagePage } from '@/a
 import ScopedLineageGraph, { type ScopedNeighbour } from './ScopedLineageGraph.vue'
 
 const props=defineProps<{row:ScopedDatasetDetail; edges:ScopedNeighbour[]; pages?:ScopedLineagePage[]; status:string; focusField?:string; more?:boolean}>()
-const emit=defineEmits<{open:[id:string,field?:string];retry:[];more:[];clearFocus:[]}>()
+const emit=defineEmits<{open:[id:string,field?:string];retry:[];more:[];'update:focusField':[id?:string]}>()
 const workspaceId='lineage-workspace-'+useId()
 const workspace=ref<HTMLDialogElement>()
 const expanded=ref(false)
@@ -129,29 +133,21 @@ const mappings=computed(()=>{
     link.target.datasetId,link.target.id,link.evidence,link.relationType]),link])).values())
 })
 const term=ref(''), proof=ref(''), relationType=ref('')
-const pin=ref('')
 const graph=ref<HTMLElement>()
 const batchSize=100
 const fieldLimit=ref(batchSize)
 const directions=['全部','上游来源','下游使用'] as const
 const direction=ref<typeof directions[number]>('全部')
-const selectedColumn=computed(()=>props.row.columns.find(c=>c.assetId===pin.value))
-function clearPin(){pin.value='';emit('clearFocus')}
+const selectedColumn=computed(()=>props.row.columns.find(c=>c.assetId===props.focusField))
+const pin=computed(()=>selectedColumn.value?.assetId ?? '')
+function clearPin(){emit('update:focusField',undefined)}
 function trace(id:string){
   if(pin.value===id){ clearPin(); return }
-  // A new trace starts in both directions, independently of a prior list search.
-  if(props.focusField)emit('clearFocus')
-  pin.value=id
-  direction.value='全部'
-  proof.value=relationType.value=''
-  term.value=''
+  emit('update:focusField',id)
 }
-watch(()=>props.focusField, (id,previous)=>{
-  if(!id){
-    if(pin.value===previous)pin.value=''
-    return
-  }
-  pin.value=id
+watch(pin, id=>{
+  if(!id)return
+  // A new trace starts in both directions, independently of a prior list search.
   term.value=''
   direction.value='全部'
   proof.value=relationType.value=''
@@ -223,7 +219,7 @@ article{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 30px
 article button{display:grid;gap:4px;text-align:left;min-width:0;overflow-wrap:anywhere}
 article button:hover code{text-decoration:underline}
 article code{font-size:12px;font-family:var(--dc-mono)}
-article button small{color:var(--dc-text-2);font-size:11px}
+article button small{color:var(--dc-text-2);font-size:12px}
 .evidence{justify-self:end;color:#775719;background:#fff6e6;padding:4px 7px;border-radius:6px}
 .evidence.verified{color:var(--dc-success);background:#edf9f5}
 .empty,.notice{line-height:1.65;text-align:center;padding:18px}
@@ -236,4 +232,9 @@ article button small{color:var(--dc-text-2);font-size:11px}
   .filters{padding:9px}.filters button{padding:6px}
 }
 @media(max-width:600px){dialog{padding:14px}}
+.summary-grid .trace-summary{grid-column:span 2;background:#e9faf4;border-color:#c0eade;overflow-wrap:anywhere}
+.trace-summary dd{color:#076856}
+.summary-grid>div{padding:8px 12px}
+.summary-grid dd{font-size:15px;margin:2px 0}
+@media(min-width:860px){dialog{width:min(1320px,96vw)}}
 </style>

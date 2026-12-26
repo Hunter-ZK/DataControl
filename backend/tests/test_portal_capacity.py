@@ -61,3 +61,29 @@ def test_queued_logins_do_not_block_the_portal():
         assert len(reached) == 2 and reached[-1].endswith("login")
 
     asyncio.run(run())
+
+
+def test_login_queue_timeout_releases_capacity_for_next_request():
+    async def run():
+        state = SimpleNamespace(login_slots=asyncio.Semaphore(0), portal_slots=asyncio.Semaphore(1))
+        responses, reached = [], []
+
+        async def app(scope, receive, send):
+            reached.append(scope["path"])
+
+        async def send(message):
+            responses.append(message)
+
+        capacity = PortalCapacity(app, login_wait_seconds=.015)
+        scope = {"type": "http", "path": "/api/v1/admin/auth/login", "app": SimpleNamespace(state=state)}
+        await capacity(scope, None, send)
+        assert responses[0]["status"] == 503
+        assert (b"retry-after", b"2") in responses[0]["headers"]
+        assert (b"cache-control", b"no-store") in responses[0]["headers"]
+        assert not reached and state.login_slots.locked() and not state.portal_slots.locked()
+        state.login_slots.release()
+        await capacity(scope, None, send)
+        assert reached == [scope["path"]]
+        assert not state.login_slots.locked() and not state.portal_slots.locked()
+
+    asyncio.run(run())

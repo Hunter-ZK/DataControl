@@ -4,6 +4,7 @@ import re
 
 from agent3.contracts.authz import AuthzContext
 from agent3.metadata.provider import MetadataProvider
+from agent3.semantic.filter_contract import SCALAR_OPERATORS, valid_filter_value
 from agent3.semantic.models import (
     Additivity,
     ComparisonKind,
@@ -48,7 +49,8 @@ def _literal(value: object) -> str:
         return "TRUE" if value else "FALSE"
     if isinstance(value, (int, float)):
         return str(value)
-    return "'" + str(value).replace("'", "''") + "'"
+    # Hive reads adjacent quoted literals as CONCAT, losing embedded quotes.
+    return "'" + str(value).replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
 def _like_literal(value: object, *, prefix: str = "", suffix: str = "") -> str:
@@ -59,18 +61,15 @@ def _like_literal(value: object, *, prefix: str = "", suffix: str = "") -> str:
 def _filter_sql(item: MandatoryFilter) -> str:
     field = _ident(item.field)
     op = item.op.strip().casefold()
-    scalar_ops = {"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
-    if op in scalar_ops:
-        return f"{field} {scalar_ops[op]} {_literal(item.value)}"
+    if not valid_filter_value(item):
+        raise SemanticCompileError(f"unsupported or invalid filter: {op}")
+    if op in SCALAR_OPERATORS:
+        return f"{field} {SCALAR_OPERATORS[op]} {_literal(item.value)}"
     if op in {"in", "not_in"}:
-        if not isinstance(item.value, (list, tuple, set)) or not item.value:
-            raise SemanticCompileError(f"filter '{op}' requires a non-empty list")
         values = ", ".join(_literal(value) for value in item.value)
         keyword = "NOT IN" if op == "not_in" else "IN"
         return f"{field} {keyword} ({values})"
     if op == "between":
-        if not isinstance(item.value, (list, tuple)) or len(item.value) != 2:
-            raise SemanticCompileError("filter 'between' requires exactly two values")
         return f"{field} BETWEEN {_literal(item.value[0])} AND {_literal(item.value[1])}"
     if op == "contains":
         return f"{field} LIKE {_like_literal(item.value, prefix='%', suffix='%')} ESCAPE '\\\\'"

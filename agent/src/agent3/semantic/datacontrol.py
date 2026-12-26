@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import math
 import re
 from typing import Any
 
@@ -10,6 +9,7 @@ import httpx
 from agent3.contracts.authz import AuthzContext
 from agent3.metadata.service_auth import portal_headers
 from agent3.metadata.datacontrol_http import PortalMetadataError, PortalMetadataProvider
+from agent3.semantic.filter_contract import valid_filter_value
 from agent3.semantic.models import Additivity, MandatoryFilter, MetricDefinition, MetricKind
 from agent3.semantic.registry import SemanticRegistry
 
@@ -42,19 +42,9 @@ def _valid_filter(item):
         return False
     if not isinstance(op, str):
         return False
-    op = op.casefold()
-    if op in {"is_null", "is_not_null"}:
-        return value is None
-    if op in {"in", "not_in", "between"}:
-        if not isinstance(value, list) or not value or (op == "between" and len(value) != 2):
-            return False
-        values = value
-    elif op in {"eq", "ne", "gt", "gte", "lt", "lte", "contains", "startswith", "endswith"}:
-        values = [value]
-    else:
+    if op != op.strip() or isinstance(value, (tuple, set)):
         return False
-    return all((isinstance(v, str) and v.strip()) or isinstance(v, int)
-               or (isinstance(v, float) and math.isfinite(v)) for v in values)
+    return valid_filter_value(MandatoryFilter(field, op, value))
 
 
 def _mandatory_filters(value: Any) -> tuple[MandatoryFilter, ...]:
