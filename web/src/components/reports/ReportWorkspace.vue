@@ -50,7 +50,7 @@
     <div class="grid" :class="{ split: !!selected || switchingCell }">
       <section v-if="mode !== 'home'" class="dc-card results" ref="results" tabindex="-1" v-loading="loading">
         <header>
-          <h2>{{ sectionTitle }}</h2>
+          <h2><FileSpreadsheet :size="19" aria-hidden="true"/>{{ sectionTitle }}</h2>
           <small v-if="page">{{ applied.period }} · {{ page.total }} 项</small>
           <div class="views" role="group" aria-label="报表查看方式">
             <button type="button" :aria-pressed="forms" @click="forms=true">固定报表</button>
@@ -122,7 +122,7 @@
       <aside v-if="switchingCell" class="dc-card preview" role="status">正在核验表项与授权范围…</aside>
       <aside class="dc-card preview" ref="preview" v-else-if="selected" tabindex="-1" aria-label="表项详情">
         <header>
-          <h2>表项详情</h2><span>统计日 {{ applied.period }}</span>
+          <h2>表项详情 <b>{{selected.position}}</b></h2><span>统计日 {{ applied.period }}</span>
           <el-button link @click="closePreview">返回表项列表</el-button>
         </header>
         <div class="source-links">
@@ -132,7 +132,7 @@
           <el-button link type="primary" v-if="applied.asOf && access.v2 && access.available" :disabled="selected.underReview"
             @click="emit('navigate','agent',{itemId:selected.itemId,itemVersionId:selected.versionId,period:applied.period,asOf:applied.asOf})">核对历史依据</el-button>
         </div>
-        <ReportFacts :row="selected"/>
+        <ReportFacts :row="selected" :show-position="false"/>
         <LinkedMetrics v-if="metricsEnabled && !applied.asOf" :report-version-id="selected.versionId"
           :period="applied.period" @open="target=>emit('navigate','metrics',target)"/>
         <p v-if="applied.asOf" class="historical">历史依据仅供复核。需先切换到当前发布资料再执行引用或纠错。</p>
@@ -157,6 +157,8 @@
   </div>
 </template>
 <script setup lang="ts">
+import {usePageRecheck} from '@/composables/usePageRecheck'
+import {FileSpreadsheet} from 'lucide-vue-next'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { reportApi as api, isUnavailable, isConflict, reportError, today,
   type FormIdentity, type Lookup, type Report, type Comparison, type Issue, type ReportPage, type WorkspaceRequest } from '@/api/scopedReports'
@@ -506,6 +508,7 @@ onMounted(() => {
   if (props.mode === 'home') void loadIssues(0)
   else void load(props.initial.resumeOffset || 0, props.initial.itemId)
 })
+usePageRecheck(()=>{if(props.mode==='home')void loadIssues(ticketOffset.value)})
 onBeforeUnmount(() => { ++epoch; ++ticketsEpoch })
 </script>
 <style scoped>
@@ -564,6 +567,29 @@ textarea { display: block; min-height: 88px; width: 100%; margin: 8px 0 }
 <style scoped>
 .topic-strip{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding-top:10px;margin-top:10px;border-top:1px solid var(--dc-border);font-size:13px}
 .topic-strip strong{margin-right:6px;color:var(--dc-text-2)}
+.filters{padding:17px 20px}
+.criteria label{min-width:0;max-width:100%}
+.criteria input:focus,.options input:focus{outline:2px solid #bad2ff;outline-offset:1px}
+.filters .options label{display:flex;align-items:center;gap:6px}
+.filters .options label input{margin:0;accent-color:var(--dc-primary)}
+.filters .recheck{margin:10px 0 0}
+.results>header h2,.preview>header h2{display:flex;gap:8px;align-items:center}
+.results>header h2 svg{color:#078064}
+.preview>header h2 b{font:600 13px var(--dc-mono);background:var(--dc-primary-soft);color:var(--dc-primary-strong);border-radius:6px;padding:4px 7px}
+.preview{top:calc(var(--dc-topbar) + 12px);max-height:calc(100dvh - var(--dc-topbar) - 28px)}
+.preview .source-links{gap:10px;padding:10px 12px;background:#f3f7ff;border-radius:8px}
+.preview .source-links .el-button{font-size:13px}
+.preview .dc-toolbar{display:flex;flex-wrap:wrap}
+@container report (min-width:1200px){
+  .grid.split{grid-template-columns:minmax(0,1fr) clamp(365px,31%,485px);gap:18px}
+}
+@container report (max-width:660px){
+  .filters,.results,.preview{padding:14px}
+  .criteria label{flex:1 1 150px}
+  .criteria .query{flex-basis:100%;order:-1}
+  .options label{flex-wrap:wrap}
+  .views{margin-left:0}
+}
 .topic-strip button{display:inline-flex;gap:7px;align-items:baseline;padding:5px 9px;border:0;color:var(--dc-text-2);background:transparent;cursor:pointer;border-radius:6px;font-size:13px}
 .topic-strip button:hover,.topic-strip button[aria-pressed=true]{background:var(--dc-primary-soft);color:var(--dc-primary)}
 .topic-strip small{color:inherit;opacity:.82;font-variant-numeric:tabular-nums}

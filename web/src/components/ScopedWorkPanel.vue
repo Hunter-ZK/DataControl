@@ -8,15 +8,24 @@
       </div>
       <el-button v-if="enabled" type="primary" :icon="Plus" :disabled="busy" @click="createView">新建任务</el-button>
     </header>
-    <p v-if="!enabled && busy" role="status" class="dc-empty">正在读取任务…</p>
+    <div v-if="(!enabled || checking) && busy" role="status" class="layout skeleton">
+      <aside><h3>历史任务</h3><i/><i/><i/></aside>
+      <div class="workspace"><p>正在核验任务与可见范围…</p><i/><i/><i/></div>
+    </div>
     <p v-if="error" role="alert" class="warning">{{ error }}
       <el-button link type="primary" :disabled="busy" @click="refresh">刷新任务</el-button>
     </p>
-    <div v-if="enabled" class="layout">
+    <div v-if="enabled && !checking" class="layout">
       <aside>
         <header><h3>历史任务</h3><el-button link type="primary" :icon="RefreshCw" :disabled="busy" @click="refresh">刷新</el-button></header>
-        <p v-if="!items.length">还没有任务。</p>
-        <button v-for="entry in items.slice(0,10)" :key="entry.id" class="job" :disabled="busy"
+        <div v-if="items.length" class="job-filters" role="group" aria-label="筛选本页任务">
+          <button v-for="(label,value) in filters" :key="value" :aria-pressed="filter===value" :disabled="busy" @click="filter=value">
+            {{label}} {{counts[value]}}
+          </button>
+        </div>
+        <p v-if="!items.length" class="empty-list">创建任务后，可在这里查看进度和复核结果。</p>
+        <p v-else-if="!shown.length" class="empty-list">本页没有对应任务。</p>
+        <button v-for="entry in shown" :key="entry.id" class="job" :disabled="busy"
           :aria-current="entry.id===task?.id ? 'true' : undefined" @click="open(entry.id)">
           <strong :title="entry.question"><component :is="entry.kind==='sql_diff' ? Code2 : FileText" :size="16"/>
             <span>{{entry.question}}</span></strong>
@@ -29,7 +38,7 @@
       </aside>
       <div class="workspace" :key="task?.id || 'new'">
         <template v-if="task">
-          <span class="dc-eyebrow">DELIVERABLE WORKSPACE</span>
+          <p class="task-status" :data-state="task.status">{{nextAction[task.status]}}</p>
           <header>
             <h3>{{ task.question }}</h3>
             <span class="dc-chip" role="status" :data-state="task.status">{{ stateLabel(task.kind,task.status) }}</span>
@@ -87,8 +96,8 @@
 
         <form v-if="!task || editing" @submit.prevent="save()">
           <template v-if="!task">
-            <span class="dc-eyebrow">NEW TASK</span>
             <h3>新建任务</h3>
+            <p>选择核对方式与授权来源表，提交后可从历史任务继续处理。</p>
             <el-radio-group v-model="kind" aria-label="任务类型" :disabled="busy">
               <el-radio-button v-for="(label,value) in kinds" :key="value" :value="value">
                 <span class="kind"><component :is="value==='sql_diff' ? Code2 : FileText" :size="16"/>{{ label }}</span>
@@ -113,7 +122,7 @@
             <el-button v-if="linked" link type="primary" :disabled="busy" @click="unlink">改用独立选表</el-button>
           </p>
           <template v-if="kind==='extraction'">
-            <label for="work-fields">选取物理字段</label>
+            <label for="work-fields">选取物理字段 <span class="field-total">已选 {{fields.length}} / 32</span></label>
             <div v-if="agentScope && asset" class="field-search">
               <el-input v-model="columnQuery" :disabled="busy" maxlength="128" placeholder="按字段名或中文名筛选" aria-label="检索已授权字段"
                 @keydown.enter.prevent="loadFields(0)"/>
@@ -139,6 +148,7 @@
             <el-button native-type="submit" type="primary" :disabled="!valid || busy">
               {{ task ? '提交修订' : '提交任务' }}
             </el-button>
+            <small v-if="!valid && !busy" class="prompt">{{!task && question.trim().length<2?'任务名称至少填写两个字。':!asset?'请选择可用的授权表。':kind==='extraction'?'请补充待核对字段。':'请填写原查询与新查询。'}}</small>
             <el-button v-if="task && task.status!=='awaiting_input'" :disabled="busy" @click="editing=false">放弃修改</el-button>
           </footer>
         </form>
@@ -181,7 +191,7 @@ import { today } from '@/api/scopedReports'
 import { http, scopedAssetApi, type ScopedDatasetDetail, type ScopedDataset } from '@/api/client'
 import { workApi, type WorkAction, type WorkDetail, type WorkSummary, type WorkKind, type WorkState } from '@/api/scopedWork'
 
-const props = defineProps<{ agentScope?:boolean; datasetId?: string; columnName?: string; itemId?: string; columnId?: string; period?: string }>()
+const props = defineProps<{ initialWorkId?:string; agentScope?:boolean; datasetId?: string; columnName?: string; itemId?: string; columnId?: string; period?: string }>()
 const kinds: Record<WorkKind, string> = { extraction: '字段定位', sql_diff: 'SQL 差异诊断' }
 const states: Record<WorkState, string> = {
   queued: '排队中', running: '核对中', awaiting_input: '待补充', awaiting_review: '待本人复核',
@@ -193,6 +203,27 @@ function stateLabel(kind:WorkKind,status:WorkState){
 }
 const copyNotice=ref('')
 const items = ref<WorkSummary[]>([])
+const filters={all:'本页',todo:'待处理',done:'已复核'}
+const filter=ref<keyof typeof filters>('all')
+const visiblePage=computed(()=>items.value.slice(0,10))
+const bucket=(item:WorkSummary)=>['awaiting_input','awaiting_review','failed','stale'].includes(item.status)
+  ?'todo':item.status==='completed'?'done':undefined
+const counts=computed(()=>({
+  all:visiblePage.value.length,
+  todo:visiblePage.value.filter(item=>bucket(item)==='todo').length,
+  done:visiblePage.value.filter(item=>bucket(item)==='done').length,
+}))
+const shown=computed(()=>visiblePage.value.filter(item=>filter.value==='all'||bucket(item)===filter.value))
+const nextAction:Record<WorkState,string>={
+  awaiting_input:'补充任务所需字段，再提交修订。',
+  awaiting_review:'核对结果和依据后，在下方确认复核或修订输入。',
+  completed:'复核已完成。复制前将重新核验结果与权限。',
+  queued:'已进入队列，等待后台核对。', running:'正在核对元数据与登记依据。',
+  failed:'请查看失败原因，修订输入或按最新依据重试。',
+  cancelled:'任务已取消。需要再次核对时可新建任务。',
+  stale:'原依据已变化，请核对最新版本后重试。',
+}
+const checking=ref(false)
 const task = ref<WorkDetail>()
 const asset = ref<ScopedDatasetDetail>()
 const options = ref<ScopedDataset[]>([])
@@ -291,6 +322,7 @@ async function run(fn: (ticket: number) => Promise<void>) {
 async function page(at: number, ticket: number) {
   const rows = await workApi.list(at)
   if (ticket!==generation) return
+  if(at!==offset.value)filter.value='all'
   items.value = rows
   enabled.value = true
   offset.value = at
@@ -370,6 +402,7 @@ function unlink() {
   void search('')
 }
 function createView() {
+  filter.value='all'
   reset()
   return run(async ticket => {
     await page(0,ticket)
@@ -476,7 +509,20 @@ function save(action?: WorkAction) {
   })
 }
 
-watch(() => [props.datasetId,props.columnName,props.itemId,props.period,props.agentScope], createView, { immediate:true })
+watch(() => [props.datasetId,props.columnName,props.itemId,props.period,props.agentScope], async (_,prior) => {
+  const initialId=!prior && props.initialWorkId
+  if(!initialId)return createView()
+  // A notification supplies only an id. Always retrieve the current authorized detail.
+  await run(async ticket=>{
+    await page(0,ticket)
+    if(ticket!==generation)return
+    const row=await workApi.detail(initialId)
+    if(ticket!==generation)return
+    if(row.id!==initialId)throw Error('Unexpected task')
+    show(row)
+    if(row.status==='awaiting_input')await populate(ticket)
+  })
+}, { immediate:true })
 usePageRecheck(async()=>{
   if(!props.agentScope)return
   const prior=task.value
@@ -489,6 +535,7 @@ usePageRecheck(async()=>{
   items.value=[]
   searching.value=false
   enabled.value=false
+  checking.value=true
   await run(async ticket=>{
     await page(offset.value,ticket)
     if(ticket!==generation)return
@@ -508,6 +555,7 @@ usePageRecheck(async()=>{
       } else editing.value=wasEditing
     }
   })
+  if(!busy.value)checking.value=false
 })
 onBeforeUnmount(() => {
   ++generation
@@ -519,7 +567,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .field-search{display:flex;gap:8px;align-items:center;min-width:0}
 .field-search .el-input{min-width:0}
-.work{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;overflow-wrap:anywhere;border:1px solid #b7ceee;border-radius:16px;box-shadow:0 15px 42px #1b478f1f,0 2px 12px #1e60c612}
+.work{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;overflow-wrap:anywhere;border:1px solid var(--dc-border);border-radius:16px;box-shadow:var(--dc-shadow-sm)}
 h2,h3,p{margin:0}
 h2{font-size:17px;color:#1a3969}
 h3{font-size:16px;color:#294b78}
@@ -532,15 +580,21 @@ header,footer,.work-meta{display:flex;align-items:center;flex-wrap:wrap;gap:9px}
 header{justify-content:space-between}
 footer{margin:16px 0 6px}
 footer :deep(.el-button){margin-left:0}
-.workspace-head{justify-content:flex-start;padding:13px 21px;gap:12px;background:linear-gradient(105deg,#f1f6ff,#fff);border-bottom:1px solid #d7e5f7}
+.workspace-head{justify-content:flex-start;padding:13px 21px;gap:12px;background:white;border-bottom:1px solid #d7e5f7}
 .workspace-head p{margin:1px 0 0}
 .workspace-icon{display:grid;place-items:center;width:42px;height:42px;background:linear-gradient(135deg,#2865dd,#70a5ff);border-radius:12px;color:white;box-shadow:0 5px 16px #2659d62c}
 .workspace-head :deep(.el-button){margin-left:auto;min-height:36px;padding:0 16px;border-radius:9px;background:linear-gradient(110deg,#2769e6,#478af1);box-shadow:0 5px 15px #2760bf20}
-.layout{min-height:0;flex:1;display:grid;grid-template-columns:clamp(245px,22vw,300px) minmax(0,1fr)}
+.layout{min-height:0;flex:1;display:grid;grid-template-columns:clamp(275px,22vw,330px) minmax(0,1fr)}
 aside,.workspace{min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain}
-aside{border-right:1px solid #d0e0f5;background:linear-gradient(160deg,#f5f9ff,#ecf4ff);padding:15px 10px}
+aside{border-right:1px solid #d0e0f5;background:#f8faff;padding:15px 10px}
 aside header{padding:2px 6px 11px;margin-bottom:8px;border-bottom:1px solid #dbe8f9}
 aside footer{justify-content:center}
+.job-filters{display:flex;gap:3px;margin:0 0 10px}
+.job-filters button{background:transparent;cursor:pointer;font:inherit;font-size:12px;flex:1;white-space:nowrap;color:var(--dc-text-2);border:none;border-radius:7px;padding:6px 0}
+.job-filters button[aria-pressed=true]{color:var(--dc-primary-strong);background:#e7efff;font-weight:650}
+.empty-list{margin:14px 8px}
+.skeleton i{display:block;border-radius:8px;background:var(--dc-primary-soft);height:35px;margin-top:14px}
+.skeleton i:last-child{width:70%}
 .job{display:grid;width:100%;text-align:left;gap:7px;cursor:pointer;background:transparent;border:1px solid transparent;color:#284b79;border-radius:10px;padding:12px;margin-bottom:5px}
 .job strong{min-width:0;font-size:14px;font-weight:650}
 .job strong svg{color:#4874b6;flex:none}
@@ -560,11 +614,13 @@ aside footer{justify-content:center}
 .job:disabled{cursor:wait;opacity:.7}
 .workspace{padding:22px clamp(18px,2.5vw,38px) 35px}
 .workspace h3{font-size:21px;color:#193a69;line-height:1.5}
-.workspace .dc-eyebrow{font-size:11px;color:#4b7fd2;display:block;margin-bottom:5px}
+.task-status{color:var(--tone);background:var(--wash);border-radius:9px;padding:9px 13px;margin:0 0 15px}
+.field-total{float:right;color:var(--dc-primary);font-size:13px}
+.prompt{margin:0}
 .work-meta{margin:10px 0 14px;gap:7px 18px;color:#557198;font-size:13px;border-bottom:1px solid #e2ecf8;padding-bottom:14px}
 .summary,.source{padding:12px 16px;border-radius:11px;background:linear-gradient(105deg,#eef5ff,#f9fbff);color:#2b5187;font-size:14px}
 .source{flex-wrap:wrap;margin-top:12px}
-form{max-width:900px}
+form{max-width:980px;margin-inline:auto}
 form :deep(.el-radio-group){margin-top:15px}
 form :deep(.el-radio-button__inner){padding:10px 16px}
 form :deep(.el-radio-button:first-child .el-radio-button__inner){border-radius:9px 0 0 9px}
@@ -600,9 +656,9 @@ li{margin-bottom:6px}
 .warning{color:#974308;background:#fff8e9;padding:12px 20px;margin:0}
 @media(max-width:860px){
   .layout{display:flex;flex-direction:column}
-  aside{flex:none;max-height:180px;border-right:0;border-bottom:1px solid var(--dc-border);padding:9px 12px}
+  aside{flex:none;max-height:202px;border-right:0;border-bottom:1px solid var(--dc-border);padding:9px 12px}
   aside header{padding:0 3px 7px}.job{padding:7px 10px;gap:3px}
-  .workspace{flex:1;padding:15px 14px 25px}.workspace-head{padding:10px 14px}.workspace-head p{display:none}
+  .workspace{flex:1;padding:15px 14px 25px}.workspace-head{padding:10px 14px}.workspace-head p{display:none}.job-filters{margin-bottom:5px}
   .workspace h3{font-size:18px}.workspace-icon{display:none}.workspace-head h2{font-size:15px}
   .workspace-head :deep(.el-button){padding:0 10px;min-height:32px}
 }

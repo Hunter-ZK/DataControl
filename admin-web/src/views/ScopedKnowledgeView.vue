@@ -1,22 +1,33 @@
 <template>
-  <div class="governance-layout">
-    <nav aria-label="业务知识治理" class="governance-menu">
-      <div class="label">业务知识治理</div>
-        <el-button :type="!reportMode && !metricMode ? 'primary' : 'default'" :aria-pressed="!reportMode && !metricMode" :disabled="busy" @click="setMode(false)">业务规则</el-button>
-        <el-button :type="reportMode ? 'primary' : 'default'" :aria-pressed="reportMode" :disabled="busy" @click="setMode(true)">报送口径</el-button>
-        <el-button v-if="metricsEnabled" :type="metricMode?'primary':'default'" :aria-pressed="metricMode" :disabled="busy" @click="setMode(false,true)">指标治理</el-button>
+  <div class="management-layout">
+    <nav class="manage-rail" aria-label="业务知识治理">
+      <div class="group">业务知识治理</div>
+      <button :aria-pressed="!reportMode && !metricMode" :disabled="busy" title="业务规则" aria-label="业务规则" @click="setMode(false)"><BookOpen :size="19"/><span>业务规则</span></button>
+      <button :aria-pressed="reportMode" :disabled="busy" title="报送口径" aria-label="报送口径" @click="setMode(true)"><Table2 :size="19"/><span>报送口径</span></button>
+      <button v-if="metricsEnabled" :aria-pressed="metricMode" :disabled="busy" title="指标治理" aria-label="指标治理" @click="setMode(false,true)"><ChartNoAxesCombined :size="19"/><span>指标治理</span></button>
       <p>编制、审核和发布需由不同账户完成。</p>
     </nav>
-  <main class="knowledge">
-    <header class="head"><div><h1>部门业务知识治理</h1><p>仅可使用当前部门已授权的资产。</p></div><el-button @click="refresh" :loading="busy">刷新</el-button></header>
+  <main class="knowledge manage-main">
+    <header class="head"><div><h1>部门业务知识治理</h1><p>仅可使用当前部门已授权的资产。</p></div>
+      <div class="toolbar scope">
+        <el-select v-model="department" aria-label="选择部门" :disabled="busy" placeholder="选择部门" @change="changeDepartment">
+          <el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id"/>
+        </el-select>
+        <span v-if="duties.length" class="dc-chip"><ShieldCheck :size="15"/>{{duties.join(' · ')}}</span>
+        <el-button @click="refresh" :loading="busy"><RefreshCw :size="15"/>刷新</el-button>
+      </div>
+    </header>
     <el-alert v-if="error" :title="error" type="error" :closable="false"/>
     <section class="dc-card panel">
-      <div class="toolbar"><el-select v-model="department" :disabled="busy" placeholder="选择部门" @change="changeDepartment"><el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id"/></el-select>
-        <el-button v-if="!reportMode && !metricMode && can('author')" type="primary" @click="newDraft()">新增规则</el-button></div>
+      <p v-if="!department && !busy && !error" class="dc-muted">当前没有可管理的部门，请核对岗位授权。</p>
+      <div v-if="!reportMode && !metricMode" class="head">
+        <h2>业务规则</h2>
+        <el-button v-if="can('author')" type="primary" @click="newDraft()">新增规则</el-button>
+      </div>
       <template v-if="!reportMode && !metricMode">
       <el-table :data="rules" v-loading="busy" empty-text="暂无规则">
-        <el-table-column prop="code" label="编号"/><el-table-column prop="name" label="规则名称"/><el-table-column prop="datasetId" label="资产标识"/>
-        <el-table-column prop="version" label="版本" width="75"/><el-table-column label="状态"><template #default="{row}">{{statuses[row.status]||row.status}}</template></el-table-column>
+        <el-table-column prop="code" label="编号" min-width="135"/><el-table-column prop="name" label="规则名称" min-width="160"/><el-table-column prop="datasetId" label="资产标识" min-width="150"/>
+        <el-table-column prop="version" label="版本" width="75"/><el-table-column label="状态" min-width="100"><template #default="{row}"><el-tag :type="row.status==='PUBLISHED'?'success':row.status==='PENDING_REVIEW'?'warning':'info'">{{statuses[row.status]||row.status}}</el-tag></template></el-table-column>
         <el-table-column label="操作" width="190"><template #default="{row}"><el-button link type="primary" @click="inspect(row)">查看</el-button><el-button v-if="row.status==='DRAFT'&&row.authorId===userId&&can('author')" link @click="editDraft(row)">编辑</el-button><el-button v-if="['PUBLISHED','REJECTED'].includes(row.status)&&can('author')" link @click="newDraft(row)">新版本</el-button></template></el-table-column>
       </el-table>
       <el-button :disabled="offset===0||busy" @click="page(-50)">上一页</el-button><el-button :disabled="rules.length<50||busy" @click="page(50)">下一页</el-button>
@@ -50,7 +61,8 @@
   </div>
 </template>
 <script setup lang="ts">
-import {computed,defineAsyncComponent,onMounted,ref} from 'vue'
+import {computed,defineAsyncComponent,onMounted,ref,watchEffect} from 'vue'
+import {BookOpen, Table2, ChartNoAxesCombined, RefreshCw, ShieldCheck} from 'lucide-vue-next'
 const ReportsPanel=defineAsyncComponent(()=>import('../components/ReportsPanel.vue'))
 const MetricGovernance=defineAsyncComponent(()=>import('../components/MetricGovernance.vue'))
 const reportMode=ref(false),metricMode=ref(false),metricsEnabled=ref(false)
@@ -62,6 +74,9 @@ const departments=ref<ScopedKnowledgeDepartment[]>([]),department=ref(''),userId
 const dialog=ref(false),dialogError=ref(''),editing=ref<ScopedKnowledgeRule|null>(null),fixedAsset=ref(false),form=ref({datasetId:'',code:'',name:'',content:''}),assets=ref<{id:string;name:string;tableName:string}[]>([]),assetQuery=ref(''),assetOffset=ref(0)
 const actions=computed(()=>departments.value.find(d=>d.id===department.value)?.actions||[])
 const can=(action:string)=>actions.value.includes(action)
+const duties=computed(()=>[can('author')?'编制员':'',can('review')?'审核员':'',can('publish')?'发布员':''].filter(Boolean))
+const emit=defineEmits<{section:[label:string]}>()
+watchEffect(()=>emit('section',metricMode.value?'指标治理':reportMode.value?'报送口径':'业务规则'))
 function msg(e:unknown){const detail=axios.isAxiosError(e)?e.response?.data?.detail:undefined;return typeof detail==='string'?detail:'操作失败，请刷新后重试'}
 let epoch=0,assetEpoch=0
 async function load(){const id=department.value,token=++epoch;selected.value=null;rules.value=[];error.value='';if(!id||reportMode.value||metricMode.value){busy.value=false;return}busy.value=true;try{const list=await api.rules(id,offset.value);if(token===epoch)rules.value=list}catch(e){if(token===epoch)error.value=msg(e)}finally{if(token===epoch)busy.value=false}}
@@ -95,21 +110,19 @@ async function save(){if(busy.value)return;busy.value=true;dialogError.value='';
 async function transition(action:string){const row=selected.value;if(!row||busy.value)return;try{await ElMessageBox.confirm('确认执行该状态变更？','知识治理')}catch{return}busy.value=true;try{await api.transition(row.id,row.revision,action,note.value);await load()}catch(e){error.value=msg(e)}finally{busy.value=false}}
 onMounted(refresh)
 </script>
-<style scoped>.knowledge{max-width:1440px;margin:24px auto;padding:0 24px}.head,.toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.head h1{margin:0}.head p{color:var(--dc-text-2)}.panel{padding:20px;margin:16px 0}.toolbar{justify-content:flex-start;margin:12px 0}.toolbar .el-select,.toolbar .el-input{width:260px}.el-table{margin:16px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;line-height:1.7}
-.governance-layout{display:grid;grid-template-columns:204px minmax(0,1fr);min-height:calc(100dvh - 68px)}
-.knowledge{width:100%;min-width:0;padding-inline:24px;margin:22px auto}
-.head h1{font-size:24px}.head p{font-size:14px;margin:4px 0}
-.governance-menu{padding:26px 14px;background:#10274a;display:flex;flex-direction:column;gap:6px}
-.governance-menu .label{font-size:13px;padding:0 14px 12px;color:#b3c9e7}
-.governance-menu .el-button{margin:0;justify-content:flex-start;color:#d9e6f7;border:0;background:none;height:44px;font-size:15px;border-radius:8px}
-.governance-menu .el-button:hover{background:#193862}
-.governance-menu .el-button[aria-pressed=true]{color:#fff;background:#244779;box-shadow:inset 3px 0 #6fb3ff}
-.governance-menu p{color:#adc5e6;border-top:1px solid #355076;margin:24px 12px 0;font-size:13px;padding-top:18px}
-.knowledge .panel{min-width:0}.panel>.toolbar{margin-top:0}
-@media(max-width:920px){
-  .governance-layout{display:block}.governance-menu{flex-direction:row;padding:8px;flex-wrap:wrap}
-  .governance-menu .label,.governance-menu p{display:none}
-  .governance-menu .el-button{height:36px;padding:0 10px;font-size:14px}
-  .knowledge{padding:0 12px}.panel{padding:12px}.toolbar .el-select{max-width:100%}
-}
+<style scoped>
+.head, .toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap }
+.head h1, .head h2 { margin:0; font-size:24px }
+.head h2 { font-size:19px }
+.head p { color:var(--dc-text-2); font-size:14px; margin:3px 0 0 }
+.panel { min-width:0; padding:clamp(18px,1.5vw,26px); margin-top:18px }
+.toolbar { justify-content:flex-start; margin:12px 0 }
+.toolbar .el-select, .toolbar .el-input { width:min(260px,100%) }
+.scope { margin:0 }
+.scope .el-select { width:min(218px,100%) }
+.scope .el-button svg { margin-right:6px }
+.el-table { margin:16px 0 }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; font-family:inherit; line-height:1.7 }
+.knowledge>.el-alert { margin-top:14px }
+@media(max-width:720px){ .panel{padding:14px}.head h1{font-size:21px}.scope{gap:8px}.scope .el-select{width:min(170px,100%)} }
 </style>

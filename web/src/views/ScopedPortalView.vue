@@ -4,7 +4,7 @@
     <h1 class="dc-title">修改初始密码</h1>
     <AccountPasswordForm @changed="changed"/>
   </div>
-  <AppShell v-else :portal="page" :period="currentPeriod" :initial="(user.displayName || user.username || 'U').slice(0,1)"
+  <AppShell v-else :portal="activeSection" :period="currentPeriod" :identity="user" :initial="(user.displayName || user.username || 'U').slice(0,1)"
     :desktop="desktop" :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate">
     <el-alert v-if="notice" :title="notice" type="info" @close="notice=''"/>
     <template v-if="page==='home'">
@@ -17,8 +17,16 @@
       :context="request" :initial-query="request.q" :initial-asset="request.assetId" :initial-catalog="request.catalog"
       @remember="rememberList" @detail-state="rememberTab" @leave-detail="returnFromDetail"
       @navigate="navigate" @unavailable="forget"/>
-    <template v-else-if="page==='agent'">
-      <AgentPanel v-if="AgentPanel" :key="navId" :item-id="request.itemId" :initial-period="request.period" :as-of="request.asOf" :item-version-id="request.itemVersionId" @period="rememberPeriod"
+    <ScopedFavorites v-else-if="page==='favorites'" :key="navId" @navigate="navigate"/>
+    <template v-else-if="page==='agent' || page==='work'">
+      <div v-if="page==='work' && !access.work" class="dc-container dc-page">
+        <div class="dc-card dc-empty" role="status">
+          {{state==='checking'?'正在核对任务权限…':state==='error'?'权限核验暂时失败，请重试。':'当前账号未开放任务与成果。'}}
+          <el-button v-if="state==='error'" link type="primary" @click="refresh()">重新核验</el-button>
+          <el-button v-else-if="state==='ready'" link type="primary" @click="navigate('profile')">查看我的工作权限</el-button>
+        </div>
+      </div>
+      <AgentPanel v-else-if="AgentPanel" :key="navId" :initial-work="page==='work'" :initial-work-id="request.workId" @work="workTab=$event" :item-id="request.itemId" :initial-period="request.period" :as-of="request.asOf" :item-version-id="request.itemVersionId" @period="rememberPeriod"
         :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate" :run-id="request.runId" :dataset-id="request.datasetId" :initial-query="request.q"/>
       <div v-else class="dc-page dc-container"><p class="dc-empty">当前环境尚未开放智能问数。</p></div>
     </template>
@@ -57,6 +65,7 @@ import ScopedHome from '@/components/ScopedHome.vue'
 
 const OverviewView = defineAsyncComponent(()=>import('./OverviewView.vue'))
 const ScopedCatalog = defineAsyncComponent(()=>import('@/components/ScopedCatalog.vue'))
+const ScopedFavorites = defineAsyncComponent(()=>import('@/components/ScopedFavorites.vue'))
 const ScopedProfile = defineAsyncComponent(()=>import('@/components/ScopedProfile.vue'))
 const ReportWorkspace = defineAsyncComponent(()=>import('@/components/reports/ReportWorkspace.vue'))
 const agentModule = Object.values(import.meta.glob<{default: Component}>('../components/ScopedAgentPanel.vue'))[0]
@@ -66,7 +75,10 @@ const AssetReferences=defineAsyncComponent(()=>import('@/components/AssetReferen
 const reference = {
   reports:{section:'REPORT DIRECTORY',hint:'按统计日期选报表，定位表样中的行列，核对表项口径与来源。'},
 }
-const {refresh}=provideCapabilities()
+const {refresh,access,state}=provideCapabilities()
+const workTab=ref(false)
+const activeSection=computed<Section>(()=>page.value==='agent'||page.value==='work'
+  ? workTab.value?'work':'agent' : page.value)
 const notice=ref('')
 const router=useRouter(), route=useRoute()
 const user=ref<{id:number;metricsEnabled?:boolean;displayName?:string; username?:string;mustChangePassword:boolean}>()
@@ -129,6 +141,7 @@ function restoreView(){
   const key=state.dcNav || newKey()
   if(!state.dcNav)window.history.replaceState({...state,dcNav:key},'')
   navId.value=key
+  workTab.value=page.value==='work'
   const saved=state.dcDetail
   const restore=user.value?.id && saved?.owner===user.value.id && (
     ((page.value==='assets'||page.value==='search') && typeof saved.assetId==='string' && saved.assetId.length<=40)
@@ -142,6 +155,10 @@ function restoreView(){
 async function navigate(next:Section, context:NavigationRequest={}){
   notice.value=''
   if(!context.period && currentPeriod.value)context={...context,period:currentPeriod.value}
+  if(next==='work' && !(await refresh()).work){
+    notice.value='当前无法使用任务与成果，已保留当前页面。'
+    return
+  }
   if(next==='agent'){
     const enabled=await refresh()
     if((context.asOf && !enabled.v2) || !(enabled.available || (enabled.work && !context.itemId && !context.q))){
@@ -151,7 +168,7 @@ async function navigate(next:Section, context:NavigationRequest={}){
   }
   const id=newKey()
   if(context.assetId) {
-    const returnTo=request.value.assetId?'table':page.value==='profile'?'profile':
+    const returnTo=request.value.assetId?'table':(page.value==='profile'||page.value==='favorites')?page.value:
       page.value==='metrics'||page.value==='standards'||page.value==='codes'?page.value:
       request.value.originItemId||context.originItemId?'reports':page.value==='home'?'home':'results'
     context={...context,returnTo}
@@ -186,6 +203,8 @@ onBeforeUnmount(()=>window.removeEventListener('storage',onAccountChange))
 </script>
 <style scoped>
 .opening{min-height:75vh;display:grid;place-items:center;color:var(--dc-text-2)}
-.follow-up{padding-bottom:36px}
+.follow-up{margin-top:16px;margin-bottom:32px}
+.follow-up :deep(.tickets){padding:16px 22px}
+.follow-up :deep(.tickets .dc-empty){margin:0;padding:5px 0;text-align:left}
 .reference :deep(.dc-card){border-radius:16px}
 </style>

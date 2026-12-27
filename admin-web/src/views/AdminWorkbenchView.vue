@@ -2,7 +2,7 @@
   <div class="admin-page">
     <header class="page-heading">
       <div>
-        <div class="eyebrow"><Settings2 :size="14" /> DEVELOPER CONTROL PLANE</div>
+        <div class="eyebrow"><Settings2 :size="14" /> 系统运维</div>
         <h1>管理员工作台</h1>
         <p>集中检查 Agent 实际运行轨迹、运行时规则和元数据覆盖情况。</p>
       </div>
@@ -435,10 +435,10 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font:11px/
 @media(min-width:1000px){
 .admin-page{grid-template-columns:210px minmax(0,1fr);align-items:start}
 .page-heading{grid-column:1/-1}
-.workbench-tabs{grid-column:1;grid-row:2/5;position:sticky;top:20px;width:100%;display:flex;flex-direction:column;align-items:stretch;flex-wrap:nowrap;padding:10px;gap:5px}
+.workbench-tabs{grid-column:1;grid-row:2/5;position:sticky;top:calc(var(--bar,70px) + 18px);width:100%;display:flex;flex-direction:column;align-items:stretch;flex-wrap:nowrap;padding:10px;gap:5px}
 .workbench-tabs button{justify-content:flex-start;text-align:left;white-space:normal}
 .tab-panel,.error-banner{grid-column:2}
 }
-.nav-caption{padding:8px 12px 2px;color:#8393a8;font-size:11px;font-weight:700}
+.nav-caption{padding:8px 12px 2px;color:#8393a8;font-size:13px;font-weight:700}
 @media(max-width:999px){.nav-caption{display:none}}
 </style>

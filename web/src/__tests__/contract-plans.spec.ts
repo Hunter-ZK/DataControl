@@ -63,6 +63,33 @@ describe('授权字典关联核对',()=>{
     expect(host.querySelectorAll('.field-list input:checked')).toHaveLength(64)
     expect(button('生成并静态核验').disabled).toBe(false)
   })
+  it('筛选不丢失已选字段，修改选择后需要重新确认',async()=>{
+    await mount()
+    button('选用两侧关联键').click()
+    const agreed=host.querySelector<HTMLInputElement>('.agree input')!
+    agreed.click()
+    await nextTick()
+    const search=host.querySelector<HTMLInputElement>('[aria-label="筛选左侧字段"]')!
+    search.value='missing'
+    search.dispatchEvent(new Event('input'))
+    await nextTick()
+    expect(host.textContent).toContain('没有匹配字段')
+    expect(button('生成并静态核验').disabled).toBe(false)
+    host.querySelector<HTMLInputElement>('.field-list input[type=checkbox]')!.click()
+    await nextTick()
+    expect(agreed.checked).toBe(false)
+    expect(button('生成并静态核验').disabled).toBe(true)
+  })
+  it('回到页面重新核验授权，保留同版已授权字段但撤回勾选确认',async()=>{
+    await mount()
+    button('选用两侧关联键').click()
+    host.querySelector<HTMLInputElement>('.agree input')!.click()
+    await nextTick()
+    window.dispatchEvent(new Event('focus'))
+    await vi.waitFor(()=>expect(planApi.explore).toHaveBeenCalledTimes(2))
+    await vi.waitFor(()=>expect(host.querySelectorAll('.field-list input:checked')).toHaveLength(2))
+    expect(host.querySelector<HTMLInputElement>('.agree input')!.checked).toBe(false)
+  })
   it('按独立开关、技术资料与血缘权限同时开放',async()=>{
     for(const [contracts,capabilities,canSee] of [[false,['technical','lineage'],false],[true,['technical'],false],
       [true,['lineage'],false],[true,['technical','lineage'],true]] as const){

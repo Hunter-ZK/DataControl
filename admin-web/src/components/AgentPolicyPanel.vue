@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { isAxiosError } from 'axios'
+import { CheckCircle2, CircleAlert, ShieldCheck, ListFilter, UserRoundCog } from 'lucide-vue-next'
 import type { OrganizationDetail } from '@/api/client'
 import { policyApi, type Settings, type Preview, type Classification } from '../agentPolicy'
 
@@ -49,6 +50,7 @@ async function refresh() {
   const seq=++sequence
   loading.value=true
   error.value=''
+  settings.value=undefined
   preview.value=undefined
   datasets.value=[]; fields.value=[]
   try {
@@ -140,9 +142,9 @@ onMounted(refresh)
     <el-alert v-if="settings&&!settings.enabled" title="当前环境未启用 Agent 权限配置" type="info" :closable="false"/>
     <template v-if="settings?.enabled">
       <el-tabs v-model="tab">
-        <el-tab-pane label="有效权限" name="permissions"/>
-        <el-tab-pane label="内容分级与例外" name="classification"/>
-        <el-tab-pane label="岗位指令" name="profiles"/>
+        <el-tab-pane name="permissions"><template #label><span class="tab-label"><ShieldCheck :size="16"/>有效权限</span></template></el-tab-pane>
+        <el-tab-pane name="classification"><template #label><span class="tab-label"><ListFilter :size="16"/>内容分级与例外</span></template></el-tab-pane>
+        <el-tab-pane name="profiles"><template #label><span class="tab-label"><UserRoundCog :size="16"/>岗位指令</span></template></el-tab-pane>
       </el-tabs>
       <div v-if="tab!=='profiles'" class="pair">
         <label>部门<el-select v-model="dept" :disabled="busy" aria-label="部门">
@@ -153,23 +155,29 @@ onMounted(refresh)
         </el-select></label>
       </div>
       <template v-if="tab==='permissions' && preview">
-        <div class="summary">
-          <h3>当前生效范围</h3>
-          <p>授权来源　{{preview.sources.map(s=>s.role+' / '+s.permission).join('　') || '未找到可用角色'}}</p>
-          <p>可用操作　{{toolNames(preview.effective.tools)}}</p>
-          <p>内容范围　{{effectiveContent.length}} 个已分级数据集　·　{{date(preview.expiresAt)}}</p>
+        <div class="summary" :class="{limited:!preview.effective.tools.length}">
+          <div class="line">
+            <h3>当前生效范围</h3>
+            <span v-if="preview.effective.tools.length" class="effective"><CheckCircle2 :size="15"/>{{preview.effective.tools.length}} 项操作可用</span>
+            <span v-else class="effective"><CircleAlert :size="15"/>暂无可用操作</span>
+          </div>
+          <dl>
+            <dt>授权来源</dt><dd>{{preview.sources.map(s=>s.role+' / '+s.permission).join('　') || '未找到可用角色'}}</dd>
+            <dt>可用操作</dt><dd>{{toolNames(preview.effective.tools)}}</dd>
+            <dt>内容范围</dt><dd>{{effectiveContent.length}} 个已分级数据集　·　{{date(preview.expiresAt)}}</dd>
+          </dl>
           <details v-if="effectiveContent.length"><summary>查看生效对象与字段数量</summary>
             <el-table :data="effectiveContent" max-height="240"><el-table-column prop="id" label="数据集 ID"/>
               <el-table-column prop="level" label="可见范围"/><el-table-column prop="fields" label="技术字段数"/></el-table>
           </details>
           <p v-if="!preview.effective.tools.length">请核对同部门的资产读取、Agent 使用、分项操作、有效期和试点范围。</p>
         </div>
-        <h3>分项操作授权</h3>
-        <p class="hint">岗位视角不会扩大权限。血缘和 SQL 操作需同时勾选技术结构。</p>
+        <div class="authorization"><h3>分项操作授权</h3>
+        <p class="hint">血缘和 SQL 草稿需同时勾选技术结构。保存后以重新核验的生效范围为准。</p></div>
         <el-checkbox-group v-model="tools" :disabled="busy" class="choices">
           <el-checkbox v-for="(name,key) in settings.tools" :key="key" :value="key">{{name}}</el-checkbox>
         </el-checkbox-group>
-        <div class="line">
+        <div class="line grant-actions">
           <el-date-picker v-model="expires" type="datetime" :disabled="busy" placeholder="到期时间，可留空" aria-label="操作到期时间"/>
           <el-button type="primary" :disabled="busy||!changed" @click="configure()">保存授权</el-button>
           <el-button :disabled="busy||!preview.configured.length" type="danger" plain @click="configure(true)">撤销全部操作</el-button>
@@ -217,10 +225,10 @@ onMounted(refresh)
           <el-radio-button v-for="p in settings.profiles" :key="p.key" :value="p.key">{{p.label}}</el-radio-button>
         </el-radio-group>
         <div class="summary">
-          <h3>生效版本 v{{current.version}}</h3>
+          <h3>{{current.label}} · 生效版本 v{{current.version}}</h3>
           <p>{{current.instruction}}</p><p>样例　{{current.example}}</p>
         </div>
-        <h3>调整岗位指令</h3>
+        <div class="line"><h3>调整岗位指令</h3><el-tag v-if="pending" type="warning">新版本待复核</el-tag></div>
         <p class="hint">仅可组合已核准的说明和样例。由另一位管理员复核后生效，不改变工具或数据权限。</p>
         <div class="pair">
           <label>说明重点<el-select v-model="focus" :disabled="busy||pending" aria-label="说明重点">
@@ -256,15 +264,31 @@ onMounted(refresh)
 </template>
 
 <style scoped>
-.policy{display:grid;gap:15px;min-height:100px;min-width:0;font-size:14px;line-height:1.55}
+.policy{display:grid;gap:16px;min-height:100px;min-width:0;font-size:14px;line-height:1.55}
 .policy>*{min-width:0}.policy h3,.policy p{margin:0}.policy h3{font-size:15px}
 .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-.policy label{display:grid;gap:6px;min-width:0}.line{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.policy>label,.pair>label{display:grid;gap:6px;min-width:0}.line{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
 .line .el-button+.el-button{margin-left:0}.summary,article{padding:15px 17px;display:grid;gap:7px;border-radius:10px;overflow-wrap:anywhere}
 .summary{background:var(--dc-primary-soft,#f1f6ff)}article{border:1px solid var(--el-border-color-light)}
 article .el-button{justify-self:start}summary{color:var(--dc-primary);cursor:pointer}
 .hint,small{color:var(--dc-text-2);font-size:13px}.caution{color:var(--el-color-danger)}
-.choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(137px,1fr));gap:4px}
-.choices :deep(.el-checkbox){margin:0;display:inline-flex;align-items:center}
-@media(max-width:720px){.pair{grid-template-columns:1fr}.policy{gap:12px}}
+ .tab-label,.effective{display:inline-flex;align-items:center;gap:6px}
+.policy :deep(.el-tabs__header){margin:0}
+.policy :deep(.el-tabs__item){font-size:15px}
+.summary{padding:17px 20px;background:#f0f6ff;border:1px solid #dae8ff;gap:11px;border-radius:12px}
+.summary.limited{background:#fffbf1;border-color:#efdfc4}
+.summary h3,.policy>h3,.authorization h3{font-size:16px}
+.summary dl{display:grid;grid-template-columns:auto 1fr;gap:7px 20px;margin:0}
+.summary dt{color:var(--dc-text-2)}
+.summary dd{margin:0}
+.effective{font-size:13px;font-weight:600;color:#08765f}
+.limited .effective{color:#965500}
+.authorization{display:grid;gap:3px}
+.choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(164px,100%),1fr));gap:10px}
+.choices :deep(.el-checkbox){margin:0;display:flex;align-items:center;height:auto;min-height:43px;border:1px solid var(--dc-border);border-radius:9px;padding:8px 12px}
+.choices :deep(.el-checkbox.is-checked){border-color:#b2ccfa;background:#f5f9ff}
+.choices :deep(.el-checkbox__label){white-space:normal;overflow-wrap:anywhere}
+.grant-actions{border-top:1px solid var(--dc-border);padding-top:16px}
+.grant-actions :deep(.el-date-editor){margin-right:auto;max-width:100%}
+@media(max-width:720px){.pair{grid-template-columns:1fr}.policy{gap:12px}.summary{padding:12px}.choices{grid-template-columns:1fr 1fr}.policy :deep(.el-tabs__item){padding-inline:9px;font-size:14px}.summary dl{gap:7px 11px}}
 </style>

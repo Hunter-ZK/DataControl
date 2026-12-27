@@ -43,15 +43,23 @@
   <div v-else-if="full && opening" class="dc-empty" role="status">正在读取资产详情…</div>
   <div v-else class="dc-page catalog-atlas" :class="{'atlas-search':searchView,'inspecting': searchView && !!activeId}">
     <div class="dc-container">
-      <header class="dc-page-head">
-        <div>
+      <header class="dc-page-head catalog-head">
+        <div class="catalog-heading">
           <h1 v-if="searchView" class="dc-title">资产检索</h1>
           <h1 v-else class="dc-title" aria-label="部门授权数据资产">资产目录</h1>
-          <p v-if="current?.description" class="dc-subtitle">{{current.description}}</p>
+          <span v-if="!busy && total!==undefined" class="result-note" aria-live="polite">
+            {{applied ? '“'+applied+'”匹配' : '当前范围共有'}} {{total}} 张授权表
+          </span>
         </div>
+        <form v-if="!searchView" class="dataset-tools" role="search" @submit.prevent="search">
+          <el-input v-model="q" clearable :maxlength="128" :prefix-icon="Search" aria-label="检索目录内资产"
+            placeholder="检索表名、字段名或中文名称" @clear="search"/>
+          <button class="query-btn" type="submit">检索</button>
+          <button class="reset-btn" type="button" @click="clearFilters">重置</button>
+        </form>
         <button class="explore-link" @click="switchView">
-          <component :is="searchView ? FolderTree : Search" :size="18"/>
-          {{searchView ? '按业务目录浏览' : '切换到资产检索'}} <ArrowUpRight :size="17"/>
+          <component :is="searchView ? FolderTree : Search" :size="16"/>
+          {{searchView ? '按业务目录浏览' : '切换到资产检索'}} <ArrowUpRight :size="15"/>
         </button>
       </header>
       <section v-if="searchView" class="search-hero">
@@ -98,41 +106,36 @@
           </div>
         </aside>
         <div class="catalog-main">
-          <div class="catalog-breadcrumb">
-            <button @click="chooseCatalog('')">全部目录</button><ChevronRight :size="15"/>
-            <span>{{selectedName || (searchView ? '搜索结果' : '全部资产')}}</span>
-            <button v-if="catalog || layer || applied" class="reset" @click="clearFilters"><RotateCcw :size="13"/>重置筛选</button>
+          <div v-if="catalog || layer || (applied && searchView)" class="catalog-breadcrumb">
+            <button @click="chooseCatalog('')">全部目录</button>
+            <template v-if="selectedName"><ChevronRight :size="15"/><span>{{selectedName}}</span></template>
+            <template v-if="layer"><ChevronRight :size="15"/><span>{{layer}}</span></template>
+            <span v-if="current?.description">{{current.description}}</span>
+            <button class="reset" @click="clearFilters"><RotateCcw :size="13"/>重置筛选</button>
           </div>
           <section ref="resultsPanel" class="dc-card datasets-section" tabindex="-1" aria-label="授权检索结果">
             <div class="datasets-header">
-              <div><span class="dc-eyebrow">{{searchView?'SEARCH RESULTS':'DATASETS'}}</span>
-                <h3>{{searchView?'搜索结果':'数据集'}} <em v-if="total!==undefined">{{total}}</em></h3>
+              <div v-if="layers.length" class="layer-tabs" role="group" aria-label="数仓分层">
+                <button :class="{active:!layer}" :aria-pressed="!layer" @click="chooseLayer('')">全部层级</button>
+                <button v-for="option in layers" :key="option.code" :class="{active:option.code===layer}"
+                  :aria-pressed="option.code===layer" @click="chooseLayer(option.code)">{{option.code}}</button>
               </div>
-              <form v-if="!searchView" class="dataset-tools" role="search" @submit.prevent="search">
-                <el-input v-model="q" clearable :maxlength="128" :prefix-icon="Search"
-                  placeholder="检索表名、字段名或中文名称" @clear="search"/>
-                <button class="query-btn" type="submit"><Search :size="16"/>检索</button>
-              </form>
-              <div v-else class="density-switch" role="group" aria-label="结果展示密度">
+              <h3 v-else>{{searchView?'搜索结果':'数据集'}}</h3>
+              <div v-if="searchView" class="density-switch" role="group" aria-label="结果展示密度">
                 <button :class="{active:!compact}" :aria-pressed="!compact" @click="compact=false">详细</button>
                 <button :class="{active:compact}" :aria-pressed="compact" @click="compact=true">精简</button>
               </div>
+              <small v-else>{{applied ? '每张表最多预览 3 个匹配字段' : '点击数据集名称查看完整详情'}}</small>
             </div>
-            <div v-if="layers.length" class="layer-tabs" role="group" aria-label="数仓分层">
-              <button :class="{active:!layer}" :aria-pressed="!layer" @click="chooseLayer('')">全部层级</button>
-              <button v-for="option in layers" :key="option.code" :class="{active:option.code===layer}"
-                :aria-pressed="option.code===layer" @click="chooseLayer(option.code)">{{option.code}}</button>
-            </div>
-            <p v-if="!busy && total!==undefined" class="result-note" aria-live="polite">
-              {{applied ? '“'+applied+'”匹配' : '当前范围共有'}} {{total}} 张授权表
-              <span v-if="applied && total"> · 每张表最多预览 3 个匹配字段</span>
-            </p>
             <div v-if="busy" class="dc-empty" role="status">正在读取数据集…</div>
             <div v-else-if="!rows.length" class="dc-empty"><Database :size="29"/>
               <p>{{error ? '结果不可用' : '当前范围内未找到匹配项'}}</p>
               <button v-if="catalog || layer || applied" @click="clearFilters">清除筛选</button>
             </div>
             <div v-else class="dataset-table" :class="{cards:searchView && !compact}">
+              <div v-if="!searchView" class="catalog-columns" aria-hidden="true">
+                <span>数据集</span><span>{{applied ? '匹配字段' : '业务目录'}}</span><span>操作</span>
+              </div>
               <div v-for="row in rows" :key="row.assetId" class="dataset-entry">
               <button class="dataset-row" :data-asset="row.assetId" :class="{selected:row.assetId===activeId}"
                 :aria-label="row.bizName || row.tableName" :aria-pressed="row.assetId===activeId" @click="openAsset(row.assetId)">
@@ -140,7 +143,7 @@
                 <span class="dataset-info">
                   <b>{{row.bizName || row.tableName}}</b>
                   <code v-if="row.bizName">{{row.tableName}}</code>
-                  <small v-if="catalogLabel(row)">{{catalogLabel(row)}}</small>
+                  <small v-if="catalogLabel(row) && (searchView || applied)">{{catalogLabel(row)}}</small>
                   <span v-if="searchView && !compact && row.description" class="definition">{{row.description}}</span>
                   <small v-if="applied && !row.matchedFields?.length && row.matchReason==='table'">匹配表名或业务名称</small>
                 </span>
@@ -153,7 +156,8 @@
                   <Columns3 :size="13"/><code>{{field.columnName}}</code><span v-if="field.cnName">{{field.cnName}}</span>
                 </button>
               </div>
-              <button class="quick-look" :aria-expanded="row.assetId===activeId" :aria-label="'速览 '+(row.bizName || row.tableName)" @click="openAsset(row.assetId,true,false)">{{row.assetId===activeId?'刷新速览':'速览 ＋'}}</button>
+              <span v-else-if="!searchView" class="directory-label">{{applied ? '—' : catalogLabel(row) || '未分类'}}</span>
+              <button class="quick-look" :aria-expanded="row.assetId===activeId" :aria-label="'速览 '+(row.bizName || row.tableName)" @click="openAsset(row.assetId,true,false)"><component :is="row.assetId===activeId?RefreshCw:Eye" :size="15"/>{{row.assetId===activeId?'刷新速览':'速览'}}</button>
               <section v-if="!searchView && row.assetId===activeId" class="peek" aria-label="资产速览" @keydown.esc="backToResults">
                 <p v-if="opening" role="status">正在核对资产权限…</p>
                 <template v-else-if="detail">
@@ -161,9 +165,9 @@
                   <div class="peek-tools">
                     <span>{{detail.columns.length}} 个字段</span>
                     <span v-if="detail.grain">{{detail.grain}}</span>
-                    <button class="open-full" @click="openAsset(row.assetId,true,true,undefined,'relations')">查看血缘</button>
-                    <button class="open-full" @click="openAsset(row.assetId)">打开完整详情 ↗</button>
-                    <button class="open-full" @click="backToResults">收起</button>
+                    <button class="open-full" @click="openAsset(row.assetId,true,true,undefined,'relations')"><Network :size="15"/>查看血缘</button>
+                    <button class="open-full primary" @click="openAsset(row.assetId)"><ArrowUpRight :size="15"/>打开完整详情</button>
+                    <button class="open-full close-peek" @click="backToResults">收起</button>
                   </div>
                   <div v-if="published.length" class="peek-rules">
                     <details v-for="rule in published" :key="rule.code"><summary>{{rule.name}} · v{{rule.version}}</summary><p>{{rule.content}}</p></details>
@@ -194,7 +198,7 @@
     <aside v-if="searchView && activeId" class="inspector" ref="inspector" aria-label="数据集详情" @keydown.esc="backToResults">
       <div class="inspector-head">
         <button class="return" @click="backToResults"><ArrowLeft :size="16"/>返回检索结果</button>
-        <button class="open-full" @click="openAsset(activeId)">打开完整详情 ↗</button>
+        <button class="open-full" @click="openAsset(activeId)"><ArrowUpRight :size="15"/>打开完整详情</button>
         <button aria-label="关闭详情" @click="backToResults"><X :size="19"/></button>
       </div>
       <div v-if="opening" role="status" class="dc-empty">正在读取资产详情…</div>
@@ -265,7 +269,7 @@
 import LinkedMetrics from './LinkedMetrics.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
-import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpenCheck, ChevronDown, ChevronRight,
+import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpenCheck, ChevronDown, ChevronRight, Eye, RefreshCw,
   Columns3, Database, Files, FolderClosed, FolderTree, Layers3, Network, RotateCcw, Search, X } from 'lucide-vue-next'
 import DatasetDetailView from '@/views/DatasetDetailView.vue'
 import ScopedRelations from './ScopedRelations.vue'
@@ -296,7 +300,7 @@ const emit = defineEmits<{
   leaveDetail:[]
   unavailable:[]
 }>()
-const backLabel=computed(()=>({profile:'返回个人中心',home:'返回首页',table:'返回上一张表',
+const backLabel=computed(()=>({favorites:'返回我的收藏',profile:'返回个人中心',home:'返回首页',table:'返回上一张表',
   metrics:'返回指标库',codes:'返回码表',standards:'返回数据标准',reports:'返回报送查询',results:'返回检索结果'})[props.context?.returnTo||'results'])
 const searchView = computed(()=>props.mode==='search')
 const catalogs = ref<Catalog[]>([]), layers = ref<Layer[]>([])
@@ -846,11 +850,70 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
 .catalog-atlas .dataset-table{max-height:max(390px,calc(100dvh - 360px))}
 .datasets-header .dc-eyebrow{display:none}
 .catalog-atlas .dataset-entry .quick-look{font-size:13px}
-@media(min-width:1000px){
-  .catalog-atlas:not(.atlas-search) .dataset-entry{display:grid;grid-template-columns:minmax(0,1fr) minmax(175px,39%) 90px;border-bottom:1px solid var(--dc-border)}
-  .catalog-atlas:not(.atlas-search) .dataset-row{padding:11px 16px;min-height:74px;grid-column:1/3;border:0}
-  .catalog-atlas:not(.atlas-search) .dataset-row:has(+.matches){grid-column:1}
-  .catalog-atlas:not(.atlas-search) .matches{grid-column:2;padding:6px;align-self:center}
+.catalog-head,.catalog-heading,.quick-look,.open-full{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.catalog-head .dataset-tools{flex-wrap:nowrap}
+.inspector-head .open-full{padding:5px 0}
+.catalog-heading{min-width:0;flex:1 1 240px;gap:16px}
+.catalog-heading .result-note{padding:0 0 0 16px;border:0;border-left:1px solid var(--dc-border-strong);background:transparent;color:var(--dc-text-2);font-size:14px;overflow-wrap:anywhere}
+.catalog-head .explore-link{box-shadow:none;border:0;background:transparent;font-size:13px;padding:9px 0}
+.catalog-head .dataset-tools :deep(.el-input){width:clamp(245px,24vw,420px);height:38px}
+.query-btn,.reset-btn{flex-shrink:0;min-height:38px;padding:0 15px;border-radius:8px;font-size:14px}
+.query-btn{background:var(--dc-primary)}
+.reset-btn,.peek-tools button{border:1px solid var(--dc-border-strong);background:white;color:var(--dc-text)}
+.pane-title>span{font-size:13px;font-weight:600;color:var(--dc-text-2);padding:3px 7px;background:#f2f6fb;border-radius:6px}
+.tree-pane{background:white}
+.tree-node>svg{color:inherit}
+.tree-node.active small{color:inherit}
+.datasets-header{padding:14px 18px;flex-wrap:wrap;gap:10px}
+.datasets-header small,.directory-label{font-size:13px;color:var(--dc-text-2)}
+.datasets-header .layer-tabs,.density-switch{background:#f1f5fa;gap:3px;border:0;border-radius:8px;padding:3px}
+.layer-tabs button,.density-switch button{font-size:14px;font-weight:500;color:var(--dc-text-2);padding:7px 12px;border-radius:6px}
+.layer-tabs button.active,.density-switch button.active{box-shadow:0 1px 4px #15346520;color:var(--dc-primary-strong);font-weight:650}
+.catalog-columns{display:none}
+.dataset-info b{color:var(--dc-text)}
+.dataset-info code,.dataset-info small{color:var(--dc-text-2)}
+.quick-look{gap:4px;justify-content:center;min-height:32px;flex-wrap:nowrap;white-space:nowrap}
+.peek{padding:16px 20px;line-height:1.6;border:none}
+.peek-tools button{padding:7px 11px;gap:6px;border-radius:7px}
+.peek-tools .primary{background:var(--dc-primary);color:white;border-color:var(--dc-primary)}
+.peek-tools .close-peek{background:transparent;border-color:transparent;color:var(--dc-primary-strong)}
+.peek-tools button:hover,.reset-btn:hover{border-color:var(--dc-primary)}
+.catalog-atlas:not(.atlas-search) .dataset-table{max-height:max(370px,calc(100dvh - 315px))}
+.catalog-atlas:not(.atlas-search) .dataset-entry{border-bottom:1px solid var(--dc-border)}
+.catalog-atlas:not(.atlas-search) .dataset-row{border:0}
+.catalog-atlas:not(.atlas-search) .directory-label{display:block;padding:0 16px 12px 56px}
+.atlas-search .search-hero{padding:16px 20px;background:#fff;border:1px solid var(--dc-border);box-shadow:var(--dc-shadow-sm);border-radius:14px}
+.atlas-search .search-hero:after{display:none}
+.atlas-search .search-actions{padding-top:9px}
+.atlas-search .search-box>button{background:var(--dc-primary)}
+.atlas-search .cards{background:#f6f9fe}
+.atlas-search .cards .dataset-entry{background:white;border:1px solid var(--dc-border);border-radius:10px}
+.atlas-search .cards .dataset-entry .dataset-row{border:none;box-shadow:none;border-radius:10px}
+.atlas-search .cards .dataset-entry:has(.selected){border-color:var(--dc-primary)}
+.query-meta,.matches button,.catalog-breadcrumb,.dataset-info .definition{overflow-wrap:anywhere;min-width:0}
+@media(min-width:1100px){
+  .catalog-atlas:not(.atlas-search) :is(.dataset-entry,.catalog-columns){display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) 104px;align-items:center}
+  .catalog-columns{position:sticky;top:0;z-index:1;color:#4b6586;background:#f4f7fb;border-block:1px solid var(--dc-border);font-size:13px;font-weight:600}
+  .catalog-columns span{padding:10px 16px}
+  .catalog-columns span:last-child{text-align:center}
+  .catalog-atlas:not(.atlas-search) .dataset-row{min-height:74px;padding:12px 16px;gap:10px;background:transparent}
+  .catalog-atlas:not(.atlas-search) .dataset-entry:hover{background:#f8faff}
+  .catalog-atlas:not(.atlas-search) .dataset-entry:has(.selected){background:#eef5ff}
+  .catalog-atlas:not(.atlas-search) .row-arrow{display:none}
+  .catalog-atlas:not(.atlas-search) :is(.matches,.directory-label){padding:8px 16px;font-size:14px;overflow-wrap:anywhere}
+  .catalog-atlas:not(.atlas-search) .matches button{max-width:100%;flex-wrap:wrap;justify-content:flex-start;text-align:left}
+  .catalog-atlas:not(.atlas-search) .matches code{white-space:normal;overflow-wrap:anywhere}
+  .catalog-atlas:not(.atlas-search) .quick-look{position:static;justify-self:center;padding:6px}
   .peek{grid-column:1/-1}
+}
+@media(max-width:760px){
+  .catalog-heading{flex:auto}
+  .catalog-head .dataset-tools{flex:1 1 100%;order:3}
+  .catalog-head .dataset-tools :deep(.el-input){flex:1;min-width:0}
+  .catalog-head .explore-link{padding:0}
+  .catalog-atlas:not(.atlas-search) .directory-label{padding-left:14px}
+  .atlas-search .search-hero{padding:10px}
+  .pager>div{flex-wrap:wrap}
+  .layer-tabs button{padding:6px 8px;font-size:13px}
 }
 </style>

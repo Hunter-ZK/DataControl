@@ -17,6 +17,11 @@ const source=computed(()=>details.value?.asset), grain=computed(()=>details.valu
 const relation=computed(()=>details.value?.relations.find(r=>r.id===relationId.value))
 const availableMetricFields=computed(()=>mode.value==='distinct'?grain.value?.distinctKeys:grain.value?.snapshotMeasures)
 const left=ref<string[]>([]),right=ref<string[]>([]),measure=ref(''),agreed=ref(false)
+const fieldFilters=ref(['',''])
+function matches(asset:ContractAsset,index:number){
+  const q=fieldFilters.value[index].trim().toLowerCase()
+  return q?asset.fields.filter(f=>[f.name,f.label].join(' ').toLowerCase().includes(q)):asset.fields
+}
 const busy=ref(''),message=ref(''),error=ref(''),history=ref<SavedPlan[]>([])
 const plan=ref<Plan>(),repaired=ref(false),historyError=ref(false)
 let generation=0
@@ -38,6 +43,7 @@ function clearPlan(){
   plan.value=undefined
 }
 function clearChoice() {
+  fieldFilters.value=['','']
   left.value=[]
   right.value=[]
   measure.value=''
@@ -139,6 +145,8 @@ function previousEnd(months:1|3){
 }
 function useKeys(){
   if(!relation.value)return
+  agreed.value=false
+  fieldFilters.value=['','']
   left.value=relation.value.pairs.map(p=>p.left)
   right.value=relation.value.pairs.map(p=>p.right)
   clearPlan()
@@ -232,10 +240,26 @@ function checkAgain(action:'copy'|'repair'){
     }
   })
 }
-function recheck(){
+async function recheck(){
   const id=plan.value?.id
   if(id && props.allowDrafts)return restore(id)
-  return load(selected.value,queried.value)
+  // Only retain selections that the newly authorized, unchanged contracts still expose.
+  const prior=props.allowDrafts && grain.value && relation.value ? request() : undefined
+  const targetContractId=relation.value?.targetContract?.id
+  const pending=load(selected.value,queried.value)
+  const stamp=generation
+  await pending
+  if(stamp!==generation || !prior || !props.allowDrafts || !source.value || !grain.value ||
+      prior.datasetId!==selected.value || prior.contractId!==grain.value.id || prior.period!==day.value)return
+  const edge=details.value?.relations.find(r=>r.id===prior.relationId)
+  if(!edge || targetContractId!==edge.targetContract?.id ||
+      !prior.fieldIds.every(f=>encodeFields(source.value!).includes(f)) ||
+      !prior.targetFieldIds.every(f=>encodeFields(edge.target).includes(f)))return
+  relationId.value=edge.id
+  left.value=prior.fieldIds
+  right.value=prior.targetFieldIds
+  if(prior.metricFieldId && availableMetricFields.value?.includes(prior.metricFieldId))measure.value=prior.metricFieldId
+  agreed.value=false
 }
 usePageRecheck(recheck)
 watch(()=>props.allowDrafts,()=>{void load(selected.value,queried.value)})
@@ -245,7 +269,7 @@ onBeforeUnmount(()=>{++generation;clearTimeout(timer)})
 <template>
   <section class="inspect" aria-label="关联核对">
     <header class="toolbar dc-card">
-      <div><h2><Waypoints :size="20"/>关联核对</h2><p>依据独立审批的关联规则核对字段和时点。报送口径原有的单表限制仍然有效。</p></div>
+      <div><h2><Waypoints :size="20"/>关联核对</h2><p>先核对来源与规则，再选择字段。草案仅供静态复核。</p></div>
       <label><CalendarDays :size="15"/>统计日期<input type="date" v-model="day" :disabled="!!busy" @change="onDay" /></label>
       <button :disabled="!!busy || !day" @click="previousEnd(1)">上月末</button>
       <button :disabled="!!busy || !day" @click="previousEnd(3)">上季末</button>
@@ -255,7 +279,7 @@ onBeforeUnmount(()=>{++generation;clearTimeout(timer)})
     <p v-if="error" role="alert" class="notice">{{ error }}</p>
     <div class="columns">
       <aside class="dc-card">
-        <h3>来源表</h3>
+        <h3>来源表 <span class="dc-chip">已载入 {{combined.length}}</span></h3>
         <form @submit.prevent="load('',search)">
           <input aria-label="检索授权来源表" type="search" maxlength="128" v-model.trim="search" :disabled="!!busy" placeholder="表名或业务名称"/>
           <button aria-label="检索来源表" :disabled="!!busy||!day"><Search :size="16"/></button>
@@ -278,7 +302,7 @@ onBeforeUnmount(()=>{++generation;clearTimeout(timer)})
       </aside>
       <div class="focus" v-if="source && details">
         <article class="dc-card">
-          <h2>{{source.bizName}} <code>{{source.tableName}}</code></h2>
+          <h2><span class="step">1</span>{{source.bizName}} <code>{{source.tableName}}</code></h2>
           <template v-if="grain">
             <div class="tags"><span>口径 v{{grain.version}}</span><span>{{tableTypes[grain.tableType]}}</span><span>{{term(grain)}}</span></div>
             <dl>
@@ -305,7 +329,7 @@ onBeforeUnmount(()=>{++generation;clearTimeout(timer)})
           </details>
         </article>
         <article class="dc-card" v-if="grain">
-          <h3>已批准的关联规则</h3>
+          <h3><span class="step">2</span>已批准的关联规则</h3>
           <p v-if="!details.relations.length" class="notice">当前未找到适用的授权关联。不会根据表名、同名字段或加工血缘推定关联。</p>
           <template v-else>
             <label>目标表
@@ -328,30 +352,38 @@ onBeforeUnmount(()=>{++generation;clearTimeout(timer)})
           </template>
         </article>
         <article class="dc-card" v-if="relation && source && grain">
-          <h3><FileCheck2 :size="18"/>静态草案</h3>
+          <h3><span class="step">3</span>静态草案<FileCheck2 :size="18"/></h3>
           <p v-if="!allowDrafts" class="note"><LockKeyhole :size="16"/>可核对关系。生成和校验草案需额外授权。</p>
           <fieldset v-else :disabled="!!busy" @change="clearPlan">
             <div class="row">
               <label>编译方式<select v-model="mode" @change="changeMode"><option v-for="(label,key) in modes" :key="key" :value="key">{{label}}</option></select></label>
-              <label>岗位视角<select v-model="profile"><option v-for="p in profiles" :key="p.key" :value="p.key">{{p.label}}</option></select></label>
+              <label>岗位视角<select v-model="profile" @change="agreed=false"><option v-for="p in profiles" :key="p.key" :value="p.key">{{p.label}}</option></select></label>
             </div>
             <template v-if="mode==='fields'">
+              <div class="actions output-head">
+                <button type="button" @click="useKeys">选用两侧关联键</button>
+                <small>一键替换为 {{relation.pairs.length}} 组关联键，也可分别勾选输出字段。</small>
+              </div>
               <div class="row">
-                <section v-for="side in [source,relation.target]" :key="side.datasetId" class="field-list">
-                  <h4>{{side===source?'左侧':'右侧'}}输出字段</h4>
-                  <label v-for="f in side.fields" :key="f.id">
-                    <input v-if="side===source" type="checkbox" v-model="left" :value="f.id"/>
-                    <input v-else type="checkbox" v-model="right" :value="f.id"/>
-                    {{fieldLabel(side,f.id)}}
-                  </label>
+                <section v-for="(side,i) in [source,relation.target]" :key="side.datasetId" class="field-list">
+                  <h4>{{i===0?'左侧':'右侧'}}输出字段 <span>已选 {{i===0?left.length:right.length}} / {{maxOutputFields}}</span></h4>
+                  <input type="search" v-model="fieldFilters[i]" :aria-label="i===0?'筛选左侧字段':'筛选右侧字段'"
+                    placeholder="按字段名或中文名筛选" maxlength="128" @change.stop />
+                  <div class="field-options">
+                    <label v-for="f in matches(side,i)" :key="f.id">
+                      <input v-if="i===0" type="checkbox" v-model="left" :value="f.id" @change="agreed=false"/>
+                      <input v-else type="checkbox" v-model="right" :value="f.id" @change="agreed=false"/>
+                      {{[f.label,f.name].filter(Boolean).join(' · ')}}
+                    </label>
+                    <p v-if="!matches(side,i).length">没有匹配字段，清除筛选可查看全部。</p>
+                  </div>
                 </section>
               </div>
-              <button type="button" @click="useKeys">选用两侧关联键</button>
               <p v-if="left.length>maxOutputFields||right.length>maxOutputFields" class="notice">每侧最多选择 {{maxOutputFields}} 个字段。</p>
             </template>
             <template v-else>
               <label>{{mode==='distinct'?'已审批去重键':'已审批快照度量'}}
-                <select v-model="measure">
+                <select v-model="measure" @change="agreed=false">
                   <option disabled value="">请选择字段</option>
                   <option v-for="field in listed(source,availableMetricFields||[])" :key="field.id" :value="field.id">{{fieldLabel(source,field.id)}}</option>
                 </select>
@@ -359,8 +391,15 @@ onBeforeUnmount(()=>{++generation;clearTimeout(timer)})
               <p v-if="!availableMetricFields?.length" class="notice">此模式缺少已审批字段，请联系管理员核对粒度登记。</p>
               <p v-if="mode==='quarter_end'">请选择季度末统计日。期末余额不可跨月相加。</p>
             </template>
-            <label class="agree"><input type="checkbox" v-model="agreed"/>已核对统计日、双方粒度、关联方向与全部键</label>
-            <button :disabled="!canSubmit" class="primary" @click="compile">生成并静态核验</button>
+            <div class="confirmation">
+              <div>
+                <label class="agree"><input type="checkbox" v-model="agreed"/>已核对统计日、双方粒度、关联方向与全部键</label>
+                <small v-if="mode==='fields' && (!left.length || !right.length)">请在左右两侧各选至少一个输出字段。</small>
+                <small v-else-if="mode!=='fields' && !measure">请选择已审批的字段。</small>
+                <small v-else>{{day}} · {{modes[mode]}} · {{relation.pairs.length}} 组关联键 · 不执行 SQL</small>
+              </div>
+              <button :disabled="!canSubmit" class="primary" @click="compile">生成并静态核验</button>
+            </div>
           </fieldset>
           <div v-if="plan && allowDrafts" class="outcome" aria-live="polite">
             <h3><CheckCircle2 v-if="safeSql" :size="18"/>{{safeSql?'静态校验通过，未执行':'需补充或重新确认'}}</h3>
@@ -414,7 +453,20 @@ form input{width:100%}
 .option{display:grid;justify-content:stretch;width:100%;text-align:left;gap:1px;overflow-wrap:anywhere;border-color:transparent;padding:10px;margin-bottom:4px}
 .option small{font-weight:500;color:#2660aa}
 .saved{margin-top:15px;border-top:1px solid #dfebf9;padding-top:15px}
-.focus{display:grid;min-width:0;gap:13px}
+.focus{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:16px}
+.step{display:grid;place-items:center;background:var(--dc-primary-soft);color:var(--dc-primary);border-radius:8px;width:27px;height:27px;font-size:14px}
+.output-head{margin:0 0 12px}
+.confirmation{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 16px;background:#f4f8fe;border-radius:10px}
+.confirmation small{margin-left:23px}
+.option[aria-pressed=true]{box-shadow:inset 3px 0 var(--dc-primary)}
+@media(min-width:1480px){
+  .focus:has(article:nth-child(2)){grid-template-columns:repeat(2,minmax(0,1fr))}
+  .focus article:nth-child(3){grid-column:1/-1}
+  .columns{grid-template-columns:clamp(260px,18vw,320px) minmax(0,1fr)}
+}
+@media(min-width:901px){
+  aside{position:sticky;top:calc(var(--dc-topbar) + 14px);max-height:calc(100dvh - var(--dc-topbar) - 28px);overflow:auto}
+}
 .tags,.path{margin:11px 0}
 .tags span{font-size:12px;color:#275b9f;background:#edf4ff;padding:3px 9px;border-radius:10px}
 dl,.stage{display:grid;grid-template-columns:88px minmax(0,1fr);gap:6px 12px}
@@ -430,14 +482,20 @@ table{width:100%;border-collapse:collapse;text-align:left;font-size:13px}
 th,td{padding:8px;vertical-align:top;border-bottom:1px solid #e1ebf6}
 fieldset{padding:0;margin:0;border:0;min-width:0}
 .row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:12px}
-.field-list{max-height:185px;padding:10px;border:1px solid #d3e0f3;border-radius:10px}
-.field-list label{font-size:13px;padding:3px 0;font-weight:400}
-.agree{margin:14px 0}
+.field-list{min-width:0;padding:12px;border:1px solid #d3e0f3;border-radius:10px}
+.field-list h4{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
+.field-list h4 span{color:var(--dc-primary);font-weight:600;font-size:12px}
+.field-list input[type=search]{width:100%;font-size:13px;padding:6px 10px;margin-bottom:6px}
+.field-options{overflow:auto;max-height:166px}
+.field-options label:has(:checked){background:#edf4ff;color:#194da1}
+.field-options label:hover{background:#f3f7ff}
+.field-list label{font-size:13px;padding:5px;cursor:pointer;border-radius:5px;font-weight:400}
+.agree{margin:0;cursor:pointer}
 .outcome{border-top:1px solid #dce7f6;margin-top:16px;padding-top:14px}
 .stage{grid-template-columns:58px minmax(0,1fr);font-size:13px;margin:6px 0}
 .stage b{color:#8d5813}.passed b{color:#12745c}.blocked b{color:#b7452a}
 pre{padding:16px;background:#162c4c;color:#f2f7ff;border-radius:10px;white-space:pre-wrap;word-break:break-word}
 .empty{text-align:center;padding:50px;display:grid;justify-items:center;gap:10px}
 @media(max-width:900px){.columns{grid-template-columns:1fr}.catalog{max-height:190px}aside{max-height:360px;overflow:auto}}
-@media(max-width:590px){.dc-card{padding:13px}.row{grid-template-columns:1fr}.field-list{max-height:142px}.toolbar label{font-size:13px}.stage,dl{grid-template-columns:68px minmax(0,1fr)}}
+@media(max-width:590px){.dc-card{padding:13px}.row{grid-template-columns:1fr}.field-options{max-height:130px}.toolbar label{font-size:13px}.stage,dl{grid-template-columns:68px minmax(0,1fr)}}
 </style>

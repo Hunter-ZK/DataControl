@@ -1,9 +1,11 @@
-import { ChartNoAxesCombined, ListOrdered, BarChart3, BookOpenCheck, CircleGauge, Database, Files, Search, Sparkles, UserRound } from 'lucide-vue-next'
+import { House, Inbox, Star, ChartNoAxesCombined, ListOrdered, BarChart3, BookOpenCheck, Database, Files, Search, Sparkles, UserRound } from 'lucide-vue-next'
 import type { MetricDays, MetricFrequency, MetricView, TimeBehavior } from './metricLibrary'
 import type { WorkspaceRequest } from './scopedReports'
 
 export const sections = {
-  home: { label: '首页', icon: CircleGauge },
+  home: { label: '首页', icon: House },
+  favorites: { label: '我的收藏', icon: Star },
+  work: { label: '任务与成果', icon: Inbox },
   agent: { label: 'Data Agent', icon: Sparkles },
   reports: { label: '报送专题', icon: Files },
   search: { label: '资产检索', icon: Search },
@@ -31,11 +33,12 @@ export interface NavigationRequest extends WorkspaceRequest {
   assetId?: string
   fieldId?: string
   detailTab?: string
-  returnTo?: 'results'|'table'|'profile'|'reports'|'home'|'metrics'|'standards'|'codes'
+  returnTo?: 'results'|'table'|'profile'|'favorites'|'reports'|'home'|'metrics'|'standards'|'codes'
   listOffset?: number
   listLayer?: string
   listCompact?: boolean
   listFocus?: string
+  workId?: string
   runId?: string
 }
 
@@ -46,5 +49,5 @@ export const groups = [
   group('工作空间', ['home','agent','reports']),
   group('数据资产', ['search','assets','metrics']),
   group('数据规范', ['standards','codes','definitions']),
-  group('其他', ['overview','profile']),
+  group('个人空间', ['favorites','work','overview','profile']),
 ]

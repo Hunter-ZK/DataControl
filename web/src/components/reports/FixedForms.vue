@@ -1,9 +1,20 @@
 <template>
-  <div class="fixed-forms">
+  <div class="fixed-forms" ref="root">
     <div class="sheet-toolbar">
       <div class="switch" role="group" aria-label="单元格内容">
         <button type="button" :aria-pressed="!mapping" @click="mapping=false"><Grid2X2 :size="15"/>固定表样</button>
         <button type="button" :aria-pressed="mapping" @click="mapping=true"><GitFork :size="15"/>字段映射</button>
+      </div>
+      <div class="find" role="search" aria-label="表样内定位">
+        <Search :size="15" aria-hidden="true"/>
+        <input v-model="term" type="search" aria-label="在当前表样中查找" maxlength="128"
+          :placeholder="mapping ? '查找表项、位置或字段' : '查找表项、位置或编码'"
+          @keydown.enter.prevent="step($event.shiftKey ? -1 : 1)" @keydown.esc="term=''"/>
+        <template v-if="term.trim()">
+          <span role="status">{{matches.length ? matchIndex+1 : 0}} / {{matches.length}}</span>
+          <button :disabled="matches.length<2" aria-label="上个匹配表项" @click="step(-1)"><ChevronUp :size="16"/></button>
+          <button :disabled="matches.length<2" aria-label="下个匹配表项" @click="step(1)"><ChevronDown :size="16"/></button>
+        </template>
       </div>
       <span>{{ mapping ? '显示登记的来源字段' : '显示表项名称，不展示金额' }}</span>
     </div>
@@ -25,6 +36,7 @@
     <p v-if="selected && !groups.some(group=>group.selectedColumn)" role="status" class="scope partial">所选版本不在本页表样内，请按右侧表项的报表和位置核对。</p>
     <button v-else-if="selected && chosen && !visible.some(group=>group.selectedColumn)" class="scope" type="button"
       @click="chosen=groups.find(group=>group.selectedColumn)?.key||''">返回选中表项所在的表样</button>
+    <p v-if="term.trim() && !matches.length" class="no-match">本页当前表样中没有匹配项，可在上方查询其他表项。</p>
     <div class="sheets">
       <section v-for="sheet in visible" :key="sheet.key" class="sheet">
         <header>
@@ -48,7 +60,7 @@
                 <td v-for="column in sheet.columns" :key="column" :class="{empty:!row.cells.has(column)}">
                   <p v-if="(row.cells.get(column)?.length || 0)>1" class="duplicate">同一位置有多个表项，请核对。</p>
                   <button v-for="item in row.cells.get(column)" :key="item.versionId" type="button"
-                    class="inspect" :aria-label="'查看 '+item.reportCode+' · '+item.itemCode"
+                    class="inspect" :class="{'in-page-match':matches[matchIndex]===item.versionId,disputed:item.underReview}" :aria-label="'查看 '+item.reportCode+' · '+item.itemCode"
                     :aria-describedby="'source-'+item.versionId"
                     :aria-pressed="selected===item.versionId" @click="emit('inspect',item,$event)">
                     <span class="identity">
@@ -78,8 +90,8 @@
   </div>
 </template>
 <script setup lang="ts">
-import {computed, ref} from 'vue'
-import {GitFork, Grid2X2, Link2, TriangleAlert} from 'lucide-vue-next'
+import {computed, nextTick, ref, watch} from 'vue'
+import {ChevronDown, ChevronUp, GitFork, Grid2X2, Link2, Search, TriangleAlert} from 'lucide-vue-next'
 import type {Report, FormIdentity} from '@/api/scopedReports'
 
 const props = defineProps<{ items: Report[]; offset:number; total:number; selected?:string; initialItem?:string; whole?:boolean }>()
@@ -138,6 +150,41 @@ const groups=computed(()=>{
   return Array.from(forms,([key,items])=>sheetFor(key,items,multipleOwners ? items[0].departmentId : ''))
 })
 const visible=computed(()=>groups.value.filter(sheet=>!chosen.value || sheet.key===chosen.value))
+
+// Walk visible cells in sheet order. Finding a label must never inspect,
+// select or request any other item (including when access is rechecked).
+const root=ref<HTMLElement>()
+const term=ref(''),matchIndex=ref(0)
+const matches=computed(()=>{
+  const query=term.value.trim().toLowerCase()
+  const ids:string[]=[]
+  if(!query)return ids
+  for(const sheet of visible.value){
+    for(const row of sheet.rows){
+      for(const column of sheet.columns){
+        for(const item of row.cells.get(column) || []){
+          const values=[item.name,item.itemCode,item.position]
+          if(mapping.value)values.push(item.tableName+'.'+item.columnName)
+          if(values.some(value=>value?.toLowerCase().includes(query)))ids.push(item.versionId)
+        }
+      }
+    }
+  }
+  return ids
+})
+function revealMatch(){
+  void nextTick(()=>root.value?.querySelector('.in-page-match')?.scrollIntoView({block:'nearest',inline:'nearest'}))
+}
+watch([term,chosen,mapping],()=>{
+  matchIndex.value=0
+  if(matches.value.length)revealMatch()
+})
+function step(delta:number){
+  const n=matches.value.length
+  if(!n)return
+  matchIndex.value=(matchIndex.value+delta+n)%n
+  revealMatch()
+}
 </script>
 <style scoped>
 .sheet-toolbar,.switch,.switch button,.legend,.legend span,.dispute,.info{display:flex;align-items:center;gap:7px}
@@ -193,4 +240,26 @@ td.empty{background:#fafbfd}
   .legend span:last-child{margin-left:0}
   .scope select{width:100%}
 }
+
+.find{display:flex;align-items:center;gap:5px;border:1px solid var(--dc-border-strong);border-radius:8px;background:white;padding:4px 7px 4px 10px;min-width:0;max-width:100%;margin-left:auto}
+.find:focus-within{border-color:var(--dc-primary);box-shadow:0 0 0 3px #215cdf12}
+.find input{width:156px;min-width:0;font:inherit;color:var(--dc-text);border:0;outline:0;height:26px}
+.find span{font-variant-numeric:tabular-nums;white-space:nowrap}
+.find button{display:grid;place-items:center;cursor:pointer;border:0;border-radius:5px;width:24px;height:26px;padding:0;color:var(--dc-primary-strong);background:#edf4ff;flex:none}
+.find button:disabled{background:#f5f7fa;color:#8294ad;cursor:default}
+.no-match{font-size:13px;color:#8b500b;background:#fff8e9;border-radius:7px;padding:9px 12px}
+.scope{background:#f6f9fd}
+.scope.partial{background:#fffbef}
+.sheet header{background:#fff;border-bottom:1px solid var(--dc-border)}
+.sheet header h3{display:flex;align-items:center;gap:9px}
+.sheet header h3 span{display:inline-block;padding:4px 8px;border-radius:6px;background:var(--dc-primary-soft);margin:0;font-size:13px}
+.sheet header .el-button{margin-left:auto}
+.surface th{background:#f2f6fc}
+.surface th.axis{background:#e1ecff;color:var(--dc-primary-strong)}
+.inspect{min-height:68px;align-content:center}
+.inspect.disputed{background:#fff8e9}
+.inspect.in-page-match{background:#fff5cf;box-shadow:inset 0 0 0 2px #d79919}
+.inspect[aria-pressed=true]{background:#e9f3ff;box-shadow:inset 0 0 0 2px var(--dc-primary)}
+.inspect.in-page-match[aria-pressed=true] strong{background:#ffedac}
+@media(max-width:760px){.find{margin-left:0;width:100%}.find input{flex:1}.sheet header .el-button{margin-left:0}}
 </style>

@@ -183,3 +183,19 @@ def test_mismatched_owner_never_authorizes_an_asset(directory):
     assert client.get(URL, params={"q": "region"}).json()["total"] == 99
     for path in ("", "/rules", "/lineage"):
         assert client.get(URL + "/visible-000" + path).status_code == 404
+
+
+def test_permission_labels_require_active_read_grant(directory):
+    client, factory = directory
+
+    def names():
+        response = client.get("/api/v1/scoped/permissions")
+        assert response.status_code == 200
+        return response.json()["data"]["departmentNames"]
+
+    # Neither AUTHOR nor AGENT alone grants visibility to Technology.
+    assert names() == {"a1": "Statistics"}
+    with factory() as db:
+        db.delete(db.get(RoleBinding, "BASIC"))
+        db.commit()
+    assert names() == {}

@@ -3,7 +3,6 @@
     <div class="dc-container">
       <header v-if="!metricId" class="dc-page-head">
         <div>
-          <span class="dc-eyebrow">METRIC LIBRARY</span>
           <h1 class="dc-title">指标库</h1>
           <p class="dc-subtitle" v-if="discovery">
             <b>{{ discovery.systems.length }}</b> 个业务体系 · <b>{{ discovery.total }}</b> 项指标 · <b>{{ discovery.withResults }}</b> 项已绑定结果
@@ -112,6 +111,7 @@
               <h3><CalendarDays :size="17"/>当期口径 <span class="dc-chip">v{{ metric.version }}</span></h3>
               <p>{{ metric.definition }}</p>
               <dl class="guardrails">
+                <dt>统计日期</dt><dd>{{applied.period}}</dd>
                 <dt>适用期间</dt><dd>{{ validity }}</dd>
                 <dt>聚合方式</dt><dd>{{ metric.aggregation || '未登记聚合方式' }}</dd>
                 <dt>空值处理</dt><dd>{{ metric.nullPolicy || '未登记空值处理' }}</dd>
@@ -122,7 +122,7 @@
               </div>
             </section>
             <section class="dc-card side">
-              <h3><FileSpreadsheet :size="17"/>引用报表 · {{ metric.references.length }}</h3>
+              <h3><FileSpreadsheet :size="17"/>引用报表 <span class="ref-count">{{ metric.references.length }}</span></h3>
               <button class="reference" v-for="ref in metric.references" :key="ref.versionId" @click="report(ref)">
                 <b>{{ ref.reportName }} <ArrowUpRight :size="14"/></b>
                 <span>{{ ref.reportCode }} · {{ ref.itemCode }} · {{ ref.position }}</span>
@@ -480,7 +480,7 @@ select.chosen{color:var(--dc-primary-strong);background:var(--dc-primary-soft);b
 .guardrails{display:grid;grid-template-columns:68px minmax(0,1fr);gap:13px 12px;font-size:14px;line-height:1.6}
 .guardrails,.reference-source{margin-top:15px;border-top:1px solid var(--dc-border);padding-top:15px}
 .guardrails dd{white-space:pre-wrap}
-.detail-tools{padding:0;gap:12px;margin-bottom:12px}
+.toolbar.detail-tools{padding:0;gap:12px;margin-bottom:12px}
 .detail-tools .dc-back{margin:0 auto 0 0;display:inline-flex;align-items:center;gap:7px}
 .detail-tools input,.detail-tools .primary{height:36px}
 .flow{justify-content:center;gap:8px;font-size:14px;margin-top:18px}
@@ -492,7 +492,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 h1,h2,h3,p,dl,dd{margin:0}
 .dc-back{padding:0;font-size:14px;color:var(--dc-text-2)}
 h1{font-size:23px;line-height:1.4}
-.dc-title{font-size:28px;margin-top:6px}
+.dc-title{font-size:var(--dc-font-title);margin-top:0}
 .dc-subtitle{margin-top:8px}
 h2{font-size:18px}
 h2 small{color:var(--dc-primary-strong);margin-left:6px;font-size:13px}
@@ -514,8 +514,8 @@ input,.query,.primary{font:inherit;font-size:14px;min-width:0;border-radius:8px;
 .active-date b{color:var(--dc-text);font-size:15px;padding-left:5px}
 .notice,.warning{margin:12px 0;padding:12px 16px;border-radius:9px;color:#8a5011;background:#fff8e8}
 .notice{justify-content:space-between}
-.layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(260px,29%,350px);gap:16px;align-items:start}
-.browse{grid-template-columns:205px minmax(0,1fr)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(260px,29%,420px);gap:18px;align-items:start}
+.browse{grid-template-columns:clamp(216px,21%,282px) minmax(0,1fr)}
 .layout aside:not(.directory){display:grid;gap:15px;min-width:0}
 .side{padding:18px}
 .side h3 svg,.source h3 svg{color:var(--dc-primary)}
@@ -540,13 +540,14 @@ footer{justify-content:flex-end;margin-top:14px;gap:15px}
 footer span{margin-right:auto}
 .profile>div{min-width:0}
 .profile{display:flex;flex-wrap:wrap;gap:14px;padding:19px 22px 0;margin-bottom:16px;align-items:center}
-.profile .current{color:#08735c;font-weight:600}
-.profile .pending{color:#9e5b0c}
+.profile .current{display:inline-flex;align-items:center;gap:5px;background:#eafaf4;color:#08735c;border-radius:5px;padding:3px 8px;font-weight:600}
+.profile .current:before{content:"";width:6px;height:6px;background:currentColor;border-radius:50%}
+.profile .pending{color:#9e5b0c;background:#fff5e1}
 .profile .identity{align-items:baseline}
 .profile .dc-tech{font-size:13px}
 .profile p,.related p,.side p,.source p{color:var(--dc-text-2);line-height:1.75;margin-top:9px;font-size:14px;white-space:pre-wrap}
 .profile .meta{font-size:13px;margin-top:12px;color:var(--dc-text-2);gap:6px 0}
-.meta span:not(:last-child){border-right:1px solid var(--dc-border-strong);padding-right:14px;margin-right:14px}
+.meta span:not(:last-child,.current){border-right:1px solid var(--dc-border-strong);padding-right:14px;margin-right:14px}
 .tabs{gap:5px 29px;flex-basis:100%;margin:0}
 .tabs button{margin-bottom:-1px;border-bottom:3px solid transparent;padding:6px 0 13px;font-size:15px;color:var(--dc-text-2)}
 .tabs button[aria-pressed=true]{color:var(--dc-primary-strong);font-weight:650;border-color:var(--dc-primary)}
@@ -560,6 +561,26 @@ footer span{margin-right:auto}
 .reference{display:grid;gap:3px}
 .reference b{justify-content:space-between}
 .relation svg,.reference svg{margin-left:auto;flex:none;color:var(--dc-primary)}
+.meta .current{margin-right:14px}
+.profile .identity h1{font-size:24px}
+.profile .identity code{color:var(--dc-text-2);font-size:14px}
+.profile .tabs{border-top:1px solid var(--dc-border);padding-top:5px}
+.profile .summary dd{margin-top:4px}
+.side h3{font-size:16px}
+.side .guardrails dd{color:var(--dc-text)}
+.side .reference{border-radius:8px;background:#f7faff;border:1px solid #e1ebfa;padding:12px 14px;gap:5px}
+.side .reference:hover{border-color:#adc8f5;background:#f0f6ff}
+.ref-count{font-size:13px;font-weight:500;color:var(--dc-text-2);padding:2px 7px;border-radius:5px;background:#f1f5fa}
+.main .legend{background:#f3f7fd}
+.metric-row .position{display:inline-block;background:#edf4ff;border-radius:5px;padding:3px 7px;font-size:13px}
+.metric-row .dc-tech{font-size:13px;color:var(--dc-text-2);white-space:normal}
+@container metrics (min-width:1001px){
+  .dc-page-head>div{display:flex;align-items:center;gap:18px}
+  .dc-subtitle{margin:0;border-left:1px solid var(--dc-border-strong);padding-left:18px}
+  .metric-row{padding:13px 16px}
+  .metric-row small{font-size:13px}
+  .main,.side{padding:20px 22px}
+}
 @container metrics (max-width:1000px){
   .browse{grid-template-columns:188px minmax(0,1fr)}
   .metric-row,.legend{padding-inline:10px;gap:9px}

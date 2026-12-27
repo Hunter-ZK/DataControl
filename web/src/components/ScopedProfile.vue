@@ -16,7 +16,7 @@
         <template v-else>
           <p>机构 {{scope.tenantId}} · 按部门展示当前获准使用的功能</p>
           <article v-for="(permissions,key) in groups" :key="key">
-            <div><Building2 :size="18"/><b>{{key==='all'?'机构范围':'部门 '+key}}</b></div>
+            <div><Building2 :size="18"/><b>{{key==='all'?'机构范围':(scope.departmentNames?.[key] || '部门 '+key)}}</b></div>
             <span v-for="name in permissions" :key="name" class="dc-chip">{{name}}</span>
           </article>
           <p v-if="!Object.keys(groups).length">当前账号尚未分配可用功能。</p>

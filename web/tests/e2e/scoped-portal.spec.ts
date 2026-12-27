@@ -1,4 +1,16 @@
 import {test,expect} from '@playwright/test'
+
+// These asset-only fixtures have no authenticated backend session. Explicitly
+// supply the read-only capability response even against the packaged portal.
+test.beforeEach(async ({page})=>{
+  await page.route('**/api/v1/scoped/catalogs',route=>route.fulfill({
+    json:{code:'OK',data:[],layers:[],datasets:1,fields:1},
+  }))
+  await page.route('**/api/v1/scoped/guidance/status',route=>route.fulfill({
+    json:{code:'OK',data:{available:false,work:false,model:false}},
+  }))
+})
+
 test('scoped portal shows only the returned authorized assets',async({page})=>{
   await page.route('**/api/v1/auth/me',route=>route.fulfill({json:{code:'OK',data:{role:'SCOPED',mustChangePassword:false,scopedPilot:true}}}))
   await page.route('**/api/v1/scoped/permissions',route=>route.fulfill({json:{code:'OK',data:{tenantId:'a',grants:[{departmentId:'d1',permission:'asset:read',implemented:true}]}}}))
@@ -12,6 +24,10 @@ test('scoped portal shows only the returned authorized assets',async({page})=>{
   await page.route('**/api/v1/scoped/datasets/A1/rules',route=>route.fulfill({json:{code:'OK',data:[{code:'R1',version:1,name:'已发布合成规则',content:'仅合成测试规则'}]}}))
   await page.goto('/scoped/assets')
   await expect(page.getByRole('heading',{name:'部门授权数据资产'})).toBeVisible()
+  const nav=page.getByRole('navigation',{name:'主导航'})
+  await expect(nav.locator('[aria-disabled=true]')).toHaveCount(2)
+  await expect(nav.getByRole('button',{name:'Data Agent'})).toHaveCount(0)
+  await expect(nav.getByRole('button',{name:'我的收藏'})).toBeVisible()
   await page.getByText('授权合成表',{exact:true}).click()
   await page.getByRole('tab',{name:'字段信息'}).click()
   await expect(page.getByText('sample_id',{exact:true})).toBeVisible()

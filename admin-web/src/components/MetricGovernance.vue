@@ -63,12 +63,18 @@
           <h2>{{current.name}} · v{{current.version}}</h2>
           <small>{{current.code}}　{{status(current)}} · {{current.validFrom}} 起</small>
         </div>
-        <el-button link @click="inspect()">关闭详情</el-button>
+        <el-button @click="inspect()"><ArrowLeft :size="15"/>关闭详情</el-button>
       </div>
       <ol class="process" aria-label="版本治理流程">
-        <li v-for="(title,i) in ['编制草稿','独立审核','独立发布']" :key="title" :class="{active:phase===i}">
-          <b>{{i+1}}　{{title}}</b>
-          <small>{{[current.authorId,current.reviewerId,current.publisherId][i] ?? '—'}} {{phase===i ? ' · '+status(current) : ''}}</small>
+        <li v-for="(title,i) in ['编制草稿','独立审核','独立发布']" :key="title" :class="{active:phase===i,done:phase>i || current.status==='PUBLISHED'}" :aria-current="phase===i?'step':undefined">
+          <span class="phase-icon">
+            <CircleCheck v-if="phase>i || current.status==='PUBLISHED'" :size="19"/>
+            <ScanSearch v-else-if="phase===i" :size="19"/>
+            <CircleDashed v-else :size="19"/>
+          </span>
+          <div><b>{{title}}</b>
+            <small>{{['编制员','审核员','发布员'][i]}} · {{phase===i ? status(current) : ([current.authorId,current.reviewerId,current.publisherId][i] == null ? '待处理' : 'ID '+[current.authorId,current.reviewerId,current.publisherId][i])}}</small>
+          </div>
         </li>
       </ol>
       <div class="review-grid"><div class="record">
@@ -113,15 +119,16 @@
       <aside class="decision">
       <h3>{{reviewable?'独立审核':publishable?'独立发布':'版本处理'}}</h3>
       <div v-if="reviewable" class="checks">
-        <small>复核提示，仅供本次检查</small>
+        <small>逐项核对后填写意见，勾选结果仅供本次检查。</small>
         <label v-for="task in ['定义与制度依据一致','生效日与原版本衔接','已核对关联报表的影响']" :key="task"><input type="checkbox" v-model="checked" :value="task">{{task}}</label>
       </div>
       <small>编制人 {{current.authorId}} · 审核人 {{current.reviewerId ?? '—'}} · 发布人 {{current.publisherId ?? '—'}}</small>
       <p v-if="current.reviewNote">处理意见　{{current.reviewNote}}</p>
       <label v-if="reviewable || withdrawable">
         {{reviewable ? '审核意见' : '撤回原因'}}（至少 10 字）
-        <textarea v-model="note" maxlength="2000" :disabled="busy" rows="3"/>
+        <textarea v-model="note" maxlength="2000" :disabled="busy" rows="4" :placeholder="reviewable?'填写审核依据或退回原因':'填写撤回原因'"/>
       </label>
+      <small v-if="reviewable">审核通过后，由另一名发布员独立发布。</small>
       <p v-if="problem" class="problem" role="alert">{{problem}}</p>
       <div class="actions">
         <template v-if="editable">
@@ -148,6 +155,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
+import { ArrowLeft, CircleCheck, CircleDashed, ScanSearch } from 'lucide-vue-next'
 import { metricKinds, behaviors, frequencies } from '@/api/metricLibrary'
 import { isUnavailable } from '@/api/scopedReports'
 import { governance, statuses, actions, errorText, limit, type Version, type Action } from '../metricGovernance'
@@ -328,17 +336,27 @@ textarea { font:inherit; border:1px solid var(--dc-border); border-radius:8px; p
 .problem { color:var(--dc-danger) }
 .actions .el-button { margin-left:0 }
 
-.process{list-style:none;display:flex;background:#f4f8fd;padding:14px;gap:14px;border-radius:10px;flex-wrap:wrap}
-.process li{flex:1;min-width:110px;padding:7px 12px;border-radius:8px;font-size:14px}
-.process li.active{color:var(--dc-primary-strong);background:#e2edff}
-.review-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,29%);gap:20px;align-items:start}
-.review-grid h3{font-size:16px;margin:4px 0 14px}
-.decision{border:1px solid var(--dc-border);border-radius:12px;padding:16px;position:sticky;top:14px}
-.decision textarea{min-width:0;width:100%}.checks{margin-bottom:20px}
+.process{list-style:none;display:flex;align-items:center;gap:16px;padding:16px;margin:18px 0;border:1px solid var(--dc-border);border-radius:12px}
+.process li{display:flex;align-items:center;gap:10px;font-size:15px}
+.process li:not(:last-child){flex:1}
+.process li:not(:last-child)::after{content:"";flex:1;height:1px;background:#d9e5f1;margin:0 8px}
+.process li.active{color:var(--dc-primary)}
+.phase-icon{display:grid;place-items:center;background:#eef4ff;color:#416ac4;width:35px;height:35px;border-radius:9px}
+.done .phase-icon{color:#0a8564;background:#e4f8f1}
+.registry article>.bar h2{font-size:20px}
+.registry article>.bar svg{margin-right:6px}
+.registry article{scroll-margin-top:calc(var(--bar,70px) + 16px)}
+.review-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(268px,29%);gap:20px;align-items:start}
+.review-grid h3{font-size:17px;margin:0 0 14px}
+.record{min-width:0;padding:18px;border:1px solid var(--dc-border);border-radius:12px}
+.decision{border:1px solid var(--dc-border);border-radius:12px;padding:18px;position:sticky;top:calc(var(--bar,70px) + 14px)}
+.decision textarea{min-width:0;width:100%;margin-bottom:8px}.checks{margin-bottom:16px;padding-bottom:18px;border-bottom:1px solid var(--dc-border)}
 .checks label{display:flex;align-items:center;gap:8px;cursor:pointer}
 .checks input{width:16px;height:16px;accent-color:var(--dc-primary)}
 .compare{min-width:470px;table-layout:fixed}.compare th:first-child{width:19%}
+.compare th:nth-child(2){background:#e9f1ff;color:#205ce4}
 .compare td:nth-child(2){background:#f5f9ff}.compare th small{color:#99550e}
 .record details{margin:18px 0}.record summary{cursor:pointer;font-weight:600;font-size:14px}.tip{color:var(--dc-text-2);font-size:14px}
 @media(max-width:1050px){.review-grid{grid-template-columns:minmax(0,1fr)}.decision{position:static}}
+@media(max-width:720px){.process{display:grid;padding:12px;gap:12px}.process li:not(:last-child)::after{display:none}.record,.decision{padding:12px}.metric-filters .el-input{min-width:0;flex-basis:100%}.metric-filters select {max-width:100%}}
 </style>

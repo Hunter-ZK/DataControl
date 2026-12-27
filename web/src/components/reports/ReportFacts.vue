@@ -4,7 +4,7 @@
       <span class="dc-chip">{{ row.topic }}</span>
       <span>{{ row.reportName }} · {{ row.reportCode }}</span>
       <span>表样 {{ row.formVersion }}</span>
-      <b class="cell">{{ row.position }}</b>
+      <b class="cell" v-if="showPosition">{{ row.position }}</b>
     </div>
     <h3>{{ row.name }} <small>{{ row.itemCode }} · v{{ row.version }}</small></h3>
     <p v-if="row.approvedAlias">批准别名 · {{row.approvedAlias}}</p>
@@ -42,7 +42,7 @@
 </template>
 <script setup lang="ts">
 import type { Report } from '@/api/scopedReports'
-defineProps<{ row: Report }>()
+withDefaults(defineProps<{ row: Report; showPosition?:boolean }>(),{showPosition:true})
 </script>
 <style scoped>
 h4{margin:16px 0 6px}
@@ -62,4 +62,12 @@ p[role=alert]{border-radius:7px;background:#fff6e5;padding:8px 10px;color:#85470
 .facts dd { margin: 0; white-space: pre-wrap }
 .source { padding: 14px 16px; margin: 12px 0; border-radius: 10px; background: var(--dc-surface-soft) }
 .source h4 { margin: 0 0 6px; color: var(--dc-primary-strong); font-size: 13px }
+.facts h3{display:flex;align-items:baseline;gap:6px 12px;flex-wrap:wrap;font-size:19px;line-height:1.45}
+.facts h3 small{font-family:var(--dc-mono)}
+.facts h4{font-size:15px;color:var(--dc-text)}
+.facts .source{background:#f5f8fc}
+.facts .source h4{color:var(--dc-primary-strong);font-size:13px}
+.facts .source p{font-size:13px}
+.facts dt{align-self:start}
+.facts dl div:last-child code{display:inline-block;padding:4px 7px;border-radius:6px;background:var(--dc-primary-soft);line-height:1.5}
 </style>

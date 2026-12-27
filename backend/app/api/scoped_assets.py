@@ -11,7 +11,7 @@ from backend.app.core import access_policy, scoped_permissions as policy
 from backend.app.db.models import Catalog, Column, Dataset, Favorite, User
 from backend.app.core import scoped_detail, scoped_lineage
 from sqlalchemy.exc import IntegrityError
-from backend.app.db.organization_models import AssetScope, ScopedKnowledgeRule
+from backend.app.db.organization_models import AssetScope, Department, ScopedKnowledgeRule
 
 router = APIRouter(prefix="/api/v1/scoped", tags=["scoped-assets"])
 
@@ -239,7 +239,11 @@ def permissions(user: User = Depends(get_current_user), db: Session = Depends(ge
     knowledge = {d for d, p in grants if d in readable and p in policy.KNOWLEDGE_PERMISSIONS}
     agent = (policy.trial_departments(member.tenant_id, readable, "GUIDANCE")
              | policy.trial_departments(member.tenant_id, readable, "WORK"))
-    return {"code": "OK", "data": {"tenantId": member.tenant_id, "grants": [
+    # A role in a department does not imply read access to its directory.
+    names = dict(db.execute(select(Department.id, Department.name).where(
+        Department.tenant_id == member.tenant_id, Department.id.in_(readable)
+    )).all()) if readable else {}
+    return {"code": "OK", "data": {"tenantId": member.tenant_id, "departmentNames": names, "grants": [
         {"departmentId": d, "permission": p, "implemented": p == "asset:read" or
          (p == "agent:use" and d in agent) or (d in knowledge and p in policy.KNOWLEDGE_PERMISSIONS)}
         for d, p in sorted(grants, key=lambda x: (x[0] or "", x[1]))

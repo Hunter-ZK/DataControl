@@ -3,7 +3,23 @@
     <button class="dc-back" @click="scoped ? emit('back') : router.back()"><ArrowLeft :size="16"/>{{scoped?(backLabel||'返回检索结果'):'返回资产列表'}}</button>
     <slot name="context"/>
     <section v-if="data" class="detail-head dc-card">
-      <div class="head-main"><div class="head-tags"><AssetIcon type="TABLE" :size="18"/><span class="dc-chip">{{data.layerCode}}</span><span class="status"><CircleCheck v-if="data.status==='ONLINE'" :size="13"/><Clock3 v-else :size="13"/>{{data.status==='ONLINE'?'在用':data.status}}</span></div><h1>{{data.bizName}}</h1><code class="dc-tech">{{data.tableName}}</code><p>{{data.catalogCode}} · {{data.assetId}}</p></div>
+      <div class="head-main">
+        <AssetIcon type="TABLE" :size="22"/>
+        <div class="heading-copy">
+          <div class="head-tags">
+            <h1>{{data.bizName || data.tableName}}</h1>
+            <span v-if="data.layerCode" class="dc-chip">{{data.layerCode}}</span>
+            <span v-if="data.status" class="status" :class="{online:data.status==='ONLINE'}">
+              <CircleCheck v-if="data.status==='ONLINE'" :size="13"/><Clock3 v-else :size="13"/>{{data.status==='ONLINE'?'在用':data.status}}
+            </span>
+          </div>
+          <div class="tech-row">
+            <code class="dc-tech">{{data.tableName}}</code>
+            <span v-if="data.catalogCode">{{data.catalogCode}}</span>
+            <span>{{data.assetId}}</span>
+          </div>
+        </div>
+      </div>
       <AssetOperationBar kind="TABLE" :scoped="!!scoped" :read-only="readOnly" :validate="validate" @operation="operation" :asset="data" :columns="exportColumns" :columns-complete="columnsComplete"/>
     </section>
 
@@ -16,14 +32,26 @@
         <nav class="dataset-tabs" aria-label="数据集详情页签" role="tablist">
           <button v-for="([id,title],index) in panes" :key="id" :id="'asset-tab-'+id" role="tab" type="button"
             :aria-controls="'asset-panel-'+id" :aria-selected="id===tab" :tabindex="id===tab?0:-1"
-            @click="tab=id" @keydown="moveTab($event,index)">{{ title }}</button>
+            @click="tab=id" @keydown="moveTab($event,index)">{{ title }}
+            <span v-if="id==='columns' && scoped" class="field-count" aria-hidden="true">{{columns.length}}</span>
+          </button>
         </nav>
           <div id="asset-panel-overview" role="tabpanel" aria-labelledby="asset-tab-overview" v-show="tab==='overview'"><div class="section-block"><span class="dc-eyebrow">OVERVIEW</span><h2>资产定义</h2><p>{{data.bizDefinition||'暂无业务定义。'}}</p><div class="caliber"><b>统计口径</b><p>{{data.statCaliber||'暂无统计口径。'}}</p></div><div class="kv-grid"><div><span>数据粒度</span><b>{{data.grain||'—'}}</b></div><div><span>数据来源</span><b>{{data.dataSourceDesc||'—'}}</b></div><div><span>使用说明</span><b>{{data.usageNotes||'—'}}</b></div><div><span>所属目录</span><b>{{data.catalogCode||'—'}}</b></div></div></div></div>
-          <div id="asset-panel-columns" role="tabpanel" aria-labelledby="asset-tab-columns" v-show="tab==='columns'"><div class="table-actions"><b aria-live="polite">{{columnKeyword.trim()?filteredColumns.length+' / ':''}}{{columns.length}} 个字段</b>
-            <el-input v-model="columnKeyword" clearable placeholder="搜索字段" aria-label="搜索字段"/>
+          <div id="asset-panel-columns" role="tabpanel" aria-labelledby="asset-tab-columns" v-show="tab==='columns'">
+            <div class="table-actions">
+              <el-input v-model="columnKeyword" clearable placeholder="搜索字段名、中文名或标准号" aria-label="搜索字段" :prefix-icon="Search"/>
+              <select v-if="scoped" v-model="columnType" aria-label="字段类型">
+                <option value="">全部类型</option>
+                <option v-for="type in columnTypes" :key="type" :value="type">{{type}}</option>
+              </select>
+              <button v-if="scoped && primaryCount" class="primary-filter" :aria-pressed="primaryOnly" @click="primaryOnly=!primaryOnly">
+                <KeyRound :size="14" class="pk"/>主键成员 {{primaryCount}}
+              </button>
+              <b aria-live="polite">{{hasFieldFilter ? filteredColumns.length+' / ' : ''}}{{columns.length}} 个字段</b>
+              <button v-if="scoped && hasFieldFilter" class="clear-fields" @click="clearFieldFilters">清除筛选</button>
             <button v-if="scoped" class="wide-fields" :aria-pressed="wideFields" @click="wideFields=!wideFields">
               <component :is="wideFields?Minimize2:Maximize2" :size="14"/>{{wideFields?'还原布局':'展开字段区'}}
-            </button></div><div class="dc-table-wrap"><table class="dc-table"><thead><tr><th>序号</th><th>字段名</th><th>中文名</th><th>类型</th><th>业务定义</th><th>标准/码表</th><th v-if="scoped">字段血缘</th></tr></thead><tbody><tr v-for="c in filteredColumns" :key="c.assetId"><td>{{c.ordinalNo}}</td><td><button v-if="scoped" class="field-link field-with-icon" @click="showColumn(c)"><KeyRound v-if="c.isPrimaryKey" class="pk" aria-label="主键成员" :size="15"/><AssetIcon v-else type="COLUMN" :size="16" mode="inline"/><code class="dc-tech">{{c.columnName}}</code></button><RouterLink v-else class="field-link field-with-icon" :to="`/fields/${c.assetId}`"><AssetIcon type="COLUMN" :size="16" mode="inline"/><code class="dc-tech">{{c.columnName}}</code></RouterLink></td><td><button v-if="scoped" class="field-link" @click="showColumn(c)">{{c.cnName||'—'}}</button><RouterLink v-else class="field-link" :to="`/fields/${c.assetId}`">{{c.cnName||'—'}}</RouterLink></td><td><span class="data-type"><Code2 :size="13"/>{{c.dataType}}</span></td><td>{{c.bizDefinition||'—'}}</td><td><div class="reference-actions">
+            </button></div><div class="dc-table-wrap"><table class="dc-table"><thead><tr><th>序号</th><th>字段名</th><th>中文名</th><th>类型</th><th>业务定义</th><th>标准/码表</th><th v-if="scoped">字段血缘</th></tr></thead><tbody><tr v-for="c in filteredColumns" :key="c.assetId" :class="{marked:scoped && (c.assetId===focusField || c.assetId===column?.assetId)}"><td>{{c.ordinalNo}}</td><td><button v-if="scoped" class="field-link field-with-icon" @click="showColumn(c)"><KeyRound v-if="c.isPrimaryKey" class="pk" aria-label="主键成员" :size="15"/><AssetIcon v-else type="COLUMN" :size="16" mode="inline"/><code class="dc-tech">{{c.columnName}}</code></button><RouterLink v-else class="field-link field-with-icon" :to="`/fields/${c.assetId}`"><AssetIcon type="COLUMN" :size="16" mode="inline"/><code class="dc-tech">{{c.columnName}}</code></RouterLink></td><td><button v-if="scoped" class="field-link" @click="showColumn(c)">{{c.cnName||'—'}}</button><RouterLink v-else class="field-link" :to="`/fields/${c.assetId}`">{{c.cnName||'—'}}</RouterLink></td><td><span class="data-type"><Code2 :size="13"/>{{c.dataType}}</span></td><td>{{c.bizDefinition||'—'}}</td><td><div class="reference-actions">
   <button v-if="c.standardNo" class="reference-preview" :title="'速览数据标准 '+c.standardNo" @click="openPreview('STANDARD',c.standardNo)"><AssetIcon type="STANDARD" :size="14" mode="inline"/>{{c.standardNo}}<PanelRightOpen :size="13"/></button>
   <button v-if="c.codeTableNo" class="reference-preview" :title="'速览码表 '+c.codeTableNo" @click="openPreview('CODE_TABLE',c.codeTableNo)"><AssetIcon type="CODE_TABLE" :size="14" mode="inline"/>{{c.codeTableNo}}<PanelRightOpen :size="13"/></button>
   <span v-if="!c.standardNo && !c.codeTableNo">—</span>
@@ -119,7 +147,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, ArrowUpRight, CircleCheck, Clock3, Code2, KeyRound, GitFork, Maximize2, Minimize2, ListTree, PanelRightOpen, TriangleAlert, X } from 'lucide-vue-next'
+import { ArrowLeft, ArrowUpRight, CircleCheck, Clock3, Code2, KeyRound, GitFork, Maximize2, Minimize2, ListTree, PanelRightOpen, Search, TriangleAlert, X } from 'lucide-vue-next'
 import AssetIcon from '@/components/AssetIcon.vue'
 import AssetOperationBar from '@/components/AssetOperationBar.vue'
 import api from '@/api/client'
@@ -260,7 +288,25 @@ async function openPreview(kind:'STANDARD'|'CODE_TABLE',code:string){
     if(epoch===previewEpoch)previewLoading.value=false
   }
 }
-const filteredColumns=computed(()=>{const k=columnKeyword.value.trim().toLowerCase();return k?columns.value.filter(x=>[x.columnName,x.cnName,x.bizDefinition,x.dataType,x.standardNo,x.codeTableNo,x.unit].join(' ').toLowerCase().includes(k)):columns.value})
+// These filters apply to the authorized field list only. They never change
+// the column inventory used for export, validation or lineage.
+const columnType=ref(''),primaryOnly=ref(false)
+const columnTypes=computed(()=>[...new Set(columns.value.map(c=>c.dataType as string).filter(Boolean))].sort())
+const primaryCount=computed(()=>columns.value.filter(c=>c.isPrimaryKey).length)
+const hasFieldFilter=computed(()=>!!(columnKeyword.value.trim() || columnType.value || primaryOnly.value))
+function clearFieldFilters(){
+  columnKeyword.value=columnType.value=''
+  primaryOnly.value=false
+}
+const filteredColumns=computed(()=>{
+  const keyword=columnKeyword.value.trim().toLowerCase()
+  return columns.value.filter(c=>{
+    if(columnType.value && c.dataType!==columnType.value)return false
+    if(primaryOnly.value && !c.isPrimaryKey)return false
+    return !keyword || [c.columnName,c.cnName,c.bizDefinition,c.dataType,c.standardNo,c.codeTableNo,c.unit]
+      .join(' ').toLowerCase().includes(keyword)
+  })
+})
 function formatTime(v?:string){return v?String(v).replace('T',' ').slice(0,16):'—'}
 watch([tab,columnOpen,column,focusField],()=>{
   // Inspecting another field in the drawer should not change the active trace.
@@ -363,7 +409,7 @@ button.field-link:hover{text-decoration:underline}
 .authorized .meta-strip{padding:10px 4px}
 .authorized .meta-strip>div{padding:6px 16px}
 .authorized .table-actions{justify-content:flex-start;gap:12px;flex-wrap:wrap}
-.authorized .table-actions :deep(.el-input){margin-left:auto;max-width:100%}
+.authorized .table-actions :deep(.el-input){width:min(100%,305px);max-width:100%}
 .wide-fields{display:inline-flex;align-items:center;gap:6px;color:var(--dc-primary-strong);cursor:pointer;background:transparent;border:0;font-size:13px;padding:6px}
 .authorized #asset-panel-columns .dc-table-wrap{max-height:65vh;scrollbar-width:thin}
 .authorized #asset-panel-columns th{position:sticky;top:0;z-index:1;white-space:nowrap}
@@ -388,11 +434,7 @@ button.field-link:hover{text-decoration:underline}
 .preview-values .dc-table :is(td,th){padding:10px}
 @media(min-width:1061px){
   .authorized .wide{grid-template-columns:minmax(0,1fr)}
-  .authorized .wide .detail-side{grid-template-columns:repeat(4,minmax(0,1fr))}
-  .authorized .head-main{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:2px 14px}
-  .authorized .head-main .head-tags{grid-row:1/3;display:grid;grid-template-columns:auto auto}
-  .authorized .head-tags>:first-child{grid-row:1/3}
-  .authorized .head-main p{grid-column:2}
+  .authorized .wide .detail-side{grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr))}
   .authorized .detail-head h1{margin:0}
 }
 @media(max-width:1060px){.wide-fields{display:none}}
@@ -410,4 +452,51 @@ button.field-link:hover{text-decoration:underline}
 .preview-full-link{display:flex;justify-content:center;align-items:center;gap:8px;margin-top:24px;padding:12px;border-radius:9px;background:var(--dc-primary);color:#fff;font-size:13px;font-weight:700}
 .preview-error{display:flex;align-items:center;gap:8px;margin-top:24px;color:var(--dc-danger);font-size:13px}
 .detail-head{border-color:#cbdff8;background:linear-gradient(120deg,#fff,#f4f9ff);box-shadow:var(--dc-shadow-md);padding:29px}.detail-head h1{font-size:29px;color:#1a3a6a}.detail-head .head-actions :deep(.el-button){font-size:14px}.meta-strip{background:#fff;border-color:#d1e2f8;box-shadow:0 5px 19px rgba(35,84,156,.07)}.meta-strip span{font-size:13px}.meta-strip b{font-size:14px}.detail-main{border-color:#d3e2f7;box-shadow:var(--dc-shadow-sm)}.detail-main :deep(.el-tabs__item){font-size:14px;font-weight:680;height:52px}.detail-main :deep(.el-tabs__item.is-active){color:#2466d5}.detail-main :deep(.el-tabs__active-bar){background:#276dec}.side-card{border-color:#d4e3f7;background:linear-gradient(140deg,#fff,#fafcff);box-shadow:var(--dc-shadow-sm)}.side-card h3{font-size:16px;color:#274a7b}.side-card dl{font-size:13px}.reference-preview{font-size:13px;padding:6px 9px}.reference-preview:hover{border-color:#a8c8f9}.dc-table td{font-size:14px}.dc-table th{font-size:13px}@media(max-width:760px){.detail-head{padding:20px}.detail-head h1{font-size:24px}}
+
+.head-main{display:flex;align-items:center;gap:14px}
+.heading-copy{min-width:0}
+.detail-head .head-tags,.tech-row{display:flex;align-items:center;flex-wrap:wrap;gap:7px 12px}
+.tech-row{margin-top:7px;color:var(--dc-text-2);font-size:12px}
+.tech-row .dc-tech{font-size:13px;font-weight:550;color:#496587;white-space:normal}
+.tech-row span{border-left:1px solid var(--dc-border);padding-left:12px}
+.head-tags .status{background:#fff5e3;color:#965413;border-radius:6px;font-weight:600;padding:3px 7px}
+.head-tags .status.online{background:#eafaf4;color:#087358}
+.authorized .detail-head{padding-block:18px}
+.authorized .meta-strip{padding:10px 12px}
+.authorized .meta-strip>div{padding:4px 12px}
+.authorized .detail-layout{margin-top:18px;gap:18px}
+.authorized .detail-side .dc-eyebrow,.authorized .section-block .dc-eyebrow{display:none}
+.authorized .section-block p,.authorized .kv-grid b,.authorized .caliber b,.authorized .schedule-grid b{font-size:14px}
+.authorized .detail-main .caliber{background:#f4f8ff;border-color:#dce7f7}
+.authorized .caliber b{color:var(--dc-primary-strong)}
+.field-count{margin-left:5px;font-size:12px;padding:2px 6px;background:#f1f5fb;border-radius:5px}
+[aria-selected=true] .field-count{background:var(--dc-primary-soft)}
+.authorized .dataset-tabs{gap:0 clamp(16px,2vw,32px)}
+.authorized .dataset-tabs button{padding-block:13px;font-weight:600}
+.authorized .table-actions{gap:9px}
+.authorized .table-actions b{font-size:13px;color:var(--dc-text-2);font-weight:500;margin-left:auto}
+.table-actions select,.primary-filter,.wide-fields,.clear-fields{display:inline-flex;align-items:center;gap:6px;min-height:34px;max-width:100%;padding:6px 10px;border-radius:7px;background:white;color:var(--dc-text-2);border:1px solid var(--dc-border-strong);font-size:13px;cursor:pointer}
+.primary-filter[aria-pressed=true],.wide-fields[aria-pressed=true]{background:var(--dc-primary-soft);border-color:#8bb2f8;color:var(--dc-primary-strong)}
+.clear-fields{border-color:transparent;color:var(--dc-primary-strong)}
+.authorized #asset-panel-columns :is(th,td){padding:9px 10px}
+.authorized #asset-panel-columns th{background:#f2f6fc;color:#4e6682}
+.authorized #asset-panel-columns .dc-table tr:is(.marked,:focus-within) td{background:#edf5ff}
+.authorized #asset-panel-columns .dc-table tr:is(.marked,:focus-within) td:first-child{box-shadow:inset 3px 0 var(--dc-primary)}
+.authorized #asset-panel-columns .reference-preview{padding:4px 5px;background:transparent;border-color:transparent}
+.authorized #asset-panel-columns .reference-preview:hover{background:var(--dc-primary-soft)}
+.authorized .dc-table-wrap .data-type{font-size:13px}
+@container(min-width:1020px){
+  .authorized #asset-panel-columns td{font-size:14px}
+}
+@container(max-width:600px){
+  .authorized .dataset-tabs{gap:0 8px}
+  .authorized .table-actions{align-items:center;flex-direction:row}
+  .authorized .table-actions :deep(.el-input){width:100%}
+  .authorized .table-actions b{margin-left:0}
+}
+@media(max-width:650px){
+  .head-main{align-items:flex-start;gap:8px}
+  .authorized .detail-head h1{font-size:20px}
+  .tech-row span{border:none;padding:0}
+}
 </style>

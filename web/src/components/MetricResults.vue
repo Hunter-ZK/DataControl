@@ -16,7 +16,7 @@
       </section>
       <form v-if="!metric.underReview" class="assessment" @submit.prevent="assess">
         <header>
-          <h3><ListChecks :size="18"/>复用判断</h3>
+          <h3><ListChecks :size="18"/>复用判断 <small>{{period}}</small></h3>
           <button type="button" class="link" @click="reset">{{ goal ? '恢复建议条件' : '恢复首项条件' }}</button>
         </header>
         <div class="criteria">
@@ -53,7 +53,7 @@
         <span role="status" aria-live="polite">{{ decisions.size ? '已核对，逐项查看下方结论' : '仅展示元数据' }}</span>
       </div>
       <article v-for="{row, verdict, key, reference} in entries" :key="key" class="binding" :aria-label="row.formCode+' '+row.position">
-        <header>
+        <header :class="{assessed:!!verdict}">
           <div class="address"><FileSpreadsheet :size="18"/><b>{{ row.formCode }}</b> <span>表样 {{ row.formVersion }}</span>
             <span>表项 {{ row.itemCode }}</span></div>
           <strong class="cell">单元格 {{ row.position }}</strong>
@@ -68,6 +68,7 @@
             <div>
               <b>{{ labels[verdict.decision] }}</b>
               <p v-for="(reason, i) in verdict.reasons" :key="i">{{ reason }}</p>
+              <p v-if="verdict.decision==='DIRECT'">登记口径可复用，实际批次和数据是否齐备仍需核实。</p>
             </div>
           </section>
           <table class="audit" aria-label="复用条件对照">
@@ -277,6 +278,30 @@ code{font:13px var(--dc-mono)}
 .verdict svg{flex:none;margin-top:2px}
 .verdict b{font-size:16px}
 .verdict p{margin-top:4px;font-size:13px}
+h3 svg{color:var(--dc-primary)}
+h3 small{font-size:13px;color:var(--dc-text-2);font-weight:500;border-left:1px solid var(--dc-border);padding-left:10px}
+.assessment .criteria label{gap:6px;font-weight:500}
+.assessment .dimensions button{padding:6px 10px}
+.assessment select,.assessment input:not([type=checkbox]){height:36px}
+.assessment input:focus,.assessment select:focus{outline:2px solid #b9d2fc;outline-offset:1px}
+.assessment footer{padding-top:2px}
+.list-caption b{font-size:15px}
+.binding{display:flex;flex-direction:column;min-width:0}
+.binding .assessed{order:1;border-bottom:none;border-top:1px solid var(--dc-border);background:#f8faff}
+.binding dl{order:2}
+.binding .cell{padding:3px 8px;border-radius:6px;background:#e9f2ff}
+.binding .address b{color:var(--dc-text)}
+.binding .verdict{border:1px solid #f7db9c}
+.binding .verdict.DIRECT{border-color:#b5e8d9}
+.binding .verdict.REJECT{border-color:#f4c7c7}
+.binding .audit th{font-weight:600}
+.binding .audit tr:last-child :is(th,td){border-bottom:0}
+.binding .audit td:last-child span{font-weight:600;font-size:13px}
+@container reuse (min-width:780px){
+  .binding dl{grid-template-columns:84px minmax(0,1fr) 88px minmax(0,1fr);gap:12px 15px;padding:17px 18px}
+  .binding dl dd:last-child:nth-child(4n+2){grid-column:2/-1}
+  .binding .audit :is(td,th){padding:12px 17px}
+}
 @container reuse (max-width:550px){
   .audit th,.audit td{font-size:13px;padding:9px 6px}
   .audit th:first-child,.audit th:last-child{width:20%}

@@ -2,7 +2,7 @@
   <section class="metric-agent" aria-label="检查指标复用">
     <div class="dc-card requirements">
       <h2><ListChecks :size="20"/>已有报表能否满足取数需求？</h2>
-      <p v-if="agentScope" class="scope-note">仅核对已授权的指标定义与报表位置，不读取实际指标值。</p>
+      <p v-if="agentScope" class="scope-note"><ShieldCheck :size="16"/>仅核对已授权的指标定义与报表位置，不读取实际指标值。</p>
       <p>描述一个指标的统计时间、粒度和地区归属。问题只在本页解析，检索前请核对关键词和日期。</p>
       <textarea v-model="question" aria-label="指标取数需求" maxlength="500" rows="2"
         placeholder="例如，2026 年 9 月末的绿色贷款余额，按机构和绿色分类统计，机构所在地，单位元。"/>
@@ -69,7 +69,7 @@
 
 <script setup lang="ts">
 import {computed, onBeforeUnmount, ref, watch} from 'vue'
-import {ArrowUpRight, ChevronRight, ListChecks, Search} from 'lucide-vue-next'
+import {ArrowUpRight, ChevronRight, ListChecks, Search, ShieldCheck} from 'lucide-vue-next'
 import {containsSensitiveInput,metadataWarning} from '@/utils/metadataInput'
 import {usePageRecheck} from '@/composables/usePageRecheck'
 import {metricApi, agentMetricApi, frequencies, type Metric, type MetricPage, type MetricResult} from '@/api/metricLibrary'
@@ -196,5 +196,13 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .candidate span{grid-column:1}
 .candidate svg{grid-column:2;grid-row:1 / 4}
 footer{justify-content:center}
+.scope-note{display:flex;align-items:center;gap:7px;color:#076d5a;font-size:13px}
+.scope-note svg{flex:none}
+.requirements h2 svg{color:var(--dc-primary)}
+.requirements textarea{border-color:#b6cdf0;background:#fbfdff;padding:12px 14px}
+.requirements :is(input,textarea):focus{outline:3px solid #e5efff;border-color:var(--dc-primary)}
+.confirmed .tip,.confirmed .warn{padding:10px 13px;font-size:13px}
+.confirmed .warn{background:#fff6e6;border-radius:8px}
+.confirmed header,.candidates header{padding-bottom:10px;border-bottom:1px solid var(--dc-border)}
 @media(max-width:640px){.dc-card{padding:15px}form{grid-template-columns:minmax(0,1fr)}}
 </style>

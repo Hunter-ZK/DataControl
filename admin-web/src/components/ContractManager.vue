@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { isAxiosError } from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowRight, CheckCheck, Database, GitCompareArrows } from 'lucide-vue-next'
+import { ArrowRight, CheckCheck, Database, GitCompareArrows, RefreshCw } from 'lucide-vue-next'
 import type { OrganizationDetail } from '@/api/client'
 import { cardinalities, contractFields, cycles, fieldLabel, partitions, stateNames, tableTypes, term,
   type ContractAsset, type GrainContract, type GrainDraft, type JoinCandidate, type JoinDraft } from '@/api/metadataContracts'
@@ -209,7 +209,7 @@ usePageRecheck(()=>{if(!busy.value&&!draft.value&&!join.value)return read(source
           <el-option v-for="a in state?.assets" :key="a.datasetId" :value="a.datasetId" :label="a.bizName+' · '+a.tableName"/>
         </el-select>
       </div>
-      <button type="button" @click="read(source?.datasetId)">刷新</button>
+      <button type="button" @click="read(source?.datasetId)"><RefreshCw :size="15"/>刷新版本</button>
     </div>
     <p v-if="!department">请先创建部门，再登记该部门的元数据。</p>
     <p v-else-if="busy" role="status">正在核对授权和版本…</p>
@@ -222,7 +222,7 @@ usePageRecheck(()=>{if(!busy.value&&!draft.value&&!join.value)return read(source
       </div>
       <section v-if="tab==='grain'&&!draft" class="box">
         <div class="line">
-          <h3>{{ source.bizName }} <small v-if="current">v{{ current.version }} · {{ stateNames[current.status] }}</small></h3>
+          <h3>{{ source.bizName }} <small v-if="current" :class="current.status">v{{ current.version }} · {{ stateNames[current.status] }}</small></h3>
           <button v-if="pendingDataset" @click="toTab('review')">查看待复核版本</button>
           <button v-else class="primary" @click="edit">{{ current?'修订定义':'登记粒度' }}</button>
         </div>
@@ -353,7 +353,8 @@ usePageRecheck(()=>{if(!busy.value&&!draft.value&&!join.value)return read(source
             <button class="primary" :disabled="!selected.length" @click="decide(selected,'approve')">批准所选（{{ selected.length }}）</button>
           </div>
         </div>
-        <section v-for="r in history" :key="r.id" class="box">
+        <p v-if="!history.length" class="statement">暂无版本记录。请先登记业务粒度，提交后可在这里核对版本。</p>
+        <section v-for="r in history" :key="r.id" class="box" :class="{awaiting:r.status==='pending'}">
           <div class="line">
             <h3><input v-if="r.status==='pending'&&r.authorId!==state.actorId" v-model="selected" :disabled="(!!batchKind&&batchKind!==r.kind)||(selected.length>=20&&!selected.includes(r.id))" :aria-label="'选择版本 '+r.version" :value="r.id" type="checkbox">
               {{ r.kind==='dataset'?'业务粒度':(r.kind==='template'?'参考模板':'关联规则')+' → '+targetLabel(r.targetId) }} · v{{ r.version }}
@@ -393,24 +394,37 @@ usePageRecheck(()=>{if(!busy.value&&!draft.value&&!join.value)return read(source
 </template>
 
 <style scoped>
-.contracts{border:0;padding:0;margin:0;min-width:0;color:#283e58;font-size:13px;line-height:1.65;overflow-wrap:anywhere}
-h3,h4,p{margin:0}h3,h4{font-size:14px;color:#153654}h4{margin-top:16px}
+.contracts{border:0;padding:0;margin:0;min-width:0;color:#283e58;font-size:14px;line-height:1.65;overflow-wrap:anywhere}
+h3,h4,p{margin:0}h3,h4{font-size:16px;color:#153654}h4{margin-top:16px}
 p{color:#587088;margin:7px 0}.line,.actions,.toolbar,.switch,h3,.inline,button{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .line{justify-content:space-between}.toolbar{align-items:end;gap:12px}.grow{flex:1;min-width:min(230px,100%)}
-.toolbar label{min-width:140px}.grow>span,label:not(.inline){display:block;font-weight:500;color:#48627e}
+.grow>span,label:not(.inline){display:block;font-weight:500;color:#48627e}
 label:not(.inline),.grid>*{min-width:0}.inline{margin-top:10px}
-button,select,input:not([type=checkbox]){box-sizing:border-box;background:#fff;border:1px solid #cdd8e6;min-height:32px;border-radius:6px;color:inherit;font:inherit;padding:4px 10px}
+button,select,input:not([type=checkbox]){box-sizing:border-box;background:#fff;border:1px solid #cdd8e6;min-height:36px;border-radius:8px;color:inherit;font:inherit;padding:4px 10px}
 select,input:not([type=checkbox]){display:block;margin-top:4px;width:100%}.grow>span{margin-bottom:4px}
 input[type=checkbox]{accent-color:#1766cc;margin:0;width:15px;height:15px}
 button{cursor:pointer;line-height:1.4;justify-content:center}button:hover:enabled,summary{color:#135bb9;cursor:pointer}
 button:disabled,select:disabled{opacity:.6;cursor:default}
-button.primary,button.primary:hover:enabled{background:#175fbd;border-color:#175fbd;color:white}
+button.primary,button.primary:hover:enabled{background:var(--dc-primary);border-color:var(--dc-primary);color:white}
 button.primary:hover:enabled{background:#134d9c}.switch{margin:16px 0;gap:4px;padding:4px;background:#f1f5fa;border-radius:9px}
 .switch button{border-color:transparent;background:transparent;color:#506780;flex:1}
 .switch button[aria-pressed=true]{background:#fff;color:#145eb6;box-shadow:0 1px 3px #102f5218;font-weight:600}
-.box{border:1px solid #dfe7f0;border-radius:10px;padding:16px;margin:12px 0}
+.box{border:1px solid #dfe7f0;border-radius:12px;padding:18px 20px;margin:14px 0 0}
+.awaiting{border-color:#e8d3af;background:#fffdf7}
+.switch{margin:20px 0 16px;padding:5px}
+.switch button{min-height:38px;gap:8px}
+.switch button:hover:enabled{background:#fff}
+.box .statement{margin-top:14px}
+details{margin-top:12px}
+summary{font-weight:600}
+details[open]>div:not(.scroll){background:#f6f9fd;padding:7px 12px;border-radius:6px}
+.toolbar label{min-width:min(190px,100%)}
+.scroll{border:1px solid var(--dc-border);border-radius:9px}
+.scroll table{font-size:13px}
+.candidate strong{font-size:15px}
+.inline{cursor:pointer}
 .statement{background:#edf5ff;border-radius:7px;padding:10px 12px;color:#245686}
-dl{display:grid;grid-template-columns:max-content 1fr;gap:10px 16px}dd{margin:0}dt,.footer{color:#5f7289}
+dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:10px 24px}dd{margin:0}dt,.footer{color:#5f7289}
 small{font-size:12px;line-height:1.4;background:#edf3fb;color:#315d92;border-radius:5px;padding:3px 6px;font-weight:500}
 small.approved{background:#e2f5ee;color:#10634a}small.pending,small.stale{background:#fff1d9;color:#8b5308}
 .grid,.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end;margin:12px 0}
@@ -421,5 +435,6 @@ th,td{padding:8px;border-bottom:1px solid #e3ebf4;min-width:44px}
 th{position:sticky;top:0;background:#f4f7fb;z-index:1}td:first-child,td:nth-child(2){min-width:130px}
 td input:not([type=checkbox]){margin:0}details>div{margin-top:6px}
 p[role=alert]{padding:9px;border-radius:6px;color:#a82424;background:#fff1ef}
-@media(max-width:880px){.grid,.pair{grid-template-columns:1fr}.switch button{flex:auto}.toolbar{align-items:stretch}.toolbar label{flex:1}.box{padding:10px}}
+@media(max-width:880px){.grid,.pair{grid-template-columns:1fr}.switch button{flex:auto}.toolbar{align-items:stretch}.toolbar label{flex:1}.box{padding:12px}}
+@media(max-width:620px){.toolbar,.switch{display:grid;grid-template-columns:minmax(0,1fr)}.switch button{justify-content:flex-start}.toolbar button{justify-self:start}dl{grid-template-columns:1fr;gap:4px}dd{margin-bottom:8px}}
 </style>

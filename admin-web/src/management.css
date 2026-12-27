@@ -1,0 +1,156 @@
+.admin-shell {
+  --rail: 218px;
+  --bar: 70px;
+  --navy: #11284a;
+  --el-border-radius-base: 8px;
+  min-height: 100dvh;
+  background: #f3f6fb;
+  color: #142f51;
+}
+.admin-top {
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  height: var(--bar);
+  background: #fff;
+  box-shadow: 0 1px 0 var(--dc-border);
+}
+.admin-brand, .admin-bar, .account, .surface, .crumbs, .signout, .rail-toggle {
+  display: flex;
+  align-items: center;
+}
+.admin-brand {
+  padding: 0 19px;
+  gap: 10px;
+  color: white;
+  background: var(--navy);
+}
+.admin-brand span, .account .initial {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: none;
+}
+.admin-brand span {
+  background: linear-gradient(145deg, #2155ec, #3a98ff);
+  border-radius: 11px;
+  box-shadow: 0 5px 12px #0056d22e;
+}
+.admin-brand b { display: block; font-size: 19px; line-height: 1.25; letter-spacing: -.5px }
+.admin-brand small { display: block; margin-top: 2px; color: #bed1ed; font-size: 12px }
+.admin-bar { min-width: 0; padding: 0 clamp(18px, 2vw, 36px); gap: 16px }
+.crumbs { gap: 12px; color: #56708d; font-size: 14px; white-space: nowrap }
+.crumbs b { color: #142f51 }
+.crumbs svg { color: #97acc9 }
+.admin-bar .management-tabs > .el-tabs__header { margin: 0 }
+.admin-bar .management-tabs .el-tabs__nav-wrap:after { display: none }
+.admin-bar .management-tabs .el-tabs__item { height: var(--bar); font-size: 15px; font-weight: 600 }
+.rail-toggle, .signout {
+  padding: 8px;
+  border: none;
+  color: #516881;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+}
+.rail-toggle:hover, .signout:hover { background: var(--dc-primary-soft); color: var(--dc-primary) }
+.account { gap: 11px; margin-left: auto; min-width: 0 }
+.account .initial { background: #e3edff; color: #2458bc; font-size: 16px; font-weight: 650; border-radius: 50% }
+.account .surface { color: #205ce4; font-size: 13px; font-weight: 600; background: #eef4ff; gap: 5px; padding: 3px 9px; border-radius: 6px; margin-right: 12px; white-space: nowrap }
+.identity { min-width: 0; line-height: 1.45 }
+.identity b, .identity small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 25vw }
+.identity b { font-size: 14px }
+.identity small { color: #58708a; font-size: 12px }
+.signout { gap: 6px; font-size: 13px; margin-left: 8px; white-space: nowrap }
+.management-layout { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); align-items: start }
+.manage-rail {
+  position: sticky;
+  top: var(--bar);
+  height: calc(100dvh - var(--bar));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 14px 13px 20px;
+  background: var(--navy);
+  color: #c6d6ef;
+}
+.manage-rail .group { color: #99b3d5; padding: 17px 14px 7px; font-size: 13px; font-weight: 600 }
+.manage-rail button {
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  min-height: 43px;
+  line-height: 1.4;
+  color: inherit;
+  cursor: pointer;
+  font-size: 15px;
+  text-align: left;
+}
+.manage-rail button svg { color: #a7c2e4; flex: none }
+.manage-rail button:hover { background: #193862 }
+.manage-rail button:focus-visible { outline-color: #8cbfff }
+.manage-rail button.active, .manage-rail button[aria-pressed=true] {
+  color: #fff;
+  font-weight: 600;
+  background: #234779;
+  box-shadow: inset 3px 0 #6fb3ff;
+}
+.manage-rail button.active svg, .manage-rail button[aria-pressed=true] svg { color: #fff }
+.manage-rail button:disabled { opacity: .55; cursor: wait }
+.manage-rail p { padding: 15px 2px 0; margin: 28px 12px 0; border-top: 1px solid #355076; color: #aec4e1; font-size: 13px }
+.admin-shell .el-table {
+  --el-table-header-bg-color: #f4f7fc;
+  --el-table-border-color: #e6edf6;
+  --el-table-header-text-color: #496588;
+  --el-table-text-color: #2e496a;
+  --el-table-row-hover-bg-color: #f5f9ff;
+  border-radius: 9px;
+}
+.admin-shell .el-table .el-table__cell { padding: 12px 0 }
+.admin-shell .el-table .cell { overflow-wrap: anywhere; word-break: normal }
+.admin-shell .el-table .el-table__empty-text { line-height: 1.6; padding: 25px 0 }
+.admin-shell :is(.el-input__wrapper, .el-select__wrapper) { min-height: 36px }
+.admin-shell :is(.el-input--small, .el-select--small) :is(.el-input__wrapper, .el-select__wrapper) { min-height: 24px }
+.admin-shell .el-button.is-link { padding-block: 3px }
+.admin-shell .el-tabs__item { font-size: 14px }
+.admin-shell .el-tabs__nav-wrap::after { height: 1px }
+.admin-shell .dc-card { border-radius: 14px }
+.admin-shell .manage-main { min-width: 0; width: 100%; max-width: 1730px; margin: 0 auto; padding: clamp(20px, 2vw, 34px) }
+@media (min-width: 921px) {
+  .admin-shell.rail-compact { --rail: 76px }
+  .rail-compact .admin-brand div, .rail-compact .manage-rail :is(.group, p, button span) { display: none }
+  .rail-compact .manage-rail button { justify-content: center }
+}
+@media (max-width: 920px) {
+  .admin-shell { --bar: 62px; --rail: 193px }
+  .management-layout { display: block }
+  .admin-brand { padding: 0 14px }
+  .admin-bar { gap: 10px; padding: 0 14px }
+  .manage-rail { position: static; height: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(165px,1fr)); padding: 9px 12px }
+  .manage-rail button { font-size: 14px; min-height: 36px; padding: 8px 10px }
+  .manage-rail .group, .manage-rail p, .account .surface, .signout span, .rail-toggle { display: none }
+  .admin-shell .manage-main { padding: 16px }
+}
+@media (max-width: 720px) {
+  .admin-shell { --rail: 60px }
+  .admin-brand { padding: 0 11px }
+  .admin-brand div, .account .initial, .crumbs span, .crumbs svg { display: none }
+  .admin-bar { padding-inline: 10px 4px }
+  .admin-bar .management-tabs .el-tabs__item { font-size: 13px; padding: 0 6px !important }
+  .account { gap: 4px }
+  .identity b { font-size: 13px }
+  .identity b, .identity small { max-width: 32vw }
+  .signout { margin: 0 }
+  .admin-top:has(.management-tabs) .identity small { display: none }
+  .manage-rail { grid-template-columns: repeat(auto-fit,minmax(128px,1fr)); gap: 4px; padding-inline: 8px }
+  .manage-rail button { padding: 8px; gap: 6px; font-size: 13px }
+  .admin-shell .manage-main { padding: 12px }
+}

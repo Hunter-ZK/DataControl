@@ -821,7 +821,7 @@ export const scopedAssetApi = {
   favorites:()=>get<ScopedDataset[]>('/scoped/favorites'),
   favorite:async(id:string,enabled:boolean)=>(await http.put('/scoped/datasets/'+encodeURIComponent(id)+'/favorite',null,{params:{enabled}})).data.data.favorited as boolean,
   catalogs: async ()=>(await http.get<ScopedCatalogIndex>('/scoped/catalogs')).data,
-  permissions:()=>get<{tenantId:string;grants:{departmentId:string|null;permission:string;implemented:boolean}[]}>('/scoped/permissions'),
+  permissions:()=>get<{tenantId:string;departmentNames?:Record<string,string>;grants:{departmentId:string|null;permission:string;implemented:boolean}[]}>('/scoped/permissions'),
   list: async (q: string, offset: number) => {
     const { data } = await http.get<ScopedPage>('/scoped/datasets', { params: { q, offset, limit: 50 } })
     // Older Portal responses do not include pagination metadata. An explicit

@@ -6,17 +6,22 @@
         <span class="brand-copy"><b>DataControl</b><small>数据资产工作台</small></span>
       </RouterLink>
 
-      <button class="collapse-nav" :aria-label="navCollapsed ? '展开侧边栏' : '折叠侧边栏'" :title="navCollapsed ? '展开导航' : '收起导航'" @click="navCollapsed=!navCollapsed"><PanelLeftClose :size="16"/></button>
       <nav v-if="portal" class="nav scoped-nav" aria-label="主导航">
         <div v-for="group in groups" :key="group.title" class="nav-group">
           <div class="nav-section">{{group.title}}</div>
-          <button v-for="entry in group.items" :key="entry.key" type="button" class="nav-item"
-            :title="entry.label" :aria-label="entry.label" :aria-current="portal===entry.key?'page':undefined"
-            :class="{'router-link-exact-active': portal===entry.key}" @click="navigate(entry.key)">
-            <AssetIcon v-if="'type' in entry" :type="entry.type" :size="21" mode="inline"/>
-            <component v-else :is="entry.icon" :size="21" :stroke-width="1.9"/>
-            <span>{{ entry.label }}</span>
-          </button>
+          <template v-for="entry in group.items" :key="entry.key">
+            <span v-if="locked(entry.key)" class="nav-item unavailable" aria-disabled="true"
+              tabindex="0" :title="entry.label+' · '+lockHint" :aria-label="entry.label+' · '+lockHint">
+              <component :is="entry.icon" :size="19"/><span>{{entry.label}}</span><LockKeyhole :size="14"/>
+              <small>{{lockText}}</small>
+            </span>
+            <button v-else type="button" class="nav-item" :role="entry.key==='work'?'link':undefined"
+              :title="entry.label" :aria-label="entry.label" :aria-current="portal===entry.key?'page':undefined"
+              :class="{'router-link-exact-active': portal===entry.key}" @click="navigate(entry.key)">
+              <component :is="entry.icon" :size="20" :stroke-width="1.85"/>
+              <span>{{ entry.label }}</span>
+            </button>
+          </template>
         </div>
       </nav>
       <nav v-else class="nav" aria-label="主导航">
@@ -31,19 +36,29 @@
         </div>
       </nav>
 
+      <div v-if="portal && !access.available && !access.work" class="access-note">
+        <div><LockKeyhole :size="14"/>{{lockText}}</div>
+        <span>{{lockHint}}</span>
+        <button v-if="state==='error'" @click="refresh()">重新核验</button>
+        <button v-else-if="state==='ready'" @click="navigate('profile')">查看我的权限</button>
+      </div>
       <div class="sidebar-foot">
         <span class="status-dot" :class="{offline:serviceAvailable===false}" />
         <div><b>{{serviceAvailable===false?'服务异常':portal?'资产服务在线':'本地数据服务'}}</b>
-          <small>{{serviceAvailable===false?'请检查服务日志':'DataControl'}}</small></div>
+          <small>{{serviceAvailable===false?'请检查服务日志':desktop?'本机合成环境':'DataControl'}}</small></div>
       </div>
     </aside>
 
     <div class="workspace">
       <header class="topbar">
         <div class="top-left">
+          <button class="collapse-nav" :aria-label="navCollapsed ? '展开侧边栏' : '折叠侧边栏'" :title="navCollapsed ? '展开导航' : '收起导航'" @click="navCollapsed=!navCollapsed"><PanelLeftClose :size="19"/></button>
           <button class="icon-button mobile-menu" aria-label="展开导航" @click="mobileNavOpen=true"><Menu :size="18"/></button>
           <button v-if="portal ? portal !== 'home' : route.name !== 'home'" class="icon-button" aria-label="返回" @click="back"><ArrowLeft :size="18" /></button>
-          <AssetIcon :type="breadcrumbType" :size="17" mode="inline"/>
+          <template v-if="portal">
+            <span class="section-name">{{sectionName}}</span><ChevronRight class="crumb-arrow" :size="15"/>
+          </template>
+          <AssetIcon v-else :type="breadcrumbType" :size="17" mode="inline"/>
           <span class="crumb">{{ portal ? sections[portal].label : route.meta.title || '工作台' }}</span>
         </div>
         <button v-if="portal!=='home'" class="command" aria-label="打开全局资产搜索" @click="commandOpen=true">
@@ -52,12 +67,18 @@
         <div class="top-actions" :class="{'home-actions':portal==='home'}">
           <button v-if="portal && access.available" class="soft-action" @click="navigate('agent')"><Sparkles :size="17" />智能问数</button>
           <RouterLink v-else-if="!portal" to="/agent" class="soft-action"><Sparkles :size="17" />智能问数</RouterLink>
+          <button v-if="portal" class="icon-button inbox-trigger" title="工作提醒" aria-label="工作提醒" @click="inbox=true"><Bell :size="18"/></button>
           <button v-if="portal" class="icon-button help-link" title="使用说明" aria-label="使用说明" @click="help=true"><CircleHelp :size="17"/></button>
           <a v-else class="icon-button help-link" title="使用说明" aria-label="使用说明" href="https://github.com/Hunter-ZK/DataControl/blob/main/README.md" target="_blank" rel="noopener noreferrer"><CircleHelp :size="17"/></a>
           <el-dropdown>
-            <button class="avatar user-trigger" aria-label="用户菜单">{{initial || userInitial}}</button>
+            <button class="user-trigger" aria-label="用户菜单" :title="identityTitle">
+              <span class="avatar">{{initial || userInitial}}</span>
+              <span v-if="portal" class="identity"><b v-if="department">{{department}}</b><span>{{displayRole}}</span></span>
+              <ChevronDown v-if="portal" :size="15"/>
+            </button>
             <template #dropdown>
               <el-dropdown-menu>
+                <el-dropdown-item v-if="portal" disabled>{{identityTitle}}</el-dropdown-item>
                 <el-dropdown-item @click="portal ? navigate('profile') : router.push('/profile')">个人中心</el-dropdown-item>
                 <el-dropdown-item v-if="portal && desktop" @click="switchAccount">切换身份</el-dropdown-item>
                 <el-dropdown-item @click="logout">退出登录</el-dropdown-item>
@@ -71,8 +92,8 @@
     </div>
     <el-drawer v-model="mobileNavOpen" title="DataControl 导航" direction="ltr" size="min(300px,85vw)">
       <div v-if="portal" class="mobile-links">
-        <button v-for="entry in groups.flatMap(g=>g.items)" :key="entry.key" class="nav-item" @click="navigate(entry.key)">
-          <component :is="entry.icon" :size="18"/>{{entry.label}}
+        <button v-for="entry in groups.flatMap(g=>g.items)" :key="entry.key" class="nav-item" :disabled="locked(entry.key)" @click="navigate(entry.key)">
+          <component :is="entry.icon" :size="18"/>{{entry.label}}<small v-if="locked(entry.key)">{{lockText}}</small>
         </button>
       </div>
       <div v-else class="mobile-links">
@@ -82,11 +103,15 @@
         </RouterLink>
       </div>
     </el-drawer>
+    <el-dialog v-if="portal" v-model="inbox" destroy-on-close title="工作提醒" width="min(470px,94vw)">
+      <PortalAttention v-if="inbox" @navigate="navigate"/>
+    </el-dialog>
     <el-dialog v-if="portal" v-model="help" title="使用说明" width="min(520px,94vw)">
       <div class="help-rows">
         <p><b>找表与字段</b>按 {{ isMac ? '⌘ K' : 'Ctrl K' }} 搜索中文名称或物理字段名。打开资产可查看字段、直接血缘和业务规则。</p>
         <p><b>查报送口径</b>选择统计日期，打开一个表项并设为比较基准，再核对其他表项或另一统计期。</p>
-        <p><b>核对取数依据</b>在表项详情中选择“交给 Data Agent”，继续核对映射或准备取数草案。</p>
+        <p v-if="!access.available || !access.work"><b>带锁的功能</b>{{lockHint}} 可在个人中心查看当前账号的工作权限。</p>
+        <p v-if="access.available"><b>核对取数依据</b>在表项详情中选择“交给 Data Agent”，继续核对映射或准备取数草案。</p>
         <p v-if="desktop"><b>当前使用合成数据</b>在头像菜单中切换工作身份。数据仅保存在本机，取数草案不会执行。</p>
       </div>
     </el-dialog>
@@ -115,18 +140,42 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { activeAssetOperations } from '@/composables/assetOperations'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, BarChart3, BookOpenCheck, Boxes, CircleGauge, CircleHelp, Database, FileText, Hash, Layers3, Menu, PanelLeftClose, Search, Sparkles, UserRound } from 'lucide-vue-next'
-import { assetApi, authApi, http, type ScopedDataset, type SearchSuggestion } from '@/api/client'
+import { Bell, ChevronDown, ChevronRight, LockKeyhole, ArrowLeft, BarChart3, BookOpenCheck, Boxes, CircleGauge, CircleHelp, Database, FileText, Hash, Layers3, Menu, PanelLeftClose, Search, Sparkles, UserRound } from 'lucide-vue-next'
+import { assetApi, authApi, scopedAssetApi, http, type ScopedDataset, type SearchSuggestion } from '@/api/client'
 import AssetIcon from '@/components/AssetIcon.vue'
 import AssetAgentDrawer from '@/components/AssetAgentDrawer.vue'
 
 import { reportApi, today } from '@/api/scopedReports'
+import PortalAttention from '@/components/PortalAttention.vue'
+import { usePageRecheck } from '@/composables/usePageRecheck'
 import { useCapabilities } from '@/api/portalCapabilities'
 import { groups as allGroups, sections, type NavigationRequest, type Section } from '@/api/portalNavigation'
 
-const props=defineProps<{portal?:Section; period?:string; metricsEnabled?:boolean; initial?:string; desktop?: boolean}>()
-const {access}=useCapabilities()
-const groups=computed(()=>allGroups.map(g=>({...g,items:g.items.filter(i=>(i.key!=='metrics'||props.metricsEnabled!==false)&&(i.key!=='agent'||access.value.available||access.value.work))})))
+const props=defineProps<{portal?:Section; period?:string; metricsEnabled?:boolean; initial?:string; desktop?: boolean;identity?:{username?:string;displayName?:string}}>()
+const {access,state,refresh}=useCapabilities()
+const groups=computed(()=>allGroups.map(g=>({...g,items:g.items.filter(i=>i.key!=='metrics'||props.metricsEnabled!==false)})))
+const sectionName=computed(()=>allGroups.find(g=>g.items.some(i=>i.key===props.portal))?.title)
+const locked=(key:Section)=>key==='agent'?!(access.value.available||access.value.work):key==='work'?!access.value.work:false
+const lockText=computed(()=>state.value==='checking'?'核验中':state.value==='error'?'待核验':'未开放')
+const lockHint=computed(()=>state.value==='checking'?'正在核对当前工作权限。':state.value==='error'?'暂时无法确认权限。':'带锁功能未对当前账号开放。')
+const inbox=ref(false)
+const department=ref('')
+// Use the same label as the local role picker, never as an authorization decision.
+const displayRole=computed(()=>props.desktop && props.identity?.username==='reader'?'报送员':props.identity?.displayName||props.identity?.username||'个人中心')
+const identityTitle=computed(()=>[department.value,displayRole.value,props.identity?.username].filter(Boolean).join(' · '))
+let departmentEpoch=0
+async function loadDepartment(){
+  if(!props.portal)return
+  const id=++departmentEpoch
+  try {
+    const info=await scopedAssetApi.permissions()
+    const names=Object.values(info.departmentNames||{})
+    if(id===departmentEpoch)department.value=names.length>1?names.length+' 个授权部门':names[0]||''
+  } catch {if(id===departmentEpoch)department.value=''}
+}
+onMounted(loadDepartment)
+usePageRecheck(loadDepartment)
+onBeforeUnmount(()=>{++departmentEpoch})
 const emit=defineEmits<{navigate:[page:Section, request?:NavigationRequest]}>()
 const main=ref<HTMLElement>()
 const help=ref(false)
@@ -135,6 +184,7 @@ function back(){
   else router.back()
 }
 function navigate(page: Section, request:NavigationRequest={}){
+  inbox.value=false
   mobileNavOpen.value=false
   commandOpen.value=false
   emit('navigate',page,request)
@@ -275,90 +325,76 @@ onBeforeUnmount(() => {clearTimeout(lookupTimer); window.removeEventListener('ke
 </script>
 
 <style scoped>
-.shell{min-height:100vh;display:grid;grid-template-columns:var(--dc-sidebar) minmax(0,1fr)}.sidebar{position:sticky;top:0;height:100vh;padding:20px 14px 16px;background:linear-gradient(180deg,#f2f9fd 0%,#edf6fb 100%);border-right:1px solid #dcebf4;display:flex;flex-direction:column;z-index:20}.brand{height:52px;padding:4px 8px;display:flex;align-items:center;gap:10px}.brand-mark{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;background:linear-gradient(135deg,#78c8df,#459ec9);color:#fff;font-weight:800;box-shadow:0 8px 20px rgba(68,155,198,.2)}.brand-copy{display:grid;line-height:1.15}.brand-copy b{font-size:15px}.brand-copy small{font-size:12px;letter-spacing:.13em;margin-top:4px;color:#7c9aab}.nav{margin-top:16px;display:grid;gap:4px}.nav-item{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:10px;color:#58798c;font-size:13px;transition:.16s ease}.nav-item:hover{background:rgba(255,255,255,.72);color:#2a708f}.nav-item.router-link-exact-active{background:#fff;color:#227da7;font-weight:700;box-shadow:0 6px 18px rgba(49,117,151,.07)}.nav-divider{height:1px;background:#d7e8f1;margin:10px 8px}.sidebar-foot{margin-top:auto;padding:12px;display:flex;gap:9px;align-items:center;border-top:1px solid #d8e9f2}.status-dot{width:8px;height:8px;border-radius:50%;background:#43a87e;box-shadow:0 0 0 4px rgba(67,168,126,.1)}.sidebar-foot div{display:grid}.sidebar-foot b{font-size:11px}.sidebar-foot small{font-size:12px;color:#86a0af;margin-top:2px}.workspace{min-width:0}.topbar{position:sticky;top:0;height:var(--dc-topbar);padding:0 24px;display:flex;align-items:center;gap:18px;background:rgba(255,255,255,.86);border-bottom:1px solid var(--dc-border);backdrop-filter:blur(18px);z-index:15}.top-left{display:flex;align-items:center;gap:9px;min-width:160px}.crumb{font-size:13px;font-weight:700}.icon-button{width:32px;height:32px;border:1px solid var(--dc-border);background:#fff;border-radius:9px;color:#55798d;display:grid;place-items:center;cursor:pointer}.command{margin-left:auto;width:min(430px,38vw);height:38px;border:1px solid #d8e8f1;border-radius:11px;background:#fafdff;color:#7c92a1;display:flex;align-items:center;gap:9px;padding:0 12px;cursor:pointer}.command span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.command kbd{margin-left:auto;padding:2px 6px;border-radius:6px;background:#fff;border:1px solid #dce8ef;color:#78909e}.top-actions{display:flex;align-items:center;gap:9px}.soft-action{display:flex;align-items:center;gap:6px;font-size:12px;color:#2d7696;background:#eef8fc;padding:8px 11px;border-radius:9px}.avatar{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:#dff1f8;color:#2d7898;font-weight:800}@media(max-width:1080px){.shell{grid-template-columns:78px minmax(0,1fr)}.sidebar{padding:18px 10px}.brand-copy,.nav-item span,.sidebar-foot div{display:none}.brand{justify-content:center;padding:0}.nav-item{justify-content:center;padding:11px}.sidebar-foot{justify-content:center}.top-left{min-width:auto}.command{width:min(420px,48vw)}}@media(max-width:820px){.shell{display:block}.sidebar{display:none}.topbar{padding:0 14px}.command{width:auto;flex:1}.top-actions .soft-action{display:none}}@media(max-width:560px){.command span,.command kbd{display:none}.command{flex:0 0 40px;padding:0;justify-content:center}.crumb{max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
- .nav-section {font-size:12px;color:var(--dc-text-3);padding:12px 10px 3px;font-weight:700;letter-spacing:.03em;}
- .mobile-menu{display:none;}
- .status-dot.offline{background:var(--dc-danger);}
- .user-trigger{border:0;cursor:pointer;}
- .mobile-links{display:grid;gap:5px;}
- .mobile-links a{display:flex;align-items:center;gap:12px;padding:11px;border-radius:9px;color:var(--dc-text);}
- .mobile-links a.router-link-active{background:var(--dc-primary-soft);color:var(--dc-primary);}
- .command-asset-actions{border:1px solid var(--dc-border);border-radius:11px;background:var(--dc-surface-soft);margin-top:12px;padding:9px;max-height:320px;overflow:auto}.command-asset-heading{font-size:12px;font-weight:700;color:var(--dc-text-2);padding:5px 10px 9px}.command-asset-actions button{width:100%;display:flex;align-items:center;gap:10px;background:transparent;border:0;border-radius:8px;padding:10px;text-align:left;color:var(--dc-text);font-size:13px;cursor:pointer}.command-asset-actions button:hover{background:var(--dc-surface);color:var(--dc-primary)}.command-asset-actions button small{margin-left:auto;color:var(--dc-text-3)}
+.shell{min-height:100vh;display:grid;grid-template-columns:var(--dc-sidebar) minmax(0,1fr);background:var(--dc-bg)}
+.sidebar{position:sticky;top:0;height:100dvh;padding:0 13px 8px;background:#fff;border-right:1px solid var(--dc-border);display:flex;flex-direction:column;z-index:20;min-height:0}
+.brand{display:flex;align-items:center;gap:10px;min-height:84px;padding-left:9px}
+.brand-mark,.avatar,.icon-button,.collapse-nav{display:grid;place-items:center;flex:none}
+.brand-mark{width:39px;height:39px;border-radius:12px;background:linear-gradient(135deg,#164cea,#429dff);box-shadow:0 4px 11px #0f66ff26;color:white}
+.brand-copy,.sidebar-foot div{display:grid;gap:5px;line-height:1.2}
+.brand-copy b{font-size:18px;letter-spacing:-.6px}
+.brand-copy small,.sidebar-foot small{color:var(--dc-text-2);font-size:12px}
+.nav{overflow-y:auto;scrollbar-width:thin;scrollbar-color:#d0dff4 transparent;min-height:0;flex:1;padding:0 1px 10px}
+.nav-group+.nav-group{margin-top:clamp(5px,.9vh,12px)}
+.nav-section{color:#647993;font-size:13px;font-weight:600;padding:8px 13px 5px}
+.nav-item{display:flex;align-items:center;gap:12px;font-size:15px;color:#385574;min-height:clamp(36px,4.25vh,46px);padding:6px 13px;border-radius:9px;width:100%;background:transparent;border:0;text-align:left;cursor:pointer;margin:2px 0}
+.nav-item svg{color:#587698;flex:none}
+.nav-item:not(:disabled):not(.unavailable):hover,.icon-button:hover,.collapse-nav:hover,.user-trigger:hover,.command:hover{color:var(--dc-primary);background:#f2f6ff}
+.nav-item.router-link-exact-active{background:linear-gradient(100deg,#e7efff,#f1f6ff);color:var(--dc-primary);box-shadow:inset 3px 0 var(--dc-primary);font-weight:650}
+.nav-item.router-link-exact-active svg{color:inherit}
+.nav-item.unavailable,.nav-item:disabled{color:#6b7f97;cursor:help;gap:9px}
+.unavailable svg:last-of-type{margin-left:auto}
+.unavailable small{display:none}
+.access-note{display:grid;gap:5px;padding:11px 12px;margin:6px 0 12px;font-size:12px;color:var(--dc-text-2);background:#f4f7fc;border-radius:10px}
+.access-note div{display:flex;align-items:center;gap:6px;font-weight:650}
+.access-note button{cursor:pointer;padding:0;text-align:left;color:var(--dc-primary);background:none;border:0}
+.sidebar-foot{display:flex;align-items:center;gap:12px;border-top:1px solid var(--dc-border);margin:0 5px;padding:14px 9px}
+.sidebar-foot b{font-size:13px;font-weight:600}
+.status-dot{width:8px;height:8px;border-radius:50%;background:#18a47c;box-shadow:0 0 0 4px #16a37b16}
+.status-dot.offline{background:var(--dc-danger)}
+.workspace{min-width:0}
+.topbar,.top-left,.top-actions,.command,.soft-action,.user-trigger,.identity{display:flex;align-items:center;gap:10px}
+.topbar{position:sticky;top:0;height:var(--dc-topbar);padding:0 24px;gap:18px;background:rgba(255,255,255,.97);border-bottom:1px solid var(--dc-border);backdrop-filter:blur(12px);z-index:15}
+.top-left,.top-actions{flex:none}
+.top-left{gap:12px;font-size:14px;color:var(--dc-text-2)}
+.crumb{color:var(--dc-text);font-weight:650}
+.crumb-arrow{color:#88a0bc}
+.section-name{border-left:1px solid var(--dc-border);padding-left:17px}
+.icon-button,.collapse-nav,.user-trigger{border:0;cursor:pointer;background:none;color:#4b6689;border-radius:8px;padding:0}
+.icon-button,.collapse-nav{width:32px;height:32px}
+.mobile-menu{display:none}
+.command{margin-left:auto;width:min(420px,32vw);min-width:40px;height:38px;border:1px solid var(--dc-border);background:#f7f9fd;border-radius:9px;color:#647996;padding:0 12px;cursor:pointer;font-size:14px}
+.command span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.command kbd{margin-left:auto;padding:2px 6px;border-radius:5px;background:white;border:1px solid var(--dc-border);white-space:nowrap;font-size:12px}
+.home-actions{margin-left:auto}
+.soft-action{border:1px solid var(--dc-border);background:#fff;color:#264c79;border-radius:9px;font-size:14px;font-weight:550;gap:7px;cursor:pointer;padding:7px 12px}
+.soft-action:hover{border-color:#9ab8f8;color:var(--dc-primary)}
+.top-actions{gap:6px}
+.user-trigger{padding:3px 5px;gap:8px;font-size:14px}
+.avatar{width:34px;height:34px;border-radius:50%;background:#e6efff;color:#225ac8;font-size:15px;font-weight:650}
+.identity b{color:var(--dc-text);font-weight:650}
+.identity>*{max-width:11em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mobile-links{display:grid;gap:5px}
+.mobile-links a{display:flex;align-items:center;gap:12px;padding:11px;border-radius:9px;color:var(--dc-text)}
+.help-rows b{display:block;margin-bottom:3px;color:var(--dc-text)}
+.help-rows p{margin:0 0 16px;line-height:1.7;color:var(--dc-text-2)}
+.shell.is-collapsed{grid-template-columns:76px minmax(0,1fr)}
+.is-collapsed .brand-copy,.is-collapsed .nav-item span,.is-collapsed .sidebar-foot div,.is-collapsed .nav-section,.is-collapsed .access-note{display:none}
+.is-collapsed .brand,.is-collapsed .nav-item,.is-collapsed .sidebar-foot{justify-content:center;padding-left:0;padding-right:0}
+.is-collapsed .collapse-nav{transform:rotate(180deg)}
+.is-collapsed .unavailable svg:last-of-type{display:none}
+.sidebar:has(.access-note) .nav-item{min-height:clamp(33px,3.9vh,46px)}
+@media(max-height:1000px){.sidebar:has(.access-note) .nav-item{min-height:34px;padding-block:5px}.sidebar:has(.access-note) .nav-section{padding-block:4px}.access-note{padding:8px 10px;margin-bottom:6px}.access-note div{display:none}}
+@media(max-height:940px){.nav-item{min-height:36px;padding-block:5px}.nav-group+.nav-group{margin-top:4px}.nav-section{padding-block:4px}.brand{min-height:72px}.sidebar-foot{padding:10px 9px}.access-note{padding:7px 10px;gap:2px}.access-note div{display:none}}
+@media(max-height:850px){.sidebar:has(.access-note) .nav-item{min-height:32px;padding-block:4px}.sidebar:has(.access-note) .sidebar-foot{display:none}.nav-item{min-height:32px;padding-block:4px}.sidebar-foot small{display:none}.nav-group+.nav-group{margin-top:0}.sidebar-foot{padding-block:8px}}
+@media(max-width:1080px){.shell{grid-template-columns:76px minmax(0,1fr)}.brand-copy,.sidebar .nav-item span,.sidebar-foot div,.nav-section,.access-note,.collapse-nav,.unavailable svg:last-of-type{display:none}.brand,.sidebar .nav-item,.sidebar-foot{justify-content:center;padding-left:0;padding-right:0}.section-name{border:0;padding:0}.topbar{gap:10px;padding:0 14px}.top-actions .soft-action{display:none}.top-left{gap:8px}}
+@media(max-width:820px){.shell,.shell.is-collapsed{display:block}.sidebar,.section-name,.crumb-arrow,.command kbd{display:none}.mobile-menu{display:grid}.command{flex:1}.top-actions{margin-left:auto}.identity b{display:none}.identity>*{max-width:8em}}
+@media(max-width:620px){.topbar{padding:0 9px;gap:5px}.top-left,.top-actions{gap:2px}.command span,.help-link,.user-trigger>svg{display:none}.command{flex:0 0 32px;min-width:32px;border:0;background:none;padding:0;justify-content:center}.identity>*{max-width:5em;font-size:13px}.avatar{width:28px;height:28px;font-size:13px}.user-trigger{gap:5px}.crumb{margin-left:3px}.mobile-links .nav-item{justify-content:flex-start}}
+@media(max-width:370px){.identity{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.command-asset-actions{border:1px solid var(--dc-border);border-radius:11px;background:var(--dc-surface-soft);margin-top:12px;padding:9px;max-height:320px;overflow:auto}.command-asset-heading{font-size:12px;font-weight:700;color:var(--dc-text-2);padding:5px 10px 9px}.command-asset-actions button{width:100%;display:flex;align-items:center;gap:10px;background:transparent;border:0;border-radius:8px;padding:10px;text-align:left;color:var(--dc-text);font-size:13px;cursor:pointer}.command-asset-actions button:hover{background:var(--dc-surface);color:var(--dc-primary)}.command-asset-actions button small{margin-left:auto;color:var(--dc-text-3)}
  .command-results{display:grid;gap:4px;max-height:340px;overflow:auto;margin-top:12px;}
  .command-results button{display:flex;align-items:center;gap:9px;padding:12px 8px;border:0;border-radius:7px;background:white;color:var(--dc-text);text-align:left;cursor:pointer;}
  .command-results button:hover{background:var(--dc-primary-soft);}
  .command-results button code{color:var(--dc-text-2);font-size:12px;}
  .command-results button small{margin-left:auto;color:var(--dc-text-3);font-size:12px;}
- @media(max-width:820px){.mobile-menu{display:grid;}}
- .shell.is-collapsed{grid-template-columns:76px minmax(0,1fr)}
- .shell.is-collapsed .sidebar{padding-left:10px;padding-right:10px}
- .shell.is-collapsed .brand-copy,.shell.is-collapsed .nav-item span,.shell.is-collapsed .sidebar-foot div,.shell.is-collapsed .nav-section{display:none}
- .shell.is-collapsed .brand,.shell.is-collapsed .nav-item,.shell.is-collapsed .sidebar-foot{justify-content:center}
- .collapse-nav{align-self:flex-end;border:1px solid var(--dc-border);border-radius:8px;background:#fff;color:var(--dc-primary);display:grid;place-items:center;width:28px;height:28px;cursor:pointer}
- .shell.is-collapsed .collapse-nav{align-self:center;transform:rotate(180deg)}
- .sidebar{background:#f8fbff;border-right-color:var(--dc-border)}
- .nav-item.router-link-exact-active{background:var(--dc-primary-soft);color:var(--dc-primary);box-shadow:none}
- .nav-item.router-link-exact-active:before{content:'';position:absolute;left:0;width:3px;height:22px;background:var(--dc-primary);border-radius:3px}
- .nav-item{position:relative}
- .command{background:#f8fbff;border-color:var(--dc-border)}
- .help-link{display:grid;flex:none}
- .soft-action{background:var(--dc-primary-soft);color:var(--dc-primary)}
- .brand-mark{background:linear-gradient(140deg,#2563eb,#60a5fa);box-shadow:0 2px 9px rgba(37,99,235,.12)}
- .topbar{background:rgba(255,255,255,.96);backdrop-filter:blur(12px)}
- @media(max-width:820px){.collapse-nav{display:none}.shell.is-collapsed{display:block}}
- 
-/* Atlas shell refinements: quiet canvas, clear focus, consistent icon rhythm. */
-.shell{background:var(--dc-bg)}
-.sidebar{background:#fff;border-right:1px solid var(--dc-border);padding:20px 12px 16px}
-.brand{gap:11px;padding:0 12px;height:54px}
-.brand-mark{width:37px;height:37px;border-radius:11px;background:#2563eb;box-shadow:0 5px 12px rgba(37,99,235,.14)}
-.brand-copy b{color:#1b3353;font-size:16px;letter-spacing:-.025em}
-.brand-copy small{font-size:12px;letter-spacing:0;margin-top:4px;color:#8b9db3}
-.nav{display:block;margin-top:18px}
-.nav-group{margin-bottom:12px}
-.nav-section{font-size:12px;color:#94a3b7;padding:9px 13px 6px;letter-spacing:.035em;font-weight:680}
-.nav-item{min-height:41px;border-radius:9px;margin:2px 0;gap:12px;color:#5a708e;padding:9px 12px;font-size:13px;font-weight:560}
-.nav-item:hover{background:#f5f8fe;color:#245cce}
-.nav-item.router-link-exact-active{background:#edf4ff;color:#1f59d6;box-shadow:inset 3px 0 #2563eb;font-weight:710}
-.nav-item.router-link-exact-active:before{display:none}
-.collapse-nav{margin:8px 0 1px;align-self:flex-end;border:0;background:transparent;color:#8ca0b9}
-.collapse-nav:hover{background:#f0f5fd;color:#2563eb}
-.sidebar-foot{border-top:1px solid var(--dc-border);margin:0 6px;padding:16px 6px}
-.topbar{background:rgba(255,255,255,.97);height:64px;padding:0 26px;border-bottom:1px solid var(--dc-border)}
-.top-left{min-width:188px;gap:10px}
-.crumb{font-size:13px;color:#233954}
-.command{height:38px;border-radius:9px;background:#f7f9fd;border-color:var(--dc-border);color:#7f90a9}
-.command:hover{border-color:#c0d3f4;background:#fff}
-.soft-action{font-size:12px;font-weight:700;border-radius:8px;padding:9px 12px}
-.avatar{background:#e7f0ff;color:#235ac7}
-.shell.is-collapsed .nav-section{display:none}
-.shell.is-collapsed .nav-group{margin-bottom:12px}
-.shell.is-collapsed .nav-item{justify-content:center}
-@media(max-width:1080px){.nav-section{display:none}.nav-group{margin-bottom:13px}}
-@media(max-width:820px){.top-left{min-width:0}}
-
-.brand-mark{width:39px;height:39px;border-radius:12px;background:linear-gradient(135deg,#164cea,#429dff);box-shadow:0 4px 11px #0f66ff26}
-.brand-copy small{font-size:12px;color:var(--dc-text-2)}
-.home-actions{margin-left:auto}
-.soft-action{border:0;background:var(--dc-primary);color:white!important;font-size:14px;font-weight:560}
-.home-actions .soft-action{background:white;color:var(--dc-primary)!important;border:1px solid var(--dc-border)}
-.crumb{font-size:14px;font-weight:650}
-.scoped-nav .nav-item{font-size:15px;gap:12px}
-.nav{overflow-y:auto;scrollbar-width:thin;scrollbar-color:#d0dff4 transparent;min-height:0}.sidebar{min-height:0}.mobile-links a{font-size:14px}.command-results button{font-size:14px}.command-results code{font-size:12px}
-button.nav-item{background:none;border:none;cursor:pointer;width:100%;text-align:left}
-button.nav-item:hover{background:#eaf3ff}
-button.nav-item.router-link-exact-active{background:linear-gradient(95deg,#e7f1ff,#f1f7ff)}
-button.soft-action{cursor:pointer}
-.help-rows b{display:block;margin-bottom:3px;color:var(--dc-text)}
-.help-rows p{margin:0 0 16px;line-height:1.7;color:var(--dc-text-2)}
-/* Keep the portal account and overview visible after adding the metric and code directories. */
-.scoped-nav{margin-top:8px}
-.scoped-nav .nav-group{margin-bottom:6px}
-.scoped-nav .nav-section{padding:9px 13px 4px}
-.scoped-nav .nav-item{min-height:clamp(36px,4.6vh,49px);padding:7px 14px}
-@media(max-height:800px){
-  .scoped-nav .nav-section{padding:4px 13px 2px}
-  .scoped-nav .nav-item{min-height:34px;padding:5px 14px}
-  .scoped-nav .nav-group{margin-bottom:4px}
-}
 </style>

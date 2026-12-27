@@ -9,6 +9,15 @@
             <p v-if="expanded"><code>{{ row.tableName }}</code></p>
             <p>点选当前表字段追踪来源和去向。点击相邻表或字段查看详情。</p>
           </div>
+          <label class="pick-field" v-if="row.columns.length">
+            <span>追踪字段</span>
+            <select aria-label="定位当前表字段" :value="pin" @change="selectTrace">
+              <option value="">全部字段</option>
+              <option v-for="field in row.columns" :key="field.assetId" :value="field.assetId">
+                {{field.columnName}}{{field.cnName ? ' · '+field.cnName : ''}}
+              </option>
+            </select>
+          </label>
           <button class="expand" @click="toggleWorkspace">
             <Minimize2 v-if="expanded" :size="15"/><Maximize2 v-else :size="15"/>
             {{ expanded ? '收起工作区' : '展开关系工作区' }}
@@ -141,6 +150,11 @@ const direction=ref<typeof directions[number]>('全部')
 const selectedColumn=computed(()=>props.row.columns.find(c=>c.assetId===props.focusField))
 const pin=computed(()=>selectedColumn.value?.assetId ?? '')
 function clearPin(){emit('update:focusField',undefined)}
+function selectTrace(event:Event){
+  const id=(event.target as HTMLSelectElement).value
+  if(!id)clearPin()
+  else if(props.row.columns.some(field=>field.assetId===id))emit('update:focusField',id)
+}
 function trace(id:string){
   if(pin.value===id){ clearPin(); return }
   emit('update:focusField',id)
@@ -236,5 +250,13 @@ article button small{color:var(--dc-text-2);font-size:12px}
 .trace-summary dd{color:#076856}
 .summary-grid>div{padding:8px 12px}
 .summary-grid dd{font-size:15px;margin:2px 0}
-@media(min-width:860px){dialog{width:min(1320px,96vw)}}
+@media(min-width:860px){dialog{width:min(1560px,96vw)}}
+.pick-field{margin-left:auto;display:flex;align-items:center;gap:8px;max-width:100%}
+.pick-field select{height:36px;max-width:min(236px,56vw);min-width:0;background:white;color:var(--dc-text);border:1px solid var(--dc-border-strong);border-radius:7px;padding:5px 9px;font-size:13px}
+.summary-grid>div{background:#f6f9fd;border-color:var(--dc-border);display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.summary-grid dt,.choices select,.filters button,article code,article button small{font-size:13px}
+.summary-grid dd{font-size:16px;color:var(--dc-text)}
+.summary-grid .trace-summary dd{color:#076856}
+.field-section>header{background:#f7faff}
+@container(max-width:860px){.pick-field{margin-left:0}.panel-head>div{flex-basis:100%}}
 </style>

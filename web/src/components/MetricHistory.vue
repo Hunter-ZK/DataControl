@@ -25,7 +25,8 @@
       <p v-else>两个版本的展示项均一致。</p>
       <div class="matrix" :class="{compare:previous}">
         <div class="row labels">
-          <span>比较项</span><strong>当期 v{{ current.version }}</strong><strong v-if="previous">对照 v{{ previous.version }}</strong>
+          <span>比较项</span><strong><b>当期 v{{ current.version }}</b><small>{{ current.effectiveFrom }} 生效</small></strong>
+          <strong v-if="previous"><b>对照 v{{ previous.version }}</b><small>{{ previous.effectiveFrom }} 生效</small></strong>
         </div>
         <div v-for="line in visible" :key="line.name" class="row" :class="{changed:line.changed}">
           <span>{{ line.name }}<small v-if="line.changed">有变更</small></span>
@@ -134,6 +135,10 @@ button{color:var(--dc-primary-strong);background:none;border:0;cursor:pointer}
 .row span{color:var(--dc-text-2)}
 .row>span{background:#f7f9fc}
 .changed small{display:block;color:#92500c}
+.labels small{display:block;margin-top:3px;color:var(--dc-text-2);font-size:12px;font-weight:500}
+.labels span{align-self:center;font-size:13px}
+.matrix .changed>span{background:#fff9ef}
+.matrix .changed>span small{font-size:12px}
 @container history (max-width:500px){
   .row>*{padding:6px;border:0}
   .compare .row>span{font-weight:600}

@@ -1,5 +1,5 @@
 <template>
-  <section class="brief" aria-label="岗位解读与核对条件">
+  <section class="brief" :class="{paired:row.perspective && (row.assumptions?.length || row.state==='ready')}" aria-label="岗位解读与核对条件">
     <div v-if="row.perspective" class="brief-main">
       <div class="profile">
         <component :is="icons[row.perspective.key] || UserRound" :size="19"/>
@@ -43,7 +43,7 @@ const icons={business:BriefcaseBusiness,report:BookOpenCheck,developer:Code2,gov
 .brief{margin:14px 0 18px;overflow:hidden;border:1px solid #ccdef6;border-radius:13px;background:#fff;font-size:14px;text-align:left;line-height:1.65;color:#2c476d}
 .brief:empty{display:none}
 .brief-main,.conditions,.suggestions,.checks{padding:13px 18px}
-.brief-main{background:linear-gradient(118deg,#edf5ff 0%,#f8fbff 80%);border-left:3px solid #3874dd}
+.brief-main{background:#f2f7ff;border-left:3px solid var(--dc-primary)}
 .profile,.profile button,.checks,.checks span{display:flex;align-items:center;gap:7px}
 .profile{color:#2253a2;flex-wrap:wrap}
 .profile span,.profile button{margin-left:auto;font-size:12px;color:#546e90}
@@ -63,5 +63,11 @@ dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
 .checks svg{flex:none}
 summary{cursor:pointer;color:#845307;font-weight:600}
 p{margin:6px 0}
+@media(min-width:1350px){
+  .brief.paired{display:grid;grid-template-columns:1.15fr 1fr}
+  .conditions{border-left:1px solid var(--dc-border)}
+  .checks,.suggestions{grid-column:1/-1}
+  dl{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 @media(max-width:520px){.brief-main,.conditions,.suggestions,.checks{padding:10px 12px}}
 </style>
