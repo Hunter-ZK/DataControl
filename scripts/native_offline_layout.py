@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import release_manifest as inventory
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA = "20261227_0031"
+SCHEMA = "20261227_0032"
 MAP = "locks/install-map.json"
 PIP_LOCK = "locks/python.txt"
 BOM = "evidence/component-inventory.json"

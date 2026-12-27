@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "scope": "Synthetic regression supplement. Keep separate from the existing 20 questions and from held-out acceptance.",
+  "synonyms": {"货币种类":"币种分类","借款协议":"贷款合同","贷款结余":"贷款余额","证件编码":"证件代码","储户数量":"存款客户数量"},
+  "codes": {"CNY":"CD_CURRENCY","USD":"CD_CURRENCY","DEMO_EAST":"CD_REGION"},
+  "cases": [
+    {"id":"S01","kind":"synonym","asset_type":"TABLE","question":"借款协议","expected":["T03"]},
+    {"id":"S02","kind":"synonym","asset_type":"METRIC","question":"贷款结余","expected":["M02"]},
+    {"id":"S03","kind":"synonym","asset_type":"COLUMN","question":"证件编码","expected":["C02"]},
+    {"id":"S04","kind":"synonym","asset_type":"METRIC","question":"储户数量","expected":["M03"]},
+    {"id":"V01","kind":"code","asset_type":"CODE_TABLE","question":"CNY","expected":["K02"]},
+    {"id":"V02","kind":"code","asset_type":"CODE_TABLE","question":"DEMO_EAST","expected":["K01"]},
+    {"id":"V03","kind":"absent","asset_type":"CODE_TABLE","question":"UNDEFINED999","expected":[]},
+    {"id":"V04","kind":"absent","asset_type":"CODE_TABLE","question":"CNY999","expected":[]}
+  ]
+}

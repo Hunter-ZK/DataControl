@@ -7,6 +7,8 @@ export interface GuidanceStatus {
   work: boolean
   model: boolean
   v2?: boolean
+  contracts?: boolean
+  associationPlans?: boolean
   capabilities?: string[]
   profiles?: Profile[]
 }

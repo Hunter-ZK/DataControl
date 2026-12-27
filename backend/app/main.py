@@ -8,6 +8,8 @@ from fastapi.responses import FileResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.app.api.agent_policy import router as agent_policy_router
+from backend.app.api.metadata_contracts import router as metadata_contract_router
+from backend.app.api.association_plans import router as association_plan_router
 from backend.app.api.agent_metadata import router as agent_metadata_router
 from backend.app.api.scoped_guidance import router as scoped_guidance_router
 from backend.app.api.scoped_metrics import router as scoped_metrics_router, admin_router as metric_admin_router
@@ -140,6 +142,8 @@ async def reject_invalid_assistant_input(request: Request, exc: RequestValidatio
 
 
 app.include_router(agent_policy_router)
+app.include_router(metadata_contract_router)
+app.include_router(association_plan_router)
 app.include_router(agent_metadata_router)
 app.include_router(scoped_guidance_router)
 app.include_router(scoped_reports_router)

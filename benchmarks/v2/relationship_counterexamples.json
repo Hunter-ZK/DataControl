@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "scope": "Artificial records only. No external source or monetary values. Explicit expected rows were authored before execution.",
+  "tables": [
+    {"name":"events", "columns":[
+      {"name":"event_key","type":"BIGINT"}, {"name":"org_key","type":"VARCHAR"},
+      {"name":"month_id","type":"VARCHAR"}, {"name":"units","type":"BIGINT"}],
+     "rows":[[1,"X","2026-03",7],[2,"Y","2026-03",5],[3,"Z","2026-03",2],[4,null,"2026-03",3]]},
+    {"name":"labels", "columns":[{"name":"org_key","type":"VARCHAR"},{"name":"tag","type":"VARCHAR"}],
+     "rows":[["X","one"],["X","two"],["Y","one"],[null,"missing"]]},
+    {"name":"fractions", "columns":[{"name":"id","type":"BIGINT"},{"name":"numer","type":"BIGINT"},{"name":"denom","type":"BIGINT"}],
+     "rows":[[1,4,0],[2,4,8],[3,0,null],[4,0,1]]},
+    {"name":"monthly", "columns":[{"name":"month_id","type":"VARCHAR"},{"name":"entity_id","type":"VARCHAR"},{"name":"units","type":"BIGINT"}],
+     "rows":[["2026-01","A",1],["2026-02","A",2],["2026-03","A",3],["2026-03","B",4],["2026-03",null,0],["2026-04","B",8]]},
+    {"name":"history", "columns":[{"name":"org_key","type":"VARCHAR"},{"name":"start_day","type":"VARCHAR"},{"name":"end_day","type":"VARCHAR"},{"name":"tag","type":"VARCHAR"}],
+      "rows":[["X","2026-01","2026-03","old"],["X","2026-03","2026-06","new"]]}
+  ],
+  "pairs": [
+    {"id":"duplicate-key", "dialect":"hive", "invariant":"A repeated dimension key must not multiply the four fact rows or their 17 units.",
+     "columns":["row_n","total_units"],
+     "reference":{"sql":"SELECT COUNT(e.event_key) AS row_n, SUM(e.units) AS total_units FROM events e LEFT JOIN (SELECT DISTINCT org_key FROM labels) d ON e.org_key = d.org_key","expected":[[4,17]]},
+     "variant":{"sql":"SELECT COUNT(e.event_key) AS row_n, SUM(e.units) AS total_units FROM events e LEFT JOIN labels d ON e.org_key = d.org_key","expected":[[5,24]]}},
+    {"id":"retained-side","dialect":"maxcompute", "invariant":"Keep unmatched Z and NULL keys on the fact side. Applying the predicate after the join loses them.",
+     "columns":["event_key","tag"],
+     "reference":{"sql":"SELECT e.event_key AS event_key, d.tag AS tag FROM events e LEFT JOIN labels d ON e.org_key=d.org_key AND d.tag='one' ORDER BY e.event_key","expected":[[1,"one"],[2,"one"],[3,null],[4,null]]},
+     "variant":{"sql":"SELECT e.event_key AS event_key, d.tag AS tag FROM events e LEFT JOIN labels d ON e.org_key=d.org_key WHERE d.tag='one' ORDER BY e.event_key","expected":[[1,"one"],[2,"one"]]}},
+    {"id":"null-join","dialect":"hive","invariant":"Unknown business keys do not identify the same entity. Retain multiplicities and do not map NULL to a shared sentinel.",
+     "columns":["fact_n","label_n"],
+     "reference":{"sql":"SELECT COUNT(e.event_key) AS fact_n, COUNT(d.tag) AS label_n FROM events e LEFT JOIN labels d ON e.org_key=d.org_key WHERE e.org_key IS NULL","expected":[[1,0]]},
+     "variant":{"sql":"SELECT COUNT(e.event_key) AS fact_n, COUNT(d.tag) AS label_n FROM events e LEFT JOIN labels d ON COALESCE(e.org_key,'unknown')=COALESCE(d.org_key,'unknown') WHERE e.org_key IS NULL","expected":[[1,1]]}},
+    {"id":"zero-denominator","dialect":"hive","invariant":"Unknown and zero denominators are undefined. A true zero numerator divided by one is zero.",
+     "columns":["id","ratio"],
+     "reference":{"sql":"SELECT id, CASE WHEN denom IS NULL OR denom=0 THEN NULL ELSE numer / denom END AS ratio FROM fractions ORDER BY id","expected":[[1,null],[2,0.5],[3,null],[4,0.0]]},
+     "variant":{"sql":"SELECT id, CASE WHEN denom IS NULL OR denom=0 THEN 0 ELSE numer / denom END AS ratio FROM fractions ORDER BY id","expected":[[1,0.0],[2,0.5],[3,0.0],[4,0.0]]}},
+    {"id":"quarter-end","dialect":"maxcompute","invariant":"Q1 snapshot uses March only. January and February do not accumulate; April is excluded.",
+     "columns":["total_units"],
+     "reference":{"sql":"SELECT SUM(units) AS total_units FROM monthly WHERE month_id='2026-03'","expected":[[7]]},
+     "variant":{"sql":"SELECT SUM(units) AS total_units FROM monthly WHERE month_id IN ('2026-01','2026-02','2026-03')","expected":[[10]]}},
+    {"id":"distinct-period","dialect":"hive","invariant":"Quarter-wide unique entities count A once, B once and no NULL. Monthly unique counts cannot be added.",
+     "columns":["entity_n"],
+     "reference":{"sql":"SELECT COUNT(DISTINCT entity_id) AS entity_n FROM monthly WHERE month_id BETWEEN '2026-01' AND '2026-03'","expected":[[2]]},
+     "variant":{"sql":"SELECT SUM(m.entity_n) AS entity_n FROM (SELECT month_id, COUNT(DISTINCT entity_id) AS entity_n FROM monthly WHERE month_id BETWEEN '2026-01' AND '2026-03' GROUP BY month_id) m","expected":[[4]]}},
+    {"id":"half-open-window","dialect":"hive","invariant":"At the handover instant only the incoming version applies.",
+     "columns":["event_key","tag"],
+     "reference":{"sql":"SELECT e.event_key AS event_key, h.tag AS tag FROM events e JOIN history h ON e.org_key=h.org_key AND e.month_id>=h.start_day AND e.month_id<h.end_day ORDER BY h.tag","expected":[[1,"new"]]},
+     "variant":{"sql":"SELECT e.event_key AS event_key, h.tag AS tag FROM events e JOIN history h ON e.org_key=h.org_key AND e.month_id>=h.start_day AND e.month_id<=h.end_day ORDER BY h.tag","expected":[[1,"new"],[1,"old"]]}}
+  ]
+}

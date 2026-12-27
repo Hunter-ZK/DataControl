@@ -11,6 +11,7 @@ from backend.app.core import agent_policy, auth_sessions, knowledge_epoch, scope
 from backend.app.db.models import Column
 from backend.app.db.organization_models import ScopedKnowledgeRule as Rule
 
+PLAN_TOOLS = frozenset({"guidance", "technical", "lineage", "draft", "sql_generate", "sql_validate"})
 OPERATIONS = {"join": "technical", "mapping": "technical", "impact": "lineage", "gaps": "governance"}
 UNSAFE = re.compile(
     r"(?i)://|(?:secret|token|passwd|password|access[_-]?key|bearer|口令|密钥|密码)\s*[:=： ]|"
@@ -42,6 +43,7 @@ class Delegation:
     epoch: int
     run: str
     deadline: float
+    can_plan: bool
 
     def __iter__(self):
         return iter(self.departments)
@@ -69,6 +71,11 @@ def issue(db, actor, operation="guidance"):
         raise HTTPException(403, "需要有效的组织授权。")
     tenant = member.tenant_id
     required = {"task", "technical"} if operation == "task" else {"guidance", operation}
+    if operation == "association_plan":
+        # Do not combine an operation from one department with another department's dictionary.
+        required = PLAN_TOOLS
+        if not agent_policy.contracts_enabled():
+            raise HTTPException(404, "关联核对未启用。")
     grants = {}
     for dept in sorted(d for d in scoped_permissions.departments_for(db, actor.id, "agent:use") if d):
         grant = agent_policy.access(db, actor.id, tenant, dept)
@@ -84,7 +91,8 @@ def issue(db, actor, operation="guidance"):
     return Delegation(actor.id, tenant, frozenset(grants), operation,
                       frozenset(t for g in grants.values() for t in g["tools"]), business,
                       frozenset(assets) - business, fields, digest, knowledge_epoch.current(db),
-                      str(uuid4()), monotonic() + 30)
+                      str(uuid4()), monotonic() + 30,
+                      any(PLAN_TOOLS.issubset(g["tools"]) for g in grants.values()))
 
 
 def for_intent(db, actor, intent, scope):

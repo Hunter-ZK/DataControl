@@ -181,6 +181,7 @@ def owned(db, actor, key):
     tenant, departments = scope(db, actor)
     run = db.scalar(select(GuidanceRun).where(
         GuidanceRun.id == key, GuidanceRun.user_id == actor.id, GuidanceRun.tenant_id == tenant,
+        GuidanceRun.intent.in_(TOOLS),
         GuidanceRun.expires_at > auth_sessions.now()).execution_options(populate_existing=True))
     if not run:
         raise HTTPException(404, "指引已过期或不可见")

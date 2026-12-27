@@ -1,15 +1,16 @@
 <template>
-  <section class="dc-page agent-screen" :class="{'metric-screen': checkingMetric}" aria-label="报送指引">
+  <section class="dc-page agent-screen" :class="{'metric-screen': checkingMetric || examining}" aria-label="报送指引">
     <div class="dc-container agent-page">
       <header class="agent-head">
         <div>
           <span class="dc-eyebrow">✦ DATA INTELLIGENCE COPILOT</span>
           <h1>DataAgent <span>智能工作台</span></h1>
         </div>
-        <nav v-if="!cutoff && ((status.work && WorkPanel) || canCheck)" aria-label="工作区">
-          <button v-if="status.available" :disabled="busy" :aria-pressed="!work && !checkingMetric" @click="checkingMetric=false;work=false"><MessagesSquare :size="16"/>口径问答</button>
-          <button v-if="canCheck" :disabled="busy" :aria-pressed="checkingMetric" @click="checkingMetric=true"><ListChecks :size="16"/>指标复用</button>
-          <button v-if="status.work && WorkPanel" :disabled="busy" :aria-pressed="work && !checkingMetric" @click="checkingMetric=false;work=true"><PanelsTopLeft :size="16"/>任务与成果</button>
+        <nav v-if="!cutoff && ((status.work && WorkPanel) || canCheck || canInspect)" aria-label="工作区">
+          <button v-if="status.available" :disabled="busy" :aria-pressed="!work && !checkingMetric && !examining" @click="examining=checkingMetric=work=false"><MessagesSquare :size="16"/>口径问答</button>
+          <button v-if="canCheck" :disabled="busy" :aria-pressed="checkingMetric" @click="examining=work=false;checkingMetric=true"><ListChecks :size="16"/>指标复用</button>
+          <button v-if="canInspect" :disabled="busy" :aria-pressed="examining" @click="checkingMetric=work=false;examining=true"><Waypoints :size="16"/>关联核对</button>
+          <button v-if="status.work && WorkPanel" :disabled="busy" :aria-pressed="work && !checkingMetric" @click="examining=checkingMetric=false;work=true"><PanelsTopLeft :size="16"/>任务与成果</button>
         </nav>
       </header>
       <p v-if="warning" class="warning" role="alert">{{ warning }}</p>
@@ -18,6 +19,9 @@
         <ShieldCheck :size="36"/><h2>暂未开放智能指引</h2>
         <p>当前账号或环境未开放智能指引。可到报送专题查询已发布口径。</p>
       </div>
+      <ContractPanel v-else-if="canInspect && examining" :initial-period="period" :initial-profile="profile"
+        :profiles="profiles" :allow-drafts="allowDrafts" :initial-asset="binding?.datasetId || props.datasetId"
+        @period="setMetricDay" />
       <MetricAgent v-else-if="canCheck && checkingMetric" :initial-query="question"
         :initial-period="period" :agent-scope="status.v2" :technical="technical" @period="setMetricDay"
         @navigate="(section, context)=>emit('navigate',section,context)"/>
@@ -189,6 +193,7 @@ import GuidanceBrief from './agent/GuidanceBrief.vue'
 import GuidanceLookup from './agent/GuidanceLookup.vue'
 import {containsSensitiveInput,metadataWarning} from '@/utils/metadataInput'
 
+const ContractPanel = defineAsyncComponent(()=>import('./ScopedContractPanel.vue'))
 const MetricAgent = defineAsyncComponent(()=>import('./ScopedMetricAgent.vue'))
 const module = Object.values(import.meta.glob<{default: Component}>('./ScopedWorkPanel.vue'))[0]
 const WorkPanel = module ? defineAsyncComponent(module) : undefined
@@ -210,7 +215,11 @@ const versionId=ref(props.itemVersionId)
 const cutoff=ref(props.asOf)
 let generation=0
 let recheckTicket=0
-const checkingMetric=ref(false)
+const checkingMetric=ref(false),examining=ref(false)
+const canInspect=computed(()=>!cutoff.value && status.value.available && status.value.v2===true &&
+  status.value.contracts===true && technical.value && permits(status.value,'lineage'))
+const allowDrafts=computed(()=>status.value.associationPlans===true && ['draft','sql_generate','sql_validate'].every(k=>permits(status.value,k)))
+watch(canInspect,allowed=>{if(!allowed)examining.value=false})
 watch(canCheck, allowed=>{if(!allowed)checkingMetric.value=false})
 const question=ref(props.initialQuery?.slice(0,500)||''), selected=ref(props.itemId || ''), intent=ref('auto')
 const period=ref(props.initialPeriod || today()), other=ref('')
@@ -238,9 +247,9 @@ const clock=(at:string)=>new Date(at).toLocaleTimeString('zh-CN',{hour:'2-digit'
 // Only the short-lived guidance index is used as history. Never cache raw question text on disk.
 const published = ref<string[]>([])
 const suggestionRefresh=ref(0)
-watch([period,()=>status.value.available,work,()=>status.value.v2,checkingMetric,cutoff,suggestionRefresh],async ([day,allowed,onTask,v2,onMetric],_,cancel)=>{
+watch([period,()=>status.value.available,work,()=>status.value.v2,checkingMetric,cutoff,suggestionRefresh,examining],async ([day,allowed,onTask,v2,onMetric],_,cancel)=>{
   published.value=[]
-  if(!allowed || onTask || onMetric || !day)return
+  if(!allowed || onTask || onMetric || examining.value || !day)return
   let expired=false
   cancel(()=>{expired=true})
   try {
@@ -622,6 +631,7 @@ fieldset>small{display:block;color:#586f92;margin:0 0 9px}
   .agent-workspace{grid-template-columns:1fr}.history-pane{display:none}
   .expanded .history-pane{display:flex;position:absolute;inset:0 auto 0 0;width:min(290px,93%);z-index:2;box-shadow:0 6px 25px #133b7226}
   nav button{font-size:13px;padding:7px 8px}
+  nav:has(button:nth-child(4)){display:grid;grid-template-columns:repeat(2,1fr);max-width:100%}
   .mobile{display:grid}.agent-head .dc-eyebrow,.mode{display:none}
 }
 @media(max-width:675px){

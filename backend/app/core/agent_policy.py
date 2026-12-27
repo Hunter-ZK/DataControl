@@ -35,6 +35,11 @@ def enabled():
     return os.getenv("DATACONTROL_AGENT_V2") == "1"
 
 
+def contracts_enabled():
+    return (enabled() and access_policy.scoped_pilot() and
+            os.getenv("DATACONTROL_METADATA_CONTRACTS") == "1")
+
+
 def profile_view(key, row=None):
     label, layout, example = DEFAULTS[key]
     focus = key

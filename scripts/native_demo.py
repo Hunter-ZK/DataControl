@@ -24,9 +24,10 @@ sys.path.insert(0, str(ROOT))
 HOST = "127.0.0.1"
 PORTS = (5173, 5174)
 ORIGIN = f"http://{HOST}:{PORTS[0]}"
-EDITION = "2026.12.27-agent1"
+EDITION = "2026.12.27-agent2"
 UPGRADES = {"2026.12.24-1": "20261224_0027", "2026.12.24-2": "20261224_0028",
-            "2026.12.25-3": "20261225_0029", "2026.12.25-4": "20261225_0030"}
+            "2026.12.25-3": "20261225_0029", "2026.12.25-4": "20261225_0030",
+            "2026.12.27-agent1": "20261227_0031"}
 ROLES = {5173: ("reader", "basic", "analyst", "external"),
          5174: ("author", "reviewer", "publisher", "manager", "successor", "supervisor", "policy_checker")}
 
@@ -146,11 +147,11 @@ def prepare(home, refresh=False):
                 enrich(db)
                 upgrade_accounts(db, hash_password(sample["password"]))
                 sample["initial"]["users"] += 2
-        elif previous["edition"] != "2026.12.25-4":
+        elif previous["edition"] not in {"2026.12.25-4", "2026.12.27-agent1"}:
             from backend.app.demo_detail import seed_lineage
             with SessionLocal.begin() as db:
                 seed_lineage(db)
-        if previous["edition"] != "2026.12.25-4":
+        if previous["edition"] not in {"2026.12.25-4", "2026.12.27-agent1"}:
             from backend.app.demo_metrics import extend_library, seed_metrics
             with SessionLocal() as db:
                 seed = extend_library if previous["edition"] == "2026.12.25-3" else seed_metrics
@@ -190,6 +191,8 @@ def prepare(home, refresh=False):
         # Only switch after both servers and the worker have actually started.
         if previous:
             print("原样本保留在", home / previous["name"], flush=True)
+    contracts = os.getenv("DC_DEMO_DISABLE_CONTRACTS") != "1" and os.getenv("DC_DEMO_DISABLE_AGENT") != "1"
+    os.environ["DATACONTROL_METADATA_CONTRACTS"] = "1" if contracts else "0"
     if fresh:
         # Only the built-in fixture IDs qualify. Never auto-classify user imports.
         from backend.app.demo_directory import ensure_policy_checker
@@ -198,10 +201,15 @@ def prepare(home, refresh=False):
         sample = read(folder / "sample.json")
         with SessionLocal.begin() as db:
             ids = list(_tables(db))
-            if ensure_policy_checker(db, hash_password(sample["password"])):
-                sample["initial"]["users"] += 1
-            if upgrade:
-                agent_policy.seed_demo(db, ids)
+            if not upgrade or previous["edition"] != "2026.12.27-agent1":
+                if ensure_policy_checker(db, hash_password(sample["password"])):
+                    sample["initial"]["users"] += 1
+                if upgrade:
+                    agent_policy.seed_demo(db, ids)
+            # No second pass over V1 grants. In particular, never restore revoked rights.
+            from backend.app.core import metadata_contracts
+            os.environ["DATACONTROL_AGENT_V2"] = "1"
+            metadata_contracts.seed_demo(db)
         save(folder / "sample.json", sample)
     # Terminal rollback switch. Keep the catalog online without falling through
     # to the old coarse-grained assistant when policy must be suspended.

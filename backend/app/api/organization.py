@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.api.assets import get_db
 from backend.app.api.auth import get_current_user
-from backend.app.core import access_policy, account_management, auth_sessions, scoped_permissions as policy
+from backend.app.core import access_policy, account_management, agent_policy, auth_sessions, scoped_permissions as policy
 from backend.app.core.security import hash_password
 from backend.app.db.application_models import AuditLog
 from backend.app.db.models import Dataset, User
@@ -145,7 +145,7 @@ def context(actor: User = Depends(get_current_user), db: Session = Depends(get_d
             raise HTTPException(403, "No organization membership")
         guard(db, actor, member.tenant_id)
         rows = [db.get(Tenant, member.tenant_id)]
-    return result({"enabled": True, "platform": platform(actor),
+    return result({"enabled": True, "platform": platform(actor), "contracts": agent_policy.contracts_enabled(),
                    "tenants": [{"id": r.id, "name": r.name, "status": r.status} for r in rows],
                    "customPermissions": sorted(policy.CUSTOM_PERMISSIONS)})
 

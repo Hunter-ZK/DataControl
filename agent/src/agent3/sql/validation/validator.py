@@ -8,6 +8,7 @@ from agent3.contracts.authz import AuthzContext
 from agent3.metadata.provider import MetadataProvider
 from agent3.semantic.compiler import SemanticCompileError, _filter_sql
 from agent3.semantic.models import Additivity, MandatoryFilter
+from agent3.semantic.periods import distinct_key
 from agent3.semantic.registry import SemanticRegistry
 from agent3.sql.analysis.analyzer import SQLAnalysisError, SQLAnalyzer
 from agent3.sql.validation.scopes import guaranteed, validate_sources
@@ -225,13 +226,18 @@ class SQLValidator:
         # projection. A nested unrelated aggregate cannot satisfy it.
         projections = [node.this if isinstance(node, exp.Alias) else node
                        for node in tree.selects] if isinstance(tree, exp.Select) else []
-        matched_agg = any(
-            isinstance(node, exp.AggFunc)
-            and node.key.casefold() == metric.aggregation.casefold()
-            and isinstance(node.this, exp.Column)
-            and node.this.name.casefold() == metric.measure.casefold()
-            for node in projections
-        )
+        def matching_aggregate(node: exp.Expression) -> bool:
+            if metric.aggregation.casefold() == "count_distinct":
+                key = distinct_key(metric)
+                if (not key or not isinstance(node, exp.Count) or node.expressions
+                        or not isinstance(node.this, exp.Distinct) or len(node.this.expressions) != 1):
+                    return False
+                column = node.this.expressions[0]
+                return isinstance(column, exp.Column) and column.name.casefold() == key.casefold()
+            return (isinstance(node, exp.AggFunc) and node.key.casefold() == metric.aggregation.casefold()
+                    and isinstance(node.this, exp.Column) and node.this.name.casefold() == metric.measure.casefold())
+
+        matched_agg = any(matching_aggregate(node) for node in projections)
         if not matched_agg:
             issues.append(
                 ValidationIssue(

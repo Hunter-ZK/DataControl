@@ -48,6 +48,8 @@ def status(request: Request, actor: User = Depends(get_current_user), db: Sessio
                 work = False
         return ok({"available": bool(departments), "v2": True, "model": False, "work": work,
                    "capabilities": sorted(capabilities),
+                   "associationPlans": agent_policy.contracts_enabled() and getattr(departments, "can_plan", False),
+                   "contracts": agent_policy.contracts_enabled() and "lineage" in getattr(departments, "tools", ()),
                    "profiles": agent_policy.profiles(db, member.tenant_id) if departments else [],
                    "tools": [v for k, v in guidance.TOOLS.items()
                              if agent_evidence.OPERATIONS.get(k, "guidance") in getattr(departments, "tools", ())]})
@@ -66,7 +68,8 @@ def recent(actor: User = Depends(get_current_user), db: Session = Depends(get_db
     tenant, scope = guidance.scope(db, actor)
     # Replays always re-resolve. The index contains no asset identifiers or labels.
     rows = db.scalars(select(GuidanceRun).where(GuidanceRun.tenant_id == tenant,
-                      GuidanceRun.user_id == actor.id, GuidanceRun.expires_at > auth_sessions.now())
+                      GuidanceRun.user_id == actor.id, GuidanceRun.intent.in_(guidance.TOOLS),
+                      GuidanceRun.expires_at > auth_sessions.now())
                       .order_by(GuidanceRun.created_at.desc(), GuidanceRun.id).limit(20))
     if agent_policy.enabled():
         revisions = {"guidance": scope.revision}
@@ -98,7 +101,7 @@ def decide(key: str, body: guidance.Decision, actor: User = Depends(get_current_
 @router.delete("/{key}")
 def forget(key: str, actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
     tenant, _ = guidance.scope(db, actor)
-    deleted = db.execute(delete(GuidanceRun).where(GuidanceRun.id == key, GuidanceRun.tenant_id == tenant,
+    deleted = db.execute(delete(GuidanceRun).where(GuidanceRun.id == key, GuidanceRun.tenant_id == tenant, GuidanceRun.intent.in_(guidance.TOOLS),
                                                     GuidanceRun.user_id == actor.id))
     if deleted.rowcount != 1:
         raise HTTPException(404, "记录不可见")

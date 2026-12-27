@@ -13,6 +13,7 @@ from agent3.semantic.models import (
     MetricKind,
     QueryIR,
 )
+from agent3.semantic.periods import distinct_key
 from agent3.semantic.registry import SemanticRegistry
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -36,6 +37,15 @@ def _ident(value: str) -> str:
     if not _IDENTIFIER.fullmatch(value):
         raise SemanticCompileError(f"invalid identifier: {value}")
     return value
+
+
+def _aggregate(metric: MetricDefinition) -> str:
+    if metric.aggregation.casefold() == "count_distinct":
+        key = distinct_key(metric)
+        if not key:
+            raise SemanticCompileError("distinct count requires a registered non-time key in the grain")
+        return f"COUNT(DISTINCT {_ident(key)})"
+    return f"{_ident(metric.aggregation.upper())}({_ident(metric.measure)})"
 
 
 def _table(value: str) -> str:
@@ -104,8 +114,12 @@ def _previous_month_literal(value: str, offset: int) -> str:
         )
     year = int(match.group(1))
     month = int(match.group(2))
+    if not 1 <= month <= 12 or year < 1:
+        raise SemanticCompileError("invalid calendar month")
     absolute = year * 12 + (month - 1) + offset
     target_year, target_month_zero = divmod(absolute, 12)
+    if not 1 <= target_year <= 9999:
+        raise SemanticCompileError("comparison outside supported calendar")
     return f"{target_year:04d}-{target_month_zero + 1:02d}"
 
 
@@ -189,7 +203,7 @@ class SemanticCompiler:
         output_alias = _ident(alias or metric.id)
         if metric.kind is MetricKind.BASE:
             return (
-                f"{metric.aggregation.upper()}({_ident(metric.measure)}) AS {output_alias}",
+                f"{_aggregate(metric)} AS {output_alias}",
                 metric.mandatory_filters,
             )
 
@@ -197,8 +211,8 @@ class SemanticCompiler:
             numerator, denominator = self.dependencies(authz, metric)
             if numerator.source_entity != metric.source_entity or denominator.source_entity != metric.source_entity:
                 raise SemanticCompileError("ratio metric dependencies must share the governed source entity")
-            numerator_expr = f"{numerator.aggregation.upper()}({_ident(numerator.measure)})"
-            denominator_expr = f"{denominator.aggregation.upper()}({_ident(denominator.measure)})"
+            numerator_expr = _aggregate(numerator)
+            denominator_expr = _aggregate(denominator)
             expression = (
                 f"CASE WHEN {denominator_expr} = 0 THEN NULL "
                 f"ELSE {numerator_expr} / {denominator_expr} END AS {output_alias}"

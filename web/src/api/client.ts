@@ -741,7 +741,7 @@ export const businessTaskApi = {
     post<BusinessTask>('/agent/tasks/' + encodeURIComponent(id) + '/decisions', {version, kind, note, artifactId}),
 }
 
-export interface OrganizationContext {enabled:boolean;platform:boolean;tenants:{id:string;name:string;status:string}[];customPermissions?:string[]}
+export interface OrganizationContext {enabled:boolean;contracts?:boolean;platform:boolean;tenants:{id:string;name:string;status:string}[];customPermissions?:string[]}
 export interface OrganizationAudit {id:number;actorId:number;action:string;objectId:string;createdAt:string}
 export interface OrganizationDetail {
   id:string;name:string;
