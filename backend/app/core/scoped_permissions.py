@@ -131,3 +131,15 @@ def trial_departments(tenant, granted, feature):
     ):
         return set()
     return set(granted).intersection(dept for unit, dept in config if unit == tenant)
+
+
+def agent_sources(db, user_id, tenant_id, department_id):
+    """Effective sources, keeping the binding, role and department on the same row."""
+    stmt = _grant_rows(user_id).with_only_columns(RoleBinding.id, RoleBinding.role_code,
+                                                   RolePermission.permission).where(
+        Membership.must_change_password.is_(False), RoleBinding.tenant_id == tenant_id,
+        RoleBinding.department_id == department_id,
+        RolePermission.permission.in_(("asset:read", "agent:use")),
+    ).order_by(RoleBinding.id, RolePermission.permission)
+    return [{"bindingId": key, "role": role, "permission": permission}
+            for key, role, permission in db.execute(stmt)]

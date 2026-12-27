@@ -47,3 +47,18 @@ class TableMetadata:
     @property
     def column_names(self) -> frozenset[str]:
         return frozenset(column.name.casefold() for column in self.columns)
+
+
+@dataclass(frozen=True, slots=True)
+class WordEvidence:
+    asset_id: str
+    root: str
+    cn_name: str
+    en_full: str
+    synonyms: tuple[str, ...]
+    version: str
+
+    @property
+    def terms(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(t.strip().casefold() for t in
+                     (self.root, self.cn_name, self.en_full, *self.synonyms) if t.strip()))

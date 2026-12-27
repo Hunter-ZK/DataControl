@@ -5,7 +5,7 @@ import os
 import httpx
 
 from agent3.metadata.service_auth import portal_headers
-from agent3.contracts.authz import AuthzContext
+from agent3.contracts.authz import AuthzContext, require_standard_context
 
 
 class DelegationDenied(PermissionError):
@@ -36,6 +36,12 @@ async def inspect_run(token, *, action="check", body=None):
         if (not isinstance(identity, dict) or not str(identity.get("principal", "")).startswith("user:")
                 or not identity.get("runId") or identity.get("purpose") not in {"one_shot", "conversation", "business"}):
             raise DelegationDenied("Invalid run identity")
+        # Reject scoped identities before reducing the host response to a
+        # general-purpose MCP reader. Never strip a scope and reuse the token.
+        try:
+            require_standard_context(AuthzContext(identity["principal"], attributes=identity))
+        except PermissionError:
+            raise DelegationDenied("Invalid run identity") from None
         return identity
     except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
         raise DelegationDenied("Run capability denied") from exc

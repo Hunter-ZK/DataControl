@@ -68,7 +68,12 @@ function normalizeConversation(value: unknown): AgentConversation | null {
   }
 }
 
-export function useAgentConversations() {
+export function useAgentConversations(serverOnly:()=>boolean=()=>false) {
+  const serverKey=()=>scopedKey('datacontrol_agent_current_server_id')
+  function rememberedServerId(){
+    const key=serverKey()
+    return key?localStorage.getItem(key):null
+  }
   const conversations = ref<AgentConversation[]>([])
   const activeConversationId = ref<string | null>(null)
   const searchQuery = ref('')
@@ -115,6 +120,13 @@ export function useAgentConversations() {
         messages: conversation.messages.slice(-MAX_MESSAGES_PER_CONVERSATION),
       }))
     conversations.value = snapshot
+    if(serverOnly()){
+      const key=serverKey()
+      const id=activeConversation.value?.serverId
+      if(key && id)localStorage.setItem(key,id)
+      else if(key)localStorage.removeItem(key)
+      return
+    }
     const historyKey = scopedKey(STORAGE_KEY)
     const activeKey = scopedKey(ACTIVE_KEY)
     if (!historyKey || !activeKey) return
@@ -126,6 +138,7 @@ export function useAgentConversations() {
   function load() {
     conversations.value = []
     activeConversationId.value = null
+    if(serverOnly())return
     const historyKey = scopedKey(STORAGE_KEY)
     if (!historyKey) return
     try {
@@ -265,6 +278,11 @@ export function useAgentConversations() {
 
   function mergeServer(remote: AgentConversation[]) {
     // Keep existing local IDs for active view state; server owns published turns.
+    if(serverOnly()){
+      const visible=new Set(remote.map(item=>item.id))
+      conversations.value=conversations.value.filter(item=>item.serverId && visible.has(item.serverId))
+      if(!activeConversation.value)activeConversationId.value=null
+    }
     for (const incoming of remote) {
       const existing = conversations.value.find((item) => item.serverId === incoming.id || item.id === incoming.id)
       if (existing) Object.assign(existing, incoming, {
@@ -277,6 +295,7 @@ export function useAgentConversations() {
 
   return {
     conversations,
+    rememberedServerId,
     activeConversationId,
     activeConversation,
     searchQuery,

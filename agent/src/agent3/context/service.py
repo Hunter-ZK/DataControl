@@ -9,10 +9,10 @@ from dataclasses import asdict
 from typing import Any
 
 from agent3.context.builder import ContextBuilder
-from agent3.context.linker import link_field, select_columns
+from agent3.context.linker import link_field, select_columns, word_candidates
 from agent3.contracts.authz import AuthzContext
 from agent3.knowledge.injection import scan_retrieved_evidence
-from agent3.knowledge.verified_sql import InMemoryVerifiedSQLStore, reference_evidence
+from agent3.knowledge.verified_sql import InMemoryVerifiedSQLStore, reference_evidence, reference_summary
 from agent3.metadata.models import TableMetadata
 from agent3.metadata.provider import MetadataProvider
 from agent3.semantic.compiler import SemanticCompiler, SemanticCompileError
@@ -75,7 +75,7 @@ class ContextService:
             for score, metric in rows:
                 metric_candidates[metric.id] = {"id": metric.id, "name": text(metric.name),
                                                 "sourceEntity": metric.source_entity, "rankScore": score}
-            exact = [metric for score, metric in rows if score >= 10000]
+            exact = [metric for score, metric in rows if score >= 10000 and score == rows[0][0]]
             if len(exact) == 1:
                 selected[exact[0].id] = exact[0]
             else:
@@ -164,6 +164,7 @@ class ContextService:
                 for item in self.metadata.search_tables(authz, question, limit=5):
                     add_table(item.full_name, "candidate")
         except (RuntimeError, ValueError):
+            retrieval_state = "unavailable"
             warnings.append("metadata_retrieval_unavailable")
         if not tables and (task_type != "discovery" or table_names or dimensions or selected or not candidates):
             gap("NO_TABLE_EVIDENCE", "", "未定位可回查的表结构；不能据此生成字段或关联。")
@@ -216,6 +217,15 @@ class ContextService:
             except (RuntimeError, ValueError):
                 gap("SEMANTIC_PREFLIGHT_UNAVAILABLE", "", "语义预检无法完成。")
 
+        words = ()
+        word_lookup = getattr(self.metadata, "word_evidence", None)
+        if word_lookup and (not candidates or len(links) != len(dimensions)
+                            or any(len(t.columns) > 24 for t in tables.values())):
+            try:
+                words = word_candidates(" ".join((question, *dimensions)), word_lookup(authz))
+            except (RuntimeError, ValueError):
+                warnings.append("vocabulary_unavailable")
+
         table_payload = []
         for name, table in tables.items():
             required[name].update(key.casefold() for key in table.partition_fields)
@@ -223,7 +233,7 @@ class ContextService:
                 warnings.append("partition_metadata_unknown")
             if table.partition_filter_required and (not table.partition_metadata_known or not table.partition_fields):
                 gap("PARTITION_METADATA_UNKNOWN", name, "要求分区过滤但缺少完整分区定义。")
-            fields = select_columns(table, question, required[name])
+            fields = select_columns(table, question, required[name], words=words)
             if not required[name].issubset({x.name.casefold() for x in fields}):
                 gap("FIELD_BUDGET_OR_MISSING", name, "必要字段缺失或超过上下文预算，请核验。")
             table_payload.append({"assetId": table.asset_id, "tableName": name,
@@ -271,6 +281,7 @@ class ContextService:
         definitions = [metric_definition(metric) for metric in metrics]
         dependency_definitions = [metric_definition(metric) for metric in dependencies.values()]
         business_rules = []
+        candidate_rules = []
         rule_state = "not_supported"
         rule_lookup = getattr(self.metadata, "get_business_rules", None)
         if rule_lookup:
@@ -321,7 +332,10 @@ class ContextService:
                     incomplete = len(content) > 2400 or len(scope) > 600 or bool(rule.get("missingLinkedAssets"))
                     if incomplete and basis == "asset_link":
                         gap("BUSINESS_RULE_INCOMPLETE", code, "关联规则内容超限或存在失效资产，需要人工核验。")
-                    business_rules.append({
+                    if rule.get("conflictsWithApprovedDefinition") is True:
+                        gap("RULE_CONFLICT", code, "候选规则与当前已批准口径冲突，请核对适用范围。")
+                    destination = candidate_rules if basis == "lexical_candidate" else business_rules
+                    destination.append({
                         "ruleCode": code, "version": rule.get("version"),
                         "name": text(str(rule.get("name") or ""), limit=200),
                         "ruleType": rule.get("ruleType"), "content": content[:2400],
@@ -329,7 +343,9 @@ class ContextService:
                         "publishedAt": rule.get("publishedAt"), "links": rule.get("links", []),
                         "matchedAssets": rule.get("matchedAssets", []), "matchBasis": basis,
                         "truncatedOrIncomplete": incomplete, "authority": "published_rule_evidence",
-                        "applicabilityConfirmed": False,
+                        "applicabilityConfirmed": bool(basis == "asset_link" and not incomplete
+                            and rule.get("version") and rule.get("applicabilityConfirmed") is True
+                            and rule.get("conflictsWithApprovedDefinition") is not True),
                     })
             except (RuntimeError, ValueError, KeyError, TypeError):
                 rule_state = "unavailable"
@@ -337,32 +353,36 @@ class ContextService:
                 if task_type in {"metric_query", "sql_analysis"}:
                     gap("BUSINESS_RULE_RETRIEVAL_UNAVAILABLE", "", "业务规则服务不可用，无法确认规则证据。")
 
+        confirmed = {table.full_name for table in tables.values()
+                     if roles[table.full_name].intersection({"requested", "metric_source"})}
         examples = []
+        example_candidates = []
         example_state = "demo_only"
         example_lookup = getattr(self.metadata, "get_sql_examples", None)
         if example_lookup:
-            example_state = "scope_required"
-            confirmed = {table.full_name for table in tables.values()
-                         if roles[table.full_name].intersection({"requested", "metric_source"})}
-            if confirmed:
-                try:
-                    rows = example_lookup(authz, question, table_names=tuple(sorted(confirmed)),
-                                          metric_codes=tuple(sorted(governed)), limit=3)
-                    example_state = "available"
-                    for row in rows[:3]:
-                        item = reference_evidence(row, sql_limit=2400)
-                        if item is None:
-                            warnings.append("untrusted_sql_example_excluded")
-                            continue
-                        if not item["tables"] or not set(item["tables"]).issubset(confirmed):
-                            continue
-                        examples.append(item)
-                except (RuntimeError, ValueError, KeyError, TypeError):
-                    example_state = "unavailable"
-                    warnings.append("sql_example_retrieval_unavailable")
+            try:
+                rows = example_lookup(authz, question, table_names=tuple(sorted(confirmed)),
+                                      metric_codes=tuple(sorted(governed)), limit=3)
+                example_state = "available" if confirmed else "scope_required"
+                for row in rows[:3]:
+                    item = reference_evidence(row, sql_limit=2400)
+                    if item is None:
+                        warnings.append("untrusted_sql_example_excluded")
+                        continue
+                    if (not confirmed or not item["tables"] or not set(item["tables"]).issubset(confirmed)
+                            or not set(item["metrics"]).issubset(governed) or item["truncated"] or gaps):
+                        summary = reference_summary(row)
+                        if summary:
+                            example_candidates.append(summary)
+                        continue
+                    examples.append(item)
+            except (RuntimeError, ValueError, KeyError, TypeError):
+                example_state = "unavailable"
+                warnings.append("sql_example_retrieval_unavailable")
         else:
             for example in self.verified_sql.search(authz, question, limit=3):
-                if not set(example.tables).intersection(tables):
+                if (gaps or not example.tables or not set(example.tables).issubset(confirmed)
+                        or not set(example.metrics).issubset(governed) or len(example.sql_text) > 1200):
                     continue
                 if scan_retrieved_evidence(example.question + "\n" + example.sql_text):
                     warnings.append("instruction_like_example_excluded")
@@ -380,6 +400,20 @@ class ContextService:
             "metricDependencies": dependency_definitions, "metricDependencyLinks": dependency_links,
             "metricCandidates": list(metric_candidates.values())[:10], "dimensionLinks": links,
             "lineage": lineage, "businessRules": business_rules, "businessRuleState": rule_state,
+            "candidateRules": candidate_rules[:3],
+            "wordCandidates": [{"assetId": w.asset_id, "root": w.root, "cnName": w.cn_name,
+                                "enFull": w.en_full, "synonyms": list(w.synonyms[:8]),
+                                "version": w.version, "authority": "candidate_only"} for w in words],
+            "evidence": {
+                "confirmed": {"tables": sorted(confirmed), "metricIds": sorted(governed),
+                    "ruleCodes": [r["ruleCode"] for r in business_rules if r["applicabilityConfirmed"]]},
+                "candidates": {"assetIds": [c["assetId"] for c in candidates],
+                    "ruleCodes": [r["ruleCode"] for r in candidate_rules[:3]],
+                    "wordIds": [w.asset_id for w in words]},
+                "missing": [g["message"] for g in gaps], "blockers": [g["code"] for g in gaps],
+                "partial": bool(gaps and (confirmed or governed)),
+            },
+            "exampleCandidates": example_candidates,
             "examples": examples, "sqlExampleState": example_state, "blockingGaps": gaps, "warnings": warnings,
             "semanticPreflight": preflight,
             "time": {"requestedValues": list(time_values), "comparison": comparison_kind.value,

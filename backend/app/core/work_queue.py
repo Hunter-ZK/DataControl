@@ -15,9 +15,9 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import and_, false, func, or_, select, update
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, load_only
 
-from backend.app.core import access_policy, auth_sessions, scoped_permissions as policy, work_analysis
+from backend.app.core import agent_policy, agent_evidence, access_policy, auth_sessions, scoped_permissions as policy, work_analysis
 from backend.app.db.application_models import AuditLog, KnowledgeEpoch
 from backend.app.db.models import Column, Dataset, User
 from backend.app.db.organization_models import AssetScope, RoleBinding, ScopedKnowledgeRule, Tenant
@@ -96,12 +96,41 @@ def _identity(db, uid, *, tenant=None, lock=False, actor=None):
     departments = policy.trial_departments(tid, departments, "WORK")
     if not departments:
         raise HTTPException(403, "同一部门内需要资产读取及智能指引权限。")
+    if agent_policy.enabled():
+        departments = {d for d in departments if {"technical", "task"} <= set(
+            agent_policy.access(db, uid, tid, d)["tools"])}
+        if not departments:
+            raise HTTPException(403, "当前未获后台任务授权。")
     return tid, departments
+
+
+def _permitted(db, uid, identity, kind):
+    if not agent_policy.enabled():
+        return True
+    keys = set()
+    for dept in identity[1]:
+        grant = agent_policy.access(db, uid, identity[0], dept)
+        if _needs(kind) <= set(grant["tools"]):
+            keys.update(k for k, fields in grant["fields"].items() if fields)
+    return Work.dataset_id.in_(keys)
+
+
+def _needs(kind):
+    return {"task", "technical", "sql_validate"} | ({"draft", "sql_generate"} if kind == "extraction" else set())
+
+
+def _visible(db, uid, identity):
+    if not agent_policy.enabled():
+        return True
+    return or_(*(and_(Work.kind == k, _permitted(db, uid, identity, k)) for k in ("extraction", "sql_diff")))
 
 
 def _asset(db, uid, identity, dataset_id, dept=None):
     tid, departments = identity
     data = db.execute(select(Dataset, AssetScope.department_id)
+                      .options(load_only(Dataset.asset_id, Dataset.biz_name, Dataset.table_name, Dataset.grain,
+                                         Dataset.workspace_code, Dataset.biz_definition, Dataset.stat_caliber,
+                                         Dataset.usage_notes, raiseload=True))
                       .join(AssetScope, AssetScope.dataset_id == Dataset.asset_id)
                       .where(Dataset.asset_id == dataset_id, Dataset.owner_tenant_id == tid,
                              AssetScope.tenant_id == tid, AssetScope.department_id.in_(departments),
@@ -113,17 +142,31 @@ def _asset(db, uid, identity, dataset_id, dept=None):
 
 
 def _source(db, uid, identity, dataset_id, dept, plan, cache=None):
-    key = (uid, identity[0], dataset_id, dept, plan.get("itemId"), plan.get("period"))
+    key = (uid, identity[0], dataset_id, dept, plan.get("itemId"), plan.get("period"),
+           plan.get("kind"), plan.get("authorization"))
     if cache is not None and key in cache:
         return cache[key]
     tid = identity[0]
     dataset, department = _asset(db, uid, identity, dataset_id, dept)
-    columns = db.scalars(select(Column).where(Column.dataset_id == dataset_id)
+    stmt = select(Column).where(Column.dataset_id == dataset_id)
+    permit_rules = True
+    if agent_policy.enabled():
+        grant = agent_policy.access(db, uid, tid, department)
+        fields = grant["fields"].get(dataset_id)
+        if not fields or not _needs(plan["kind"]) <= set(grant["tools"]):
+            raise HTTPException(404, NOT_FOUND)
+        if plan.get("authorization", grant["revision"]) != grant["revision"]:
+            raise HTTPException(409, CHANGED)
+        stmt = stmt.where(Column.asset_id.in_(fields))
+        # Table-level rule text is indivisible. Withhold it if the dictionary is partial.
+        permit_rules = not db.scalar(select(Column.asset_id).where(
+            Column.dataset_id == dataset_id, Column.asset_id.not_in(fields)).limit(1))
+    columns = db.scalars(stmt
                          .order_by(Column.ordinal_no, Column.asset_id).limit(4097)
                          .execution_options(populate_existing=True)).all()
     rules = db.scalars(select(ScopedKnowledgeRule).where(
         ScopedKnowledgeRule.tenant_id == tid, ScopedKnowledgeRule.department_id == department,
-        ScopedKnowledgeRule.dataset_id == dataset_id, ScopedKnowledgeRule.status == "PUBLISHED")
+        permit_rules, ScopedKnowledgeRule.dataset_id == dataset_id, ScopedKnowledgeRule.status == "PUBLISHED")
         .order_by(ScopedKnowledgeRule.code, ScopedKnowledgeRule.id).limit(101)
         .execution_options(populate_existing=True)).all()
     if len(columns) > 4096 or len(rules) > 100:
@@ -155,6 +198,8 @@ def _source(db, uid, identity, dataset_id, dept, plan, cache=None):
         # asOf is the lookup clock. Only material changes to the selected period,
         # version, citation or implementation contract invalidate this draft.
         source["report"] = {k: v for k, v in report.items() if k not in {"asOf", "matchReason"}}
+    if agent_policy.enabled():
+        agent_evidence.clean(source)
     if cache is not None:
         cache[key] = source
     return source
@@ -162,8 +207,10 @@ def _source(db, uid, identity, dataset_id, dept, plan, cache=None):
 
 def _snapshot(db, row, identity, cache=None):
     try:
-        source = _source(db, row.user_id, identity, row.dataset_id, row.department_id,
-                         json.loads(row.plan), cache)
+        plan = json.loads(row.plan)
+        if agent_policy.enabled() and not plan.get("authorization"):
+            return None
+        source = _source(db, row.user_id, identity, row.dataset_id, row.department_id, plan, cache)
         return source if row.source_hash == _digest(source) else None
     except HTTPException as exc:
         if exc.status_code in (403, 404, 409, 410, 422):
@@ -175,7 +222,7 @@ def _emit(db, row, message, decision=None):
     db.add(WorkEvent(task_id=row.id, seq=row.version, status=row.status, message=message,
                      at=row.updated_at, request_key=decision["requestKey"] if decision else None,
                      request_hash=_digest(decision) if decision else None,
-                     note=decision.get("note") if decision else None))
+                     note=decision.get("note") if decision and not agent_policy.enabled() else None))
     db.add(AuditLog(user_id=row.user_id, action="WORK_" + row.status.upper(),
                     target_type="SCOPED_WORK", target_id=row.id, detail=_json({
                         "seq": row.version, "revision": row.revision, "attempt": row.attempt,
@@ -243,7 +290,8 @@ def _validated(plan, source):
 
 def _owned(db, user, identity, task_id):
     row = db.scalar(select(Work).where(Work.id == task_id, Work.user_id == user.id,
-                                      Work.tenant_id == identity[0], Work.department_id.in_(identity[1]))
+                                      Work.tenant_id == identity[0], Work.department_id.in_(identity[1]),
+                                      _visible(db, user.id, identity))
                     .execution_options(populate_existing=True))
     if not row:
         raise HTTPException(404, NOT_FOUND)
@@ -251,11 +299,16 @@ def _owned(db, user, identity, task_id):
     return row
 
 
-def _artifact(db, row):
+def _artifact(db, row, source):
     record = db.get(WorkArtifact, (row.id, row.revision), populate_existing=True)
     if record and record.source_hash == row.source_hash:
         value = json.loads(record.payload)
         if _digest(value) == record.content_hash and value.get("sqlExecuted") is False:
+            if agent_policy.enabled():
+                try:
+                    work_analysis.verify_delivery(json.loads(row.plan), source, value)
+                except work_analysis.PlanError:
+                    raise HTTPException(409, "当前草案无法核验，请重新生成。") from None
             return value
     raise HTTPException(409, "当前草案无法核验，请重新生成。")
 
@@ -270,6 +323,8 @@ def _view(db, row, identity, *, detail=True, after=0, cache=None):
             "canCancel": row.status in ACTIVE or row.status == "stale",
             "version": row.version, "revision": row.revision, "attempt": row.attempt,
             "updatedAt": row.updated_at.isoformat() + "Z"}
+    if agent_policy.enabled() and not stale:
+        agent_evidence.clean(row.question)
     if detail:
         events = db.scalars(select(WorkEvent).where(WorkEvent.task_id == row.id, WorkEvent.seq > after,
                                                    WorkEvent.seq <= row.version).order_by(WorkEvent.seq))
@@ -279,7 +334,7 @@ def _view(db, row, identity, *, detail=True, after=0, cache=None):
                     error=None if status == "cancelled" else CHANGED if stale else row.error,
                     events=[{"seq": e.seq, "status": e.status, "message": e.message,
                              "at": e.at.isoformat() + "Z"} for e in events],
-                    result=_artifact(db, row) if status in {"awaiting_review", "completed"} else None)
+                    result=_artifact(db, row, source) if status in {"awaiting_review", "completed"} else None)
         if data["result"] and row.kind == "extraction":
             data["result"].update(reviewScope="fields_only", reviewChecklist=work_analysis.review_scope(source))
     return data
@@ -290,7 +345,7 @@ def list_tasks(db, user, limit=30, offset=0):
     identity = _identity(db, user.id, lock=True, actor=user)
     rows = db.scalars(select(Work).join(AssetScope, AssetScope.dataset_id == Work.dataset_id)
                       .join(Dataset, Dataset.asset_id == Work.dataset_id)
-                      .where(Work.user_id == user.id, Work.tenant_id == identity[0],
+                      .where(_visible(db, user.id, identity), Work.user_id == user.id, Work.tenant_id == identity[0],
                              Work.department_id.in_(identity[1]), AssetScope.tenant_id == Work.tenant_id,
                              AssetScope.department_id == Work.department_id, Dataset.status == "ONLINE",
                              Dataset.owner_tenant_id == Work.tenant_id)
@@ -309,6 +364,10 @@ def submit(db, user, body):
     _serialize_writers(db)
     identity = _identity(db, user.id, lock=True, actor=user)
     existing = db.scalar(select(Work).where(Work.user_id == user.id, Work.request_key == body["requestKey"]))
+    if agent_policy.enabled():
+        agent_evidence.clean(body)
+        from backend.app.core.guidance import _validate_question
+        _validate_question(body["question"].replace("SQL", "").replace("sql", ""))
     fingerprint = _digest(body)
     if existing:
         row = _owned(db, user, identity, existing.id)
@@ -319,13 +378,18 @@ def submit(db, user, body):
         plan = {key: body[key] for key in ("kind", "fields", "sqlBefore", "sqlAfter", "itemId", "period")
                 if key in body}
         source = _source(db, user.id, identity, body["datasetId"], None, plan)
+        if agent_policy.enabled():
+            plan["authorization"] = agent_policy.access(db, user.id, identity[0], source["department"])["revision"]
         _validated(plan, source)
         needs_input = plan["kind"] == "extraction" and not plan["fields"]
         stamp = _now(db)
+        title = body["question"]
+        if agent_policy.enabled():
+            title = ("字段定位" if body["kind"] == "extraction" else "结构差异核对") + " · " + source["name"]
         row = Work(id=str(uuid4()), user_id=user.id, tenant_id=identity[0],
                    department_id=source["department"], dataset_id=body["datasetId"],
                    request_key=body["requestKey"], request_hash=fingerprint,
-                   question=body["question"], kind=body["kind"], plan=_json(plan), source_hash=_digest(source),
+                   question=title[:500], kind=body["kind"], plan=_json(plan), source_hash=_digest(source),
                    status="awaiting_input" if needs_input else "queued", version=1, revision=1, attempt=0,
                    created_at=stamp, updated_at=stamp, available_at=stamp)
         db.add(row)
@@ -355,13 +419,15 @@ def decide(db, user, task_id, body):
         return value
     if row.version != body["version"]:
         raise HTTPException(409, "任务已变化，请刷新后再操作。")
+    if agent_policy.enabled():
+        agent_evidence.clean(body)
     action = body["action"]
     current = _snapshot(db, row, identity)
     stale = row.status == "stale" or current is None
     if action == "cancel" and (row.status in ACTIVE or row.status == "stale"):
         _move(db, row, "cancelled", "本人取消了任务。", decision=body, error=CHANGED if stale else None)
     elif action == "approve" and row.status == "awaiting_review" and not stale:
-        _artifact(db, row)
+        _artifact(db, row, current)
         message = "字段定位已复核" if row.kind == "extraction" else "SQL 结构差异已复核"
         _move(db, row, "completed", message + "，未发布或执行。", decision=body)
     elif (row.status != "cancelled" and
@@ -380,6 +446,8 @@ def decide(db, user, task_id, body):
                 raise HTTPException(422, "请提交新的字段清单或两段完整 SQL。")
         if row.kind == "extraction" and not plan["fields"]:
             raise HTTPException(422, "请先补充字段。")
+        if agent_policy.enabled():
+            plan["authorization"] = agent_policy.access(db, user.id, identity[0], row.department_id)["revision"]
         evidence = _source(db, user.id, identity, row.dataset_id, row.department_id, plan)
         _validated(plan, evidence)
         _move(db, row, "queued", "已按当前依据重新排队。", decision=body,
@@ -468,6 +536,8 @@ def finish(db, lease, result):
             or not result.get("evidence") or not result.get("summary")
             or len(_json(result).encode("utf-8")) > 256_000):
         raise work_analysis.PlanError("无法核验草案或结果超过限制。")
+    if agent_policy.enabled():
+        work_analysis.verify_delivery(lease.plan, lease.source, result)
     _move(db, row, "awaiting_review", "草案已生成，等待本人复核。", live=True)
     db.add(WorkArtifact(task_id=row.id, revision=row.revision, source_hash=row.source_hash,
                         payload=_json(result), content_hash=_digest(result), at=row.updated_at))

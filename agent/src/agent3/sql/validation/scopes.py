@@ -89,6 +89,7 @@ def validate_sources(
     authz: AuthzContext,
     tree: exp.Expression,
     dialect: str,
+    *, reference_ids: set[str] | None = None,
 ) -> list[ValidationIssue]:
     issues: list[ValidationIssue] = []
     parser = _dialect(dialect)
@@ -142,6 +143,10 @@ def validate_sources(
                     "先调用 search_tables/get_schema 选择已授权表。", {"table": name},
                 ))
                 continue
+            if reference_ids is not None:
+                if not table.asset_id or name.casefold() != table.full_name.casefold():
+                    return [ValidationIssue("SCOPE_NOT_VERIFIED", Severity.ERROR, "来源需通过完整技术名称确认。")]
+                reference_ids.add(table.asset_id)
             tables[name.casefold()] = table
             if scopes and not table.columns:
                 issues.append(ValidationIssue(
@@ -201,6 +206,22 @@ def validate_sources(
                     "请改为列出明确的来源表与字段。", action=IssueAction.HUMAN_REVIEW,
                 ))
             else:
+                if reference_ids is not None:
+                    # No inferred sources or unresolved nested references at delivery.
+                    for column in scope.find_all(exp.Column):
+                        source = scope.sources.get(column.table)
+                        if isinstance(source, exp.Table):
+                            field = tables[_table_name(source).casefold()].column(column.name)
+                            if field is not None and field.asset_id:
+                                reference_ids.add(field.asset_id)
+                                continue
+                        elif isinstance(source, Scope) and column.name in source.expression.named_selects:
+                            continue
+                        elif (not column.table and column.name in block.named_selects
+                              and column.find_ancestor(exp.Order) is block.args.get("order")
+                              and block.args.get("order") is not None):
+                            continue
+                        issues.append(ValidationIssue("SCOPE_NOT_VERIFIED", Severity.ERROR, "引用无法确认。"))
                 issues.extend(_partition_issues(scope, tables, number))
 
     except (SqlglotError, KeyError, TypeError, ValueError, RecursionError) as exc:

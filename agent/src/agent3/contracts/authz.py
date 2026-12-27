@@ -31,3 +31,16 @@ class AuthzContext:
     @classmethod
     def system(cls, *, purpose: str = "evaluation") -> "AuthzContext":
         return cls(principal="system", roles=("system",), purpose=purpose)
+
+
+def require_standard_context(authz: AuthzContext) -> None:
+    """The legacy service channel is never an organization delegation."""
+    if (not isinstance(authz, AuthzContext)
+            or any(role.casefold() in {"scoped", "organization", "scoped_metadata_reader"} for role in authz.roles)
+            or any(key in authz.attributes for key in (
+                "tenantId", "organizationId", "orgId", "unitId", "departmentId",
+                "authorizationVersion", "delegationId", "scopeVersion"))
+            or str(authz.attributes.get("mode", "")).casefold() == "scoped"
+            or any(scope.dim.casefold() in {"tenant", "organization", "department", "unit"}
+                   for scope in authz.data_scopes)):
+        raise PermissionError("Organization metadata requires a separate delegation")

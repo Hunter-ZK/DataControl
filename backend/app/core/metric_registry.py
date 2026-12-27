@@ -96,7 +96,10 @@ def _reports(db, actor, day, departments, forms):
         func.lower(ReportItem.report_code).in_(codes))))
     if not registered:
         return registered, {}
-    stmt = report_service._authorized_versions(db, actor, day, auth_sessions.now(), departments, None).subquery()
+    stmt = report_service._authorized_versions(db, actor, day, auth_sessions.now(), departments, None)
+    if hasattr(departments, "fields"):
+        stmt = stmt.where(ReportVersion.column_id.in_(departments.fields))
+    stmt = stmt.subquery()
     rows = db.execute(select(ReportItem, ReportVersion)
                       .join(ReportVersion, ReportVersion.item_id == ReportItem.id)
                       .join(stmt, stmt.c.id == ReportVersion.id).where(func.lower(ReportItem.report_code).in_(codes)))
@@ -242,8 +245,10 @@ def draft(db, actor, member, department, spec, base):
     return identity, row
 
 
-def searchable_bindings(db, actor, tenant, allowed, day):
-    authorized = report_service._authorized_versions(db, actor, day, auth_sessions.now(), None)
+def searchable_bindings(db, actor, tenant, allowed, day, scope=None):
+    authorized = report_service._authorized_versions(db, actor, day, auth_sessions.now(), scope)
+    if scope is not None:
+        authorized = authorized.where(ReportVersion.column_id.in_(scope.fields))
     return (visible_bindings(tenant, allowed)
             .where(or_(Binding.report_version_id.in_(authorized.with_only_columns(ReportVersion.id)),
                        and_(Binding.report_version_id.is_(None),
@@ -264,11 +269,35 @@ def _matches(item, terms):
     return [key for key, value in fields.items() if any(term in value.lower() for term in terms)]
 
 
+def _eligible_versions(db, actor, tenant, scope, day):
+    # Filter the dependency closure before searching text, topics or counting.
+    active = _rows(tenant, tuple(scope), day).with_only_columns(Version.id)
+    visible = searchable_bindings(db, actor, tenant, tuple(scope), day, scope).where(
+        Binding.column_id.in_(scope.fields), Binding.dataset_id.in_(scope.technical)
+    ).with_only_columns(Binding.version_id, Binding.ordinal)
+    missing = select(Binding.version_id).where(
+        tuple_(Binding.version_id, Binding.ordinal).not_in(visible))
+    eligible = set(db.scalars(active.where(Version.id.in_(select(Binding.version_id)),
+                                          Version.id.not_in(missing))))
+    parents = list(db.execute(select(Edge.version_id, Edge.input_id).where(Edge.version_id.in_(eligible))))
+    while True:
+        blocked = {vid for vid, pid in parents if vid in eligible and pid not in eligible}
+        if not blocked:
+            return eligible
+        eligible -= blocked
+
+
 def project(db, actor, member, day: date, *, q="", topic="", kind="", offset=0, limit=30,
-            metric_id=None, dataset_id=None, report_id=None, system="", frequency="", behavior="", has_result=""):
+            metric_id=None, dataset_id=None, report_id=None, system="", frequency="", behavior="", has_result="", agent_scope=None):
     """Page visible identities first. Pull their fixed cells, references and dependencies in batches."""
     allowed = permissions.readable_departments(actor.id, member.tenant_id)
+    if agent_scope is not None:
+        allowed = tuple(agent_scope)
     source = _rows(member.tenant_id, allowed, day)
+    eligible = None
+    if agent_scope is not None:
+        eligible = _eligible_versions(db, actor, member.tenant_id, agent_scope, day)
+        source = source.where(Version.id.in_(eligible))
     if system:
         source = source.where(Version.system_code == system)
     if behavior:
@@ -289,7 +318,7 @@ def project(db, actor, member, day: date, *, q="", topic="", kind="", offset=0, 
         raise HTTPException(422, "一次最多组合 8 个关键词。")
     ordering = []
     if dataset_id or report_id or frequency or has_result or terms:
-        attached = searchable_bindings(db, actor, member.tenant_id, allowed, day)
+        attached = searchable_bindings(db, actor, member.tenant_id, allowed, day, agent_scope)
         if dataset_id:
             attached = attached.where(Binding.dataset_id == dataset_id)
         if report_id:
@@ -323,21 +352,25 @@ def project(db, actor, member, day: date, *, q="", topic="", kind="", offset=0, 
         rows = rows[:limit]
     else:
         total = offset + len(rows)
-    data = _hydrate(db, actor, member.tenant_id, rows, day)
+    data = _hydrate(db, actor, member.tenant_id, rows, day, eligible=eligible, scope=agent_scope)
     if terms:
         for item in data:
             item["matchReasons"] = _matches(item, terms)
     return dict(code="OK", data=data, topics=topics, total=total, nextOffset=offset+limit if offset+limit < total else None)
 
 
-def _hydrate(db, actor, tenant, rows, day, *, forbidden=None):
+def _hydrate(db, actor, tenant, rows, day, *, forbidden=None, eligible=None, scope=None):
     if not rows:
         return []
     deps = permissions.readable_departments(actor.id, tenant)
+    if scope is not None:
+        deps = tuple(scope)
     specs = {v.id: MetricSpec.model_validate_json(v.spec) for _, v, _ in rows}
     ids = set(specs)
     active = _rows(tenant, deps, day).with_only_columns(
         Version.id, Metric.id.label("identity"), Metric.code, Version.name)
+    if eligible is not None:
+        active = active.where(Version.id.in_(eligible))
     # Only traversed ancestors are materialized. A missing or superseded input blocks every dependent.
     children, parents = defaultdict(list), defaultdict(list)
     reasons = defaultdict(set)
@@ -368,7 +401,7 @@ def _hydrate(db, actor, tenant, rows, day, *, forbidden=None):
             reverse[x.input_id].append(dict(id=x.identity, name=x.name, code=x.code))
 
     bindings = list(db.execute(visible_bindings(tenant, deps).where(Binding.version_id.in_(seen))))
-    registered, refs = _reports(db, actor, day, None, {b.form_code for b, *_ in bindings})
+    registered, refs = _reports(db, actor, day, scope, {b.form_code for b, *_ in bindings})
     attached, references = defaultdict(dict), defaultdict(dict)
     for b, dept, biz, table, column, _ in bindings:
         vid = b.version_id

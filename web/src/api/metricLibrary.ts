@@ -113,6 +113,7 @@ export interface MetricVersion {
   systemName: string
   effectiveFrom: string
   effectiveTo: string | null
+  filters?: string
   definition: string
   grain: string
   unit: string
@@ -153,4 +154,16 @@ export const metricApi = {
     (await http.get<{data: Metric}>(path(id), {params:{period}, signal})).data.data,
   assess: async (id: string, body: ReuseRequest, signal: AbortSignal) =>
     (await http.post<{data: MetricDecision[]}>(path(id) + '/assess', body, {signal})).data.data,
+}
+
+// Deliberately distinct from catalog access. Never retry an Agent denial via the public catalog.
+const agentBase = '/scoped/agent/metrics'
+const agentPath = (id: string) => agentBase + '/' + encodeURIComponent(id)
+export const agentMetricApi: Pick<typeof metricApi,'list'|'detail'|'assess'> = {
+  list: async (filter, offset, limit, signal) =>
+    (await http.get<MetricPage>(agentBase, {params: {...filter, offset, limit}, signal})).data,
+  detail: async (id, period, signal) =>
+    (await http.get<{data: Metric}>(agentPath(id), {params:{period}, signal})).data.data,
+  assess: async (id, body, signal) =>
+    (await http.post<{data: MetricDecision[]}>(agentPath(id) + '/assess', body, {signal})).data.data,
 }

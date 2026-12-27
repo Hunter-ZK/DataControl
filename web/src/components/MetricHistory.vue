@@ -61,8 +61,10 @@ const columns: [string,(row:MetricVersion)=>string][] = [
   ['业务归属',row=>[row.systemName,row.topic].filter(Boolean).join(' / ')],
   ['统计粒度',row=>row.grain || '未登记'],
   ['计量单位',row=>row.unit],
+  ['统计范围',row=>row.filters || '未登记'],
 ]
-const comparison = computed(()=>columns.map(([name,read])=>{
+const comparison = computed(()=>columns.filter(([name])=>name!=='统计范围' ||
+  current.value?.filters!==undefined || previous.value?.filters!==undefined).map(([name,read])=>{
   const now = current.value && read(current.value)
   const then = previous.value && read(previous.value)
   const changed=!!previous.value && now!==then

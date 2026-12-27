@@ -1,9 +1,11 @@
 import { inject, provide, ref, onMounted, onBeforeUnmount, watch, type InjectionKey, type Ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { http } from './client'
+import type { GuidanceStatus } from './guidance'
+import { usePageRecheck } from '@/composables/usePageRecheck'
 
-type Capability = {available:boolean; work:boolean}
-const off = () => ({available:false, work:false})
+type Capability = Omit<GuidanceStatus,'model'>
+const off = ():Capability => ({available:false, work:false})
 const key: InjectionKey<{access:Ref<Capability>,refresh:()=>Promise<Capability>}> = Symbol('portalAccess')
 export function provideCapabilities(){
   const route=useRoute()
@@ -13,13 +15,14 @@ export function provideCapabilities(){
     const current=++epoch
     try{
       const {data}=await http.get<{data:Capability}>('/scoped/guidance/status')
-      if(current===epoch)access.value={available:data.data.available===true,work:data.data.work===true}
+      if(current===epoch)access.value={...data.data,available:data.data.available===true,work:data.data.work===true}
     }catch{if(current===epoch)access.value=off()}
     return current===epoch?access.value:off()
   }
   watch(()=>route.fullPath,()=>void refresh())
-  onMounted(()=>{void refresh(); window.addEventListener('focus',refresh)})
-  onBeforeUnmount(()=>{++epoch;window.removeEventListener('focus',refresh)})
+  onMounted(()=>{void refresh()})
+  usePageRecheck(async()=>{await refresh()})
+  onBeforeUnmount(()=>{++epoch})
   provide(key,{access,refresh})
   return {access,refresh}
 }

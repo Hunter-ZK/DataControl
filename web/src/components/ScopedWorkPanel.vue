@@ -101,10 +101,10 @@
           <template v-if="!task && !linked">
             <label for="work-source">检索授权表</label>
             <el-select id="work-source" :model-value="asset?.assetId" remote filterable :disabled="busy" :loading="searching"
-              :remote-method="search" placeholder="按业务名称、表名或字段名检索" @change="choose"
+              :remote-method="search" :placeholder="agentScope?'按业务名称或表名检索':'按业务名称、表名或字段名检索'" @change="choose"
               @visible-change="(show:boolean)=>show && !options.length && search('')">
               <el-option v-for="item in options" :key="item.assetId" :value="item.assetId"
-                :label="item.bizName+' · '+item.tableName" :disabled="item.status !== 'ONLINE'"/>
+                :label="item.bizName+' · '+item.tableName" :disabled="!agentScope && item.status !== 'ONLINE'"/>
             </el-select>
             <small v-if="more">仅显示前 50 张表，请输入更精确的检索词。</small>
           </template>
@@ -114,11 +114,18 @@
           </p>
           <template v-if="kind==='extraction'">
             <label for="work-fields">选取物理字段</label>
+            <div v-if="agentScope && asset" class="field-search">
+              <el-input v-model="columnQuery" :disabled="busy" maxlength="128" placeholder="按字段名或中文名筛选" aria-label="检索已授权字段"
+                @keydown.enter.prevent="loadFields(0)"/>
+              <el-button :disabled="busy" @click="loadFields(0)">查找字段</el-button>
+            </div>
             <el-select id="work-fields" v-model="fields" multiple filterable :multiple-limit="32"
               :disabled="busy || !asset" placeholder="最多选择 32 个字段">
               <el-option v-for="field in asset?.columns" :key="field.assetId"
                 :label="[field.cnName,field.columnName].filter(Boolean).join(' · ')" :value="field.columnName"/>
             </el-select>
+            <el-button v-if="agentScope && asset && nextField!=null" link type="primary" :disabled="busy"
+              @click="loadFields(nextField)">加载更多已授权字段</el-button>
             <small>{{ task ? '补充或更改字段后重新生成。' : '暂不选字段可先保存为待补充任务。' }}</small>
           </template>
           <template v-else>
@@ -168,10 +175,13 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { BookOpen, CalendarDays, Code2, Columns3, Database, FileCheck2, FileText, History, ListChecks,
   PanelsTopLeft, Plus, RefreshCw } from 'lucide-vue-next'
-import { scopedAssetApi, type ScopedDatasetDetail, type ScopedDataset } from '@/api/client'
+import { containsSensitiveInput, metadataWarning } from '@/utils/metadataInput'
+import { usePageRecheck } from '@/composables/usePageRecheck'
+import { today } from '@/api/scopedReports'
+import { http, scopedAssetApi, type ScopedDatasetDetail, type ScopedDataset } from '@/api/client'
 import { workApi, type WorkAction, type WorkDetail, type WorkSummary, type WorkKind, type WorkState } from '@/api/scopedWork'
 
-const props = defineProps<{ datasetId?: string; columnName?: string; itemId?: string; period?: string }>()
+const props = defineProps<{ agentScope?:boolean; datasetId?: string; columnName?: string; itemId?: string; columnId?: string; period?: string }>()
 const kinds: Record<WorkKind, string> = { extraction: '字段定位', sql_diff: 'SQL 差异诊断' }
 const states: Record<WorkState, string> = {
   queued: '排队中', running: '核对中', awaiting_input: '待补充', awaiting_review: '待本人复核',
@@ -197,6 +207,8 @@ const error = ref('')
 const kind = ref<WorkKind>('extraction')
 const question = ref('')
 const fields = ref<string[]>([])
+const nextField=ref<number|null>(null)
+const columnQuery=ref(''), appliedQuery=ref('')
 const before = ref('')
 const after = ref('')
 const active = computed(() => !!task.value && ['queued','running'].includes(task.value.status))
@@ -299,9 +311,13 @@ async function search(term: string) {
   const request = ++query
   searching.value = true
   try {
-    const found = await scopedAssetApi.list(term.slice(0,128), 0)
+    const q=term.slice(0,128)
+    const found=props.agentScope
+      ? (await http.get<{data:ScopedDataset[];nextOffset:number|null}>('/scoped/agent/work-assets',
+          {params:{q,period:props.period||today(),offset:0,limit:50}})).data
+      : await scopedAssetApi.list(q,0)
     if (request!==query) return
-    options.value = found.rows
+    options.value = 'rows' in found ? found.rows : found.data
     more.value = found.nextOffset !== null
   } catch (e) {
     if (request===query) issue(e)
@@ -309,10 +325,35 @@ async function search(term: string) {
     if (request===query) searching.value = false
   }
 }
+type AgentDetail=ScopedDatasetDetail & {nextOffset?: number|null}
+function getFields(id:string,q='',offset=0) {
+  return http.get<{data:AgentDetail}>('/scoped/agent/work-assets/'+encodeURIComponent(id),
+    {params:{period:task.value?.period || props.period || today(),q,offset,limit:50,
+      columnId:id===props.datasetId && !offset && !q ? props.columnId : undefined}}).then(r=>r.data.data)
+}
+function loadFields(offset:number){
+  const prior=asset.value
+  if(!prior || !props.agentScope || busy.value)return
+  const q=offset ? appliedQuery.value : columnQuery.value.trim()
+  return run(async ticket=>{
+    const detail=await getFields(prior.assetId,q,offset)
+    if(ticket!==generation)return
+    const keep=offset ? prior.columns : prior.columns.filter(c=>fields.value.includes(c.columnName))
+    const byId=new Map([...keep,...detail.columns].map(c=>[c.assetId,c]))
+    asset.value={...detail,columns:[...byId.values()]}
+    nextField.value=detail.nextOffset ?? null
+    appliedQuery.value=q
+  })
+}
 async function loadAsset(id: string, ticket: number) {
-  const detail = await scopedAssetApi.detail(id)
+  columnQuery.value=appliedQuery.value=''
+  nextField.value=null
+  const detail=props.agentScope
+    ? await getFields(id)
+    : await scopedAssetApi.detail(id)
   if (ticket!==generation) return
   asset.value = detail
+  nextField.value=(detail as AgentDetail).nextOffset ?? null
   if (!options.value.some(item => item.assetId===id)) options.value = [detail,...options.value]
 }
 function choose(id: string) {
@@ -413,6 +454,7 @@ function copyResult(){
   })
 }
 function save(action?: WorkAction) {
+  if(!action && containsSensitiveInput(question.value,before.value,after.value)){error.value=metadataWarning;return}
   return run(async ticket => {
     const changes = kind.value==='extraction' ? { fields: fields.value } : { sqlBefore: before.value, sqlAfter: after.value }
     let row: WorkDetail
@@ -434,7 +476,39 @@ function save(action?: WorkAction) {
   })
 }
 
-watch(() => [props.datasetId,props.columnName,props.itemId,props.period], createView, { immediate:true })
+watch(() => [props.datasetId,props.columnName,props.itemId,props.period,props.agentScope], createView, { immediate:true })
+usePageRecheck(async()=>{
+  if(!props.agentScope)return
+  const prior=task.value
+  const assetId=asset.value?.assetId
+  const wasEditing=editing.value
+  // Remove previously granted objects before the new checks complete.
+  ++query
+  task.value=asset.value=undefined
+  options.value=[]
+  items.value=[]
+  searching.value=false
+  enabled.value=false
+  await run(async ticket=>{
+    await page(offset.value,ticket)
+    if(ticket!==generation)return
+    if(prior) {
+      const fresh=await workApi.detail(prior.id)
+      if(ticket!==generation)return
+      show(fresh)
+      if(fresh.status==='stale' || fresh.version!==prior.version || !wasEditing)return
+    }
+    if(assetId) {
+      await loadAsset(assetId,ticket)
+      if(ticket!==generation)return
+      const visible=new Set(asset.value?.columns.map(c=>c.columnName))
+      if(fields.value.some(field=>!visible.has(field))){
+        reset()
+        error.value='可用字段已变化，请重新选择。'
+      } else editing.value=wasEditing
+    }
+  })
+})
 onBeforeUnmount(() => {
   ++generation
   ++query
@@ -443,6 +517,8 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.field-search{display:flex;gap:8px;align-items:center;min-width:0}
+.field-search .el-input{min-width:0}
 .work{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;overflow-wrap:anywhere;border:1px solid #b7ceee;border-radius:16px;box-shadow:0 15px 42px #1b478f1f,0 2px 12px #1e60c612}
 h2,h3,p{margin:0}
 h2{font-size:17px;color:#1a3969}

@@ -4,6 +4,7 @@ export interface AssetAgentContext {
   requestId: number
   assetType: string
   assetId: string
+  versionId?:string
   name: string
   technicalName: string
   task: 'ask' | 'explain' | 'sql'

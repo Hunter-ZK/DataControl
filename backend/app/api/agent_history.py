@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from backend.app.agent import history
+from backend.app.core import agent_evidence, knowledge_epoch
 from backend.app.api.auth import get_current_user
 from backend.app.db.application_models import AgentConversation, AgentDebugEvent, AgentToolEvent, AgentTurn
 from backend.app.db.models import User
@@ -53,9 +54,21 @@ def list_conversations(user: User = Depends(get_current_user)):
 
 @router.post("")
 def new_conversation(body: ConversationNew, user: User = Depends(get_current_user)):
-    from backend.app.api.agent import check_public_test
+    from backend.app.api.agent import BoundTable, check_public_test, resolve_binding
     check_public_test(body.modelMode, True)
+    agent_evidence.clean([body.title, body.contextAsset])
     with SessionLocal() as db:
+        if body.contextAsset:
+            context = body.contextAsset
+            try:
+                ref = BoundTable(type="TABLE", id=context.get("assetId"), period=context.get("period"),
+                                 asOf=context.get("asOf"), versionId=context.get("versionId"))
+            except ValueError:
+                raise HTTPException(422, "请重新绑定元数据对象。") from None
+            resolve_binding(db, context, [ref])
+            body.contextAsset = {k: context[k] for k in ("assetId", "tableName", "bizName", "period",
+                                                        "asOf", "versionId") if k in context}
+            body.contextAsset["catalogRevision"] = knowledge_epoch.current(db)
         return {"code": "OK", "data": history.serialize(db, history.create(
             db, user.id, body.title.strip(), body.modelMode,
             context_asset=body.contextAsset, task_tier=body.taskTier,
@@ -68,6 +81,9 @@ def import_legacy(body: ImportRequest, user: User = Depends(get_current_user)):
     imported = []
     with SessionLocal() as db:
         for item in body.conversations:
+            agent_evidence.clean(item.model_dump())
+            if any(m.get("sql") for m in item.messages):
+                raise HTTPException(422, "旧草稿不能沿用为已核验结果，请重新生成。")
             if not item.messages:
                 continue
             rows = [{k: m[k] for k in (

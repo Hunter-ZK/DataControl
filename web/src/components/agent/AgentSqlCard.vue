@@ -16,6 +16,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useReceiptCheck } from './receipt'
 import { ElMessage } from 'element-plus'
 import { Code2, Copy } from 'lucide-vue-next'
 import type { AgentMessage } from '@/components/agent/types'
@@ -25,7 +26,10 @@ const props = defineProps<{ message: AgentMessage }>()
 const sql = computed(() => displaySql(props.message))
 const sqlLines = computed(() => sql.value.split('\n'))
 
+const verify=useReceiptCheck()
 async function copySql() {
+  const selected=props.message
+  if(!await verify(selected) || props.message!==selected)return
   try {
     await navigator.clipboard.writeText(sql.value)
     ElMessage.success('SQL 已复制')

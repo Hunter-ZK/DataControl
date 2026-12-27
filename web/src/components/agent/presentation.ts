@@ -29,9 +29,9 @@ export function sqlStatusText(item: AgentMessage) {
   if (state === 'failed') return '校验未通过 · 仅生成'
   if (state === 'not_validated') return '尚未校验 · 仅生成'
   if (state === 'unknown') return '校验状态未知 · 仅生成'
-  if (state === 'passed' && item.evidence?.sqlTrust?.status === 'review_required') return '静态通过 · 需复核 · 仅生成'
-  if (state === 'passed' && hasAdvisory(item.validation)) return '校验通过 · 有提示 · 仅生成'
-  return '静态校验通过 · 仅生成'
+  if (state === 'passed' && item.evidence?.sqlTrust?.status === 'review_required') return '静态通过 · 需复核 · 未执行'
+  if (state === 'passed' && hasAdvisory(item.validation)) return '校验通过 · 有提示 · 未执行'
+  return '静态校验通过 · 未执行'
 }
 
 export function validationTitle(item: AgentMessage) {

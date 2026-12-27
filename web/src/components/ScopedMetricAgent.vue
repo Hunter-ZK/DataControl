@@ -2,12 +2,13 @@
   <section class="metric-agent" aria-label="检查指标复用">
     <div class="dc-card requirements">
       <h2><ListChecks :size="20"/>已有报表能否满足取数需求？</h2>
+      <p v-if="agentScope" class="scope-note">仅核对已授权的指标定义与报表位置，不读取实际指标值。</p>
       <p>描述一个指标的统计时间、粒度和地区归属。问题只在本页解析，检索前请核对关键词和日期。</p>
       <textarea v-model="question" aria-label="指标取数需求" maxlength="500" rows="2"
         placeholder="例如，2026 年 9 月末的绿色贷款余额，按机构和绿色分类统计，机构所在地，单位元。"/>
       <form @submit.prevent="search()">
         <label>指标名称或编码<input type="search" v-model="keyword" maxlength="128" required placeholder="如 绿色贷款余额"/></label>
-        <label>统计日期<input type="date" v-model="period" required/></label>
+        <label>统计日期<input type="date" v-model="period" @change="commitDay" required/></label>
         <button class="lookup" :disabled="busy || !keyword.trim() || !period"><Search :size="16"/>检索候选</button>
       </form>
       <div v-if="question.trim()" class="suggested">
@@ -41,7 +42,7 @@
       <p v-else-if="selected.results.length" class="tip">
         请确认下方条件。未指定的频度、单位和归属按候选口径预填。地区筛选、业务范围和实际数据仍需人工核实。
       </p>
-      <MetricResults :key="selected.versionId" :metric="selected" :period="period" :goal="goal"
+      <MetricResults :key="selected.versionId" :agent-scope="agentScope" :technical="technical" :metric="selected" :period="period" :goal="goal"
         @stale="stale" @locate="locate"/>
     </div>
     <div v-else-if="page" class="dc-card candidates">
@@ -69,17 +70,25 @@
 <script setup lang="ts">
 import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import {ArrowUpRight, ChevronRight, ListChecks, Search} from 'lucide-vue-next'
-import {metricApi, frequencies, type Metric, type MetricPage, type MetricResult} from '@/api/metricLibrary'
+import {containsSensitiveInput,metadataWarning} from '@/utils/metadataInput'
+import {usePageRecheck} from '@/composables/usePageRecheck'
+import {metricApi, agentMetricApi, frequencies, type Metric, type MetricPage, type MetricResult} from '@/api/metricLibrary'
 import type {NavigationRequest, Section} from '@/api/portalNavigation'
 import {metricIntent} from '@/utils/metricIntent'
 import MetricResults from './MetricResults.vue'
 
-const props = defineProps<{initialQuery:string}>()
-const emit = defineEmits<{navigate:[section:Section, context:NavigationRequest]}>()
+const props = defineProps<{initialQuery:string; initialPeriod?:string; agentScope?:boolean; technical?:boolean}>()
+const emit = defineEmits<{period:[day:string];navigate:[section:Section, context:NavigationRequest]}>()
 const question = ref(props.initialQuery)
 const intent = computed(()=>metricIntent(question.value))
 const goal = computed(()=>intent.value.goal)
-const period = ref(intent.value.period)
+const api = computed(()=>props.agentScope ? agentMetricApi : metricApi)
+const retainedDay = ref(props.initialPeriod || '')
+const period = ref(props.initialPeriod || intent.value.period)
+function commitDay() {
+  retainedDay.value=period.value
+  if(period.value)emit('period',period.value)
+}
 const keyword = ref(intent.value.keyword)
 const page = ref<MetricPage>()
 const selected = ref<Metric>()
@@ -99,7 +108,8 @@ function clear() {
 watch(question, ()=>{
   clear()
   keyword.value = intent.value.keyword
-  period.value = intent.value.period
+  const conflicting = intent.value.warnings.some(w=>w.includes('多个统计日'))
+  period.value = conflicting ? '' : intent.value.period || retainedDay.value
 }, {flush:'sync'})
 watch([keyword,period],clear,{flush:'sync'})
 onBeforeUnmount(clear)
@@ -126,9 +136,11 @@ async function load(task:(signal:AbortSignal)=>Promise<void>) {
 }
 function search(start=0) {
   if (!keyword.value.trim() || !period.value || busy.value) return
+  if(containsSensitiveInput(keyword.value,question.value)){clear();error.value=metadataWarning;return}
+  commitDay()
   clear()
   return load(async signal=>{
-    const response = await metricApi.list({period:period.value,q:keyword.value.trim()},start,limit,signal)
+    const response = await api.value.list({period:period.value,q:keyword.value.trim()},start,limit,signal)
     if (!signal.aborted) {
       page.value = response
       offset.value = start
@@ -137,13 +149,22 @@ function search(start=0) {
 }
 function choose(row:Metric) {
   return load(async signal=>{
-    const detail = await metricApi.detail(row.id,period.value,signal)
+    const detail = await api.value.detail(row.id,period.value,signal)
     if (signal.aborted) return
     if (detail.versionId !== row.versionId || detail.id !== row.id) return stale()
     selected.value = detail
   })
 }
+usePageRecheck(async()=>{
+  if(!props.agentScope) return
+  const current=selected.value
+  const hadPage=!!page.value
+  clear()
+  if(current) await choose(current)
+  else if(hadPage) await search(offset.value)
+})
 function locate(row:MetricResult, field=false) {
+  if(props.agentScope && !props.technical)return
   emit('navigate','assets',{assetId:row.datasetId, fieldId:field ? row.columnId : undefined,period:period.value})
 }
 </script>

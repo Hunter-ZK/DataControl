@@ -2,7 +2,7 @@
   <DatasetDetailView v-if="full && detail" :key="detail.assetId" :scoped="detail" :initial-field="initialField"
     :validate="validate" :read-only="!!context?.asOf" @back="emit('leaveDetail')" :initial-tab="context?.detailTab" :back-label="backLabel"
     @expand-lineage="expandLineage" @state="detailState" @find="term=>emit('navigate','search',{q:term})"
-    :period="context?.period" @run="runId=>emit('navigate','agent',{runId})">
+    :period="context?.period" @run="(runId,period)=>emit('navigate','agent',{runId,period})">
     <template #context>
       <div v-if="context?.period" class="source-context">
         <span>报送统计日 <b>{{context.period}}</b><template v-if="context.asOf"> · 按 {{new Date(context.asOf).toLocaleString('zh-CN')}} 已知资料回看 · 只读</template></span>

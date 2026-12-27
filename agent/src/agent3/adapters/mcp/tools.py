@@ -51,8 +51,8 @@ class MCPToolAdapter:
     def revise_query(self, semantic_plan: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
         return self._core.revise_query(self._authz(), semantic_plan, changes)
 
-    def get_schema(self, table_name: str) -> dict[str, Any]:
-        return self._core.get_schema(self._authz(), table_name)
+    def get_schema(self, table_name: str, offset: int = 0, limit: int = 24) -> dict[str, Any]:
+        return self._core.get_schema(self._authz(), table_name, offset=offset, limit=limit)
 
     def resolve_code_value(
         self,

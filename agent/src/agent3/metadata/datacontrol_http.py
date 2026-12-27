@@ -5,9 +5,9 @@ from typing import Any
 
 import httpx
 
-from agent3.contracts.authz import AuthzContext
+from agent3.contracts.authz import AuthzContext, require_standard_context
 from agent3.metadata.service_auth import portal_headers
-from agent3.metadata.models import CodeValueMetadata, ColumnMetadata, TableMetadata
+from agent3.metadata.models import CodeValueMetadata, ColumnMetadata, TableMetadata, WordEvidence
 
 
 class PortalMetadataError(RuntimeError):
@@ -122,7 +122,6 @@ class PortalMetadataProvider:
             partition_metadata_known=partitions is not None,
             partition_filter_required=required,
             engine=str(row.get("engine") or ""),
-            row_count_estimate=row.get("rowCount"),
             aliases=tuple(value for value in (row.get("bizName"),) if value),
             asset_id=str(row.get("assetId") or ""),
             grain=str(row.get("grain") or ""),
@@ -130,15 +129,40 @@ class PortalMetadataProvider:
         )
 
     def word_roots(self, authz: AuthzContext) -> set[str]:
-        _ = authz
+        require_standard_context(authz)
         rows = self._get("/word-roots")
         return {str(item.get("root") or "").casefold()
                 for item in rows if isinstance(item, dict) and item.get("root")}
 
+    def word_evidence(self, authz: AuthzContext) -> tuple[WordEvidence, ...]:
+        """Legacy unversioned roots remain available only for naming checks."""
+        require_standard_context(authz)
+        rows = self._get("/word-roots")
+        if not isinstance(rows, list):
+            raise PortalMetadataError("Invalid vocabulary response")
+        evidence = []
+        for row in rows:
+            if not isinstance(row, dict) or row.get("status") not in {"ACTIVE", "PUBLISHED", "APPROVED", "EFFECTIVE"}:
+                continue
+            version = row.get("version") or row.get("knowledgeRevision")
+            if not (row.get("assetId") and row.get("root") and version):
+                continue
+            aliases = row.get("synonyms") or []
+            if isinstance(aliases, str):
+                aliases = re.split(r"[,，;；|、]+", aliases)
+            if not isinstance(aliases, list):
+                continue
+            evidence.append(WordEvidence(str(row["assetId"]), str(row["root"]),
+                str(row.get("cnName") or ""), str(row.get("enFull") or ""),
+                tuple(x.strip() for x in aliases if isinstance(x, str) and x.strip()), str(version)))
+        return tuple(evidence)
+
     def search_assets(self, authz: AuthzContext, query: str, *, limit: int = 12) -> dict[str, Any]:
-        _ = authz
+        require_standard_context(authz)
         data = self._get("/search", params={"q": _search_phrase(query), "mode": "smart", "limit": max(1, min(limit, 40))})
-        items = data.get("items", []) if isinstance(data, dict) else []
+        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+            raise PortalMetadataError("Invalid smart search response")
+        items = data["items"]
         return {"assets": [
             {key: row.get(key) for key in ("assetId", "assetType", "title",
              "technicalName", "snippet", "parentAssetId", "score", "matchReasons", "matchedTerms")}
@@ -149,7 +173,7 @@ class PortalMetadataProvider:
             "researchPolicy": "internal_only"}
 
     def get_asset(self, authz: AuthzContext, asset_type: str, asset_id: str) -> dict[str, Any]:
-        _ = authz
+        require_standard_context(authz)
         if asset_type not in {"TABLE", "COLUMN", "METRIC", "CODE_TABLE", "STANDARD", "WORD_ROOT", "STAT_SYSTEM"}:
             raise ValueError("Unsupported asset type")
         if not re.fullmatch(r"[A-Za-z0-9_-]{2,40}", asset_id):
@@ -157,7 +181,7 @@ class PortalMetadataProvider:
         return self._get(f"/agent-assets/{asset_type}/{asset_id}")
 
     def find_references(self, authz: AuthzContext, asset_type: str, asset_id: str) -> dict[str, Any]:
-        _ = authz
+        require_standard_context(authz)
         if not re.fullmatch(r"[A-Za-z0-9_-]{2,40}", asset_id):
             raise ValueError("Invalid asset ID")
         return self._get("/agent-assets/references", params={"asset_type": asset_type,
@@ -165,7 +189,7 @@ class PortalMetadataProvider:
 
     def get_lineage_summary(self, authz: AuthzContext, asset_type: str, asset_id: str,
                             *, depth: int = 1) -> dict[str, Any]:
-        _ = authz
+        require_standard_context(authz)
         if asset_type not in ("TABLE", "COLUMN") or not re.fullmatch(r"[A-Za-z0-9_-]{2,40}", asset_id):
             raise ValueError("Invalid lineage asset")
         return self._get(f"/agent-assets/lineage/{asset_type}/{asset_id}",
@@ -175,7 +199,7 @@ class PortalMetadataProvider:
                            asset_refs: tuple[str, ...] = (), metric_codes: tuple[str, ...] = (),
                            code_table_nos: tuple[str, ...] = (), standard_nos: tuple[str, ...] = (),
                            limit: int = 6) -> dict[str, Any]:
-        _ = authz
+        require_standard_context(authz)
         result = self._get("/agent-assets/business-rules", params={
             "q": question[:500], "asset_ref": list(asset_refs), "metric_code": list(metric_codes),
             "code_table_no": list(code_table_nos), "standard_no": list(standard_nos), "limit": limit,
@@ -187,7 +211,7 @@ class PortalMetadataProvider:
     def get_sql_examples(self, authz: AuthzContext, question: str, *,
                          table_names: tuple[str, ...] = (), metric_codes: tuple[str, ...] = (),
                          limit: int = 5) -> list[dict[str, Any]]:
-        _ = authz
+        require_standard_context(authz)
         result = self._get("/agent-assets/sql-examples", params={
             "q": question[:500], "table_name": list(table_names), "metric_code": list(metric_codes),
             "limit": max(1, min(limit, 12)),
@@ -197,7 +221,7 @@ class PortalMetadataProvider:
         return result["items"]
 
     def all_tables(self, authz: AuthzContext) -> tuple[TableMetadata, ...]:
-        _ = authz
+        require_standard_context(authz)
         tables: list[TableMetadata] = []
         offset = 0
         while True:
@@ -220,17 +244,15 @@ class PortalMetadataProvider:
         *,
         limit: int = 8,
     ) -> tuple[TableMetadata, ...]:
-        _ = authz
+        require_standard_context(authz)
         phrase = _search_phrase(query)
-        try:
-            result = self._get(
-                "/search",
-                params={"q": phrase, "mode": "smart", "asset_type": "TABLE", "limit": min(max(limit * 3, 20), 100)},
-            )
-            items = result.get("items", []) if isinstance(result, dict) else []
-            rows = [item for item in items if item.get("assetType") == "TABLE"]
-        except PortalMetadataError:
-            rows = []
+        result = self._get(
+            "/search",
+            params={"q": phrase, "mode": "smart", "asset_type": "TABLE", "limit": min(max(limit * 3, 20), 100)},
+        )
+        if not isinstance(result, dict) or not isinstance(result.get("items"), list):
+            raise PortalMetadataError("Invalid smart search response")
+        rows = [item for item in result["items"] if item.get("assetType") == "TABLE"]
         if not rows:
             rows = self._get(
                 "/tables",
@@ -239,7 +261,7 @@ class PortalMetadataProvider:
         return tuple(self._brief(row) for row in rows[:limit])
 
     def get_table(self, authz: AuthzContext, full_name: str) -> TableMetadata | None:
-        _ = authz
+        require_standard_context(authz)
         if re.fullmatch(r"DS[0-9]+", full_name, re.I):
             asset_id = full_name.upper()
             expected_name = None
@@ -277,7 +299,7 @@ class PortalMetadataProvider:
         *,
         limit: int = 8,
     ) -> tuple[CodeValueMetadata, ...]:
-        _ = authz
+        require_standard_context(authz)
         detail = self._get(f"/code-tables/{code_table_no}")
         values = detail.get("values", []) if isinstance(detail, dict) else []
         needle = query.strip().casefold()

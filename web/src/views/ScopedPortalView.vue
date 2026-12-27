@@ -4,13 +4,13 @@
     <h1 class="dc-title">修改初始密码</h1>
     <AccountPasswordForm @changed="changed"/>
   </div>
-  <AppShell v-else :portal="page" :initial="(user.displayName || user.username || 'U').slice(0,1)"
+  <AppShell v-else :portal="page" :period="currentPeriod" :initial="(user.displayName || user.username || 'U').slice(0,1)"
     :desktop="desktop" :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate">
     <el-alert v-if="notice" :title="notice" type="info" @close="notice=''"/>
     <template v-if="page==='home'">
-      <ScopedHome :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate"/>
+      <ScopedHome :key="navId" :period="request.period" :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate"/>
       <div class="dc-container follow-up">
-        <ReportWorkspace mode="home" :initial="{}" @navigate="navigate"/>
+        <ReportWorkspace mode="home" :initial="request" @navigate="navigate"/>
       </div>
     </template>
     <ScopedCatalog :metrics-enabled="!!user.metricsEnabled" v-else-if="page==='assets' || page==='search'" :key="navId" :mode="page"
@@ -18,15 +18,15 @@
       @remember="rememberList" @detail-state="rememberTab" @leave-detail="returnFromDetail"
       @navigate="navigate" @unavailable="forget"/>
     <template v-else-if="page==='agent'">
-      <AgentPanel v-if="AgentPanel" :key="navId" :item-id="request.itemId" :as-of="request.period"
-        :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate" :run-id="request.runId" :dataset-id="request.datasetId" :context="request" :initial-query="request.q"/>
+      <AgentPanel v-if="AgentPanel" :key="navId" :item-id="request.itemId" :initial-period="request.period" :as-of="request.asOf" :item-version-id="request.itemVersionId" @period="rememberPeriod"
+        :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate" :run-id="request.runId" :dataset-id="request.datasetId" :initial-query="request.q"/>
       <div v-else class="dc-page dc-container"><p class="dc-empty">当前环境尚未开放智能问数。</p></div>
     </template>
     <OverviewView v-else-if="page==='overview'" scoped-portal @catalog="code=>navigate('assets',{catalog:code})"/>
     <ScopedProfile v-else-if="page==='profile'" @open="id=>navigate('assets',{assetId:id})" :user="user" :desktop="desktop"/>
     <template v-else-if="page==='metrics'">
       <MetricLibrary v-if="user.metricsEnabled!==false" :key="navId" :initial="request"
-        @remember="rememberReport" @navigate="navigate" @unavailable="forget"/>
+        @period="rememberPeriod" @remember="rememberReport" @navigate="navigate" @unavailable="forget"/>
       <p v-else class="dc-empty">当前环境未开放指标库。</p>
     </template>
     <AssetReferences v-else-if="page==='definitions'||page==='standards'||page==='codes'" :mode="page"
@@ -40,7 +40,7 @@
         </div>
       </header>
       <ReportWorkspace :metrics-enabled="!!user.metricsEnabled" :key="navId" :mode="page" :initial="request" @navigate="navigate"
-        @remember="rememberReport" @asset="(id,context)=>navigate('assets',{...context,assetId:id})" @unavailable="forget"/>
+        @period="rememberPeriod" @remember="rememberReport" @asset="(id,context)=>navigate('assets',{...context,assetId:id})" @unavailable="forget"/>
     </div>
   </AppShell>
 </template>
@@ -80,8 +80,17 @@ const page = computed<Section>(()=>{
 const views = new Map<string, NavigationRequest>()
 const request=ref<NavigationRequest>({})
 const navId=ref('')
+// Only keep the submitted statistical day across views. A historical data cut-off
+// stays on its original read-only reference and never becomes an Agent binding.
+const currentPeriod=ref<string>()
+function rememberPeriod(day?:string) {
+  if(!day || !/^\d{4}-\d{2}-\d{2}$/.test(day))return
+  currentPeriod.value=day
+  views.set(navId.value,{...(views.get(navId.value)||request.value),period:day})
+}
 const newKey=()=>crypto.getRandomValues(new Uint32Array(3)).join('-')
 function rememberList(context:NavigationRequest){
+  rememberPeriod(context.period)
   views.set(navId.value,{...context})
 }
 function rememberReport(context:NavigationRequest){
@@ -106,6 +115,7 @@ function rememberTab(tab:string,fieldId?:string){
 }
 function forget(){
   views.clear()
+  currentPeriod.value=undefined
   window.history.replaceState({...window.history.state,dcDetail:null},'')
   request.value={}
 }
@@ -125,14 +135,16 @@ function restoreView(){
     || (page.value==='metrics' && typeof saved.metricId==='string' && saved.metricId.length<=40 && !!saved.period)
     || (page.value==='reports' && typeof saved.itemId==='string' && !!saved.period)
   )
-  request.value=views.get(key) || (restore?{...saved}:{})
+  request.value=views.get(key) || (restore?{...saved}:{period:currentPeriod.value})
+  currentPeriod.value=request.value.period
   document.title=(request.value.assetId?'数据集详情':sections[page.value].label)+' · DataControl'
 }
 async function navigate(next:Section, context:NavigationRequest={}){
   notice.value=''
+  if(!context.period && currentPeriod.value)context={...context,period:currentPeriod.value}
   if(next==='agent'){
     const enabled=await refresh()
-    if(context.asOf || !(enabled.available || (enabled.work && !context.itemId && !context.q))){
+    if((context.asOf && !enabled.v2) || !(enabled.available || (enabled.work && !context.itemId && !context.q))){
       notice.value='当前账号的智能功能不可用，已保留当前查询。'
       return
     }

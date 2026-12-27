@@ -32,7 +32,7 @@
             <b>{{answer.summary}}</b>
             <p v-for="note in answer.notes" :key="note">{{note}}</p>
             <small>{{selected.sourceTitle}} · {{selected.sourceClause}}</small>
-            <el-button link type="primary" @click="emit('run',answer.id)">在 Data Agent 继续</el-button>
+            <el-button link type="primary" @click="emit('run',answer.id,day)">在 Data Agent 继续</el-button>
           </article>
         </template>
       </section>
@@ -44,9 +44,13 @@
 import {onBeforeUnmount, onMounted, ref} from 'vue'
 import {Sparkles} from 'lucide-vue-next'
 import {http,type ScopedColumn,type ScopedDatasetDetail} from '@/api/client'
-import {reportApi,today,type Report,reportError,isUnavailable} from '@/api/scopedReports'
+import {useCapabilities} from '@/api/portalCapabilities'
+import {containsSensitiveInput,metadataWarning} from '@/utils/metadataInput'
+import {usePageRecheck} from '@/composables/usePageRecheck'
+import {reportApi,today,type ReportPage,type Report,reportError,isUnavailable} from '@/api/scopedReports'
 const props=defineProps<{row:ScopedDatasetDetail;field?:ScopedColumn;period?:string}>()
-const emit=defineEmits<{close:[];run:[id:string];unavailable:[]}>()
+const emit=defineEmits<{close:[];run:[id:string,period:string];unavailable:[]}>()
+const {access}=useCapabilities()
 const day=ref(props.period||today()),items=ref<Report[]>([]),selected=ref<Report>()
 const question=ref(''),warning=ref(''),busy=ref(false),next=ref<number|null>(),offset=ref(0)
 type Answer={id:string;summary:string;notes:string[];evidence:Report[]}
@@ -63,7 +67,9 @@ async function load(start:number){
   if(!day.value)return
   busy.value=true
   try{
-    const res=await reportApi.items({datasetId:props.row.assetId,period:day.value,columnId:props.field?.assetId},start,30)
+    const params={datasetId:props.row.assetId,period:day.value,columnId:props.field?.assetId}
+    const res=access.value.v2 ? (await http.get<ReportPage<Report>>('/scoped/agent/report-items',
+      {params:{...params,offset:start,limit:30}})).data : await reportApi.items(params,start,30)
     if(token!==seq)return
     items.value=res.data;offset.value=start;next.value=res.nextOffset
     if(items.value.length===1 && !start && !next.value)selected.value=items.value[0]
@@ -73,11 +79,13 @@ async function load(start:number){
 async function ask(){
   const entry=selected.value
   if(!entry||busy.value||entry.underReview)return
+  if(containsSensitiveInput(question.value)){warning.value=metadataWarning;return}
   const token=++seq
-  busy.value=true;warning.value='';answer.value=undefined;answer.value=undefined
+  busy.value=true;warning.value='';answer.value=undefined
   try{
     const {data}=await http.post<{data:Answer}>('/scoped/guidance',{period:day.value,
-      requestKey:crypto.randomUUID(),question:question.value,intent:'auto',itemId:entry.itemId})
+      requestKey:crypto.randomUUID(),question:question.value,intent:'auto',itemId:entry.itemId,
+      ...(access.value.v2?{profile:'business',itemVersionId:entry.versionId}:{})})
     if(token!==seq)return
     const evidence=data.data.evidence[0]
     if(evidence?.versionId!==entry.versionId || evidence.datasetId!==props.row.assetId){
@@ -87,6 +95,7 @@ async function ask(){
   }catch(err){if(token===seq)fail(err)}
   finally{if(token===seq)busy.value=false}
 }
+usePageRecheck(()=>{if(access.value.v2)return load(offset.value)})
 onMounted(()=>load(0))
 onBeforeUnmount(()=>++seq)
 </script>

@@ -1,10 +1,14 @@
 from contextlib import asynccontextmanager
 from asyncio import Semaphore
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi import FastAPI, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from backend.app.api.agent_policy import router as agent_policy_router
+from backend.app.api.agent_metadata import router as agent_metadata_router
 from backend.app.api.scoped_guidance import router as scoped_guidance_router
 from backend.app.api.scoped_metrics import router as scoped_metrics_router, admin_router as metric_admin_router
 from backend.app.api.scoped_references import router as scoped_references_router
@@ -122,6 +126,21 @@ async def access_boundary(request: Request, call_next):
 app.add_middleware(PortalCapacity)
 app.add_middleware(NativeObservability)
 
+# FastAPI's default validation error includes a copy of the rejected input.
+# Keep rejected metadata, candidate SQL and credentials out of assistant responses.
+
+
+@app.exception_handler(RequestValidationError)
+async def reject_invalid_assistant_input(request: Request, exc: RequestValidationError):
+    if request.url.path.startswith(("/api/v1/scoped/agent/", "/api/v1/scoped/guidance",
+                                    "/api/v1/scoped/work", "/api/v1/agent/")):
+        return JSONResponse({"detail": "请求参数不符合元数据服务要求。"}, status_code=422,
+                            headers={"Cache-Control": "no-store"})
+    return await request_validation_exception_handler(request, exc)
+
+
+app.include_router(agent_policy_router)
+app.include_router(agent_metadata_router)
 app.include_router(scoped_guidance_router)
 app.include_router(scoped_reports_router)
 app.include_router(scoped_references_router)

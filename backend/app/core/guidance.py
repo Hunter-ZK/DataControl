@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from backend.app.core import access_policy, auth_sessions, report_service, scoped_permissions as policy
+from backend.app.core import agent_evidence, agent_policy, access_policy, auth_sessions, report_service, scoped_permissions as policy
 from backend.app.db.application_models import AuditLog
 from backend.app.db.guidance_models import GuidanceRun
 
@@ -28,13 +28,16 @@ TOOLS = {
 }
 FIELDS = ("itemId", "versionId", "version", "reportCode", "reportName", "itemCode",
           "name", "definition", "geography", "unit", "grain", "aggregation", "filters",
-          "nullPolicy", "datasetId", "tableName", "columnName", "sourceTitle", "sourceClause",
+          "nullPolicy", "datasetId", "columnId", "tableName", "columnName", "sourceTitle", "sourceClause",
           "joinContract", "reconciliation", "validFrom", "validTo", "citation", "publishedAt")
 
 
 class Ask(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     requestKey: UUID
+    profile: str = Field(default="business", max_length=24)
+    itemVersionId: str | None = Field(default=None, min_length=1, max_length=36)
+    asOf: str | None = Field(default=None, max_length=40)
     period: date
     rightPeriod: date | None = None
     intent: Literal["auto", "lookup", "source", "compare", "join", "impact", "reconcile",
@@ -48,6 +51,7 @@ class Ask(BaseModel):
 class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     requestKey: UUID
+    profile: str = Field(default="business", max_length=24)
     revision: int = Field(ge=1)
     itemId: str = Field(min_length=1, max_length=36)
 
@@ -65,7 +69,7 @@ def scope(db, actor):
         available = policy.trial_departments(member.tenant_id, available, "GUIDANCE")
     if not member or member.must_change_password or not available:
         raise HTTPException(403, "需要同一部门的资产读取与智能指引权限")
-    return member.tenant_id, available
+    return member.tenant_id, agent_evidence.issue(db, actor) if agent_policy.enabled() else available
 
 
 _WHEN = r"(?:从|自|于)?(?:哪一?[天日]|什么时候|何时|哪(?:个)?日期|何日|几月几号)(?:起|开始)?"
@@ -124,28 +128,33 @@ def plan(body):
     return "lookup"
 
 
-def _pick(db, actor, period, item_id, departments):
-    row = report_service.resolve(db, actor, item_id, period, department_ids=departments)
+def _pick(db, actor, period, item_id, departments, as_of=None):
+    row = report_service.resolve(db, actor, item_id, period, as_of=as_of, department_ids=departments)
     if row["departmentId"] not in departments:
         raise HTTPException(404, "无可用表项")
     return row
 
 
 def _references(db, actor, body, departments, intent):
+    departments = agent_evidence.for_intent(db, actor, intent, departments)
+    if body.itemVersionId and not body.itemId:
+        raise HTTPException(422, "请同时绑定表项和版本。")
     if body.itemId:
-        left = _pick(db, actor, body.period, body.itemId, departments)
+        left = _pick(db, actor, body.period, body.itemId, departments, body.asOf)
+        if body.itemVersionId and left["versionId"] != body.itemVersionId:
+            raise HTTPException(409, "绑定版本已变化，请重新选择。")
         rows = [left]
         if intent == "compare":
             if not body.rightId and not body.rightPeriod:
                 raise HTTPException(422, "请指定比较表项或另一个统计日期。")
-            rows.append(_pick(db, actor, body.rightPeriod or body.period, body.rightId or body.itemId, departments))
+            rows.append(_pick(db, actor, body.rightPeriod or body.period, body.rightId or body.itemId, departments, body.asOf))
     else:
         if body.rightId or body.rightPeriod:
             raise HTTPException(422, "请先指定基准表项。")
         term = body.query or _term(body.question)
         if not term or len(term) > 128:
             raise HTTPException(422, "请给出具体的表项名称、报表编码或字段名。")
-        page = report_service.search(db, actor, body.period, q=term, limit=12, department_ids=departments)
+        page = report_service.search(db, actor, body.period, q=term, limit=12, as_of=body.asOf, department_ids=departments)
         rows = page["data"]
         if not rows:
             raise HTTPException(404, "所选日期和权限范围内没有可引用的已发布依据，请核对检索词或反馈缺口。")
@@ -160,7 +169,12 @@ def _references(db, actor, body, departments, intent):
     if len(rows) == 1 or intent == "compare":
         for row in rows:
             report_service.require_reference(row)
-    return [{"item": row["itemId"], "version": row["versionId"]} for row in rows]
+    extra = {"asOf": body.asOf} if body.asOf else {}
+    if isinstance(departments, agent_evidence.Delegation):
+        departments.deliver(db, actor, rows)
+        extra["authorization"] = departments.revision
+        extra["runId"] = departments.run
+    return [{"item": row["itemId"], "version": row["versionId"], **extra} for row in rows]
 
 
 def owned(db, actor, key):
@@ -170,7 +184,7 @@ def owned(db, actor, key):
         GuidanceRun.expires_at > auth_sessions.now()).execution_options(populate_existing=True))
     if not run:
         raise HTTPException(404, "指引已过期或不可见")
-    return run, departments
+    return run, agent_evidence.for_intent(db, actor, run.intent, departments)
 
 
 def recheck(db, actor, run, departments):
@@ -180,7 +194,12 @@ def recheck(db, actor, run, departments):
             continue
         period = run.right_period if i and run.intent == "compare" else run.period
         try:
-            row = _pick(db, actor, period, ref["item"], departments)
+            row = _pick(db, actor, period, ref["item"], departments, ref.get("asOf"))
+            if isinstance(departments, agent_evidence.Delegation):
+                if ref.get("authorization") != departments.revision:
+                    raise HTTPException(409, "授权已变化。")
+                if ref.get("asOf") and _pick(db, actor, period, ref["item"], departments)["versionId"] != ref["version"]:
+                    raise HTTPException(409, "旧版依据已失效。")
         except HTTPException as exc:
             if exc.status_code not in (404, 409, 410):
                 raise
@@ -196,9 +215,16 @@ def recheck(db, actor, run, departments):
     return rows
 
 
-def render(db, actor, key):
+def render(db, actor, key, profile="business"):
     run, departments = owned(db, actor, key)
     rows = recheck(db, actor, run, departments)
+    answer = _answer(db, actor, run, departments, rows)
+    if isinstance(departments, agent_evidence.Delegation):
+        return agent_evidence.present(db, actor, departments, profile, answer, rows)
+    return answer
+
+
+def _answer(db, actor, run, departments, rows):
     left = rows[0]
     intent = run.intent
     answer = dict(id=run.id, revision=run.revision, intent=intent, period=run.period.isoformat(),
@@ -213,7 +239,8 @@ def render(db, actor, key):
         return answer
     if intent == "compare":
         pair = report_service.compare(db, actor, left["itemId"], rows[1]["itemId"],
-                                      run.period, run.right_period, department_ids=departments)
+                                      run.period, run.right_period, department_ids=departments,
+                                      as_of=left["asOf"] if left["historical"] else None)
         if [pair[k]["versionId"] for k in ("left", "right")] != [r["versionId"] for r in rows]:
             raise HTTPException(409, "依据已更新，请重新比较。")
         for row in (pair["left"], pair["right"]):
@@ -237,6 +264,7 @@ def render(db, actor, key):
         answer["notes"].append("仅列示规则，未核验任何实际报送值。")
     elif intent == "impact":
         page = report_service.search(db, actor, run.period, dataset_id=left["datasetId"], limit=50,
+                                     as_of=left["asOf"] if left["historical"] else None,
                                      department_ids=departments)
         answer["related"] = [{k: row[k] for k in ("itemId", "reportCode", "position", "name", "columnName", "underReview")}
                              for row in page["data"] if row["departmentId"] in departments]
@@ -259,7 +287,11 @@ def render(db, actor, key):
 
 def ask(db, actor, body):
     tenant, departments = scope(db, actor)
-    fingerprint = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
+    if agent_policy.enabled():
+        agent_evidence.clean([body.question, body.query])
+        if body.profile not in agent_policy.DEFAULTS:
+            raise HTTPException(422, "请选择已发布的岗位视角。")
+    fingerprint = hashlib.sha256(body.model_dump_json(exclude={"profile"}).encode()).hexdigest()
     request_key = str(body.requestKey)
     stmt = select(GuidanceRun).where(GuidanceRun.user_id == actor.id, GuidanceRun.request_key == request_key)
     run = db.scalar(stmt)
@@ -280,7 +312,7 @@ def ask(db, actor, body):
             run = db.scalar(stmt)
     if not run or run.fingerprint != fingerprint or run.tenant_id != tenant:
         raise HTTPException(409, "请求标识已复用，请重新发起。")
-    return render(db, actor, run.id)
+    return render(db, actor, run.id, body.profile)
 
 
 def decide(db, actor, key, body):
@@ -288,7 +320,7 @@ def decide(db, actor, key, body):
     # A lost receipt may be retried from another tab with a new transport key.
     # Replay the same transition only, rechecking the owner's live evidence.
     if run.selected == body.itemId and run.revision == body.revision + 1:
-        return render(db, actor, key)
+        return render(db, actor, key, body.profile)
     rows = recheck(db, actor, run, departments)
     if (run.intent == "compare" or run.selected or run.revision != body.revision or len(rows) < 2
             or body.itemId not in {r["itemId"] for r in rows}):
@@ -302,8 +334,8 @@ def decide(db, actor, key, body):
         db.rollback()
         current, _ = owned(db, actor, key)
         if current.selected == body.itemId and current.revision == body.revision + 1:
-            return render(db, actor, key)
+            return render(db, actor, key, body.profile)
         raise HTTPException(409, "该选择已被处理。")
     db.add(AuditLog(user_id=actor.id, action="GUIDANCE_DECISION", target_type="GUIDANCE", target_id=key))
     db.commit()
-    return render(db, actor, key)
+    return render(db, actor, key, body.profile)

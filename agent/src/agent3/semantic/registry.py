@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import yaml
 
-from agent3.contracts.authz import AuthzContext
+from agent3.contracts.authz import AuthzContext, require_standard_context
 from agent3.semantic.models import (
     Additivity,
     MandatoryFilter,
@@ -30,7 +30,7 @@ class SemanticRegistry:
         self._metrics = {metric.id: metric for metric in metrics}
 
     def get(self, authz: AuthzContext, metric_id: str) -> MetricDefinition | None:
-        _ = authz
+        require_standard_context(authz)
         return self._metrics.get(metric_id)
 
     @staticmethod
@@ -40,6 +40,10 @@ class SemanticRegistry:
         if not normalized and not folded:
             return 0
         terms = tuple(x for x in (metric.id, metric.name, *metric.aliases) if x)
+        if folded == metric.id.casefold():
+            return 40_000
+        if folded == metric.name.casefold():
+            return 30_000
         if any(folded == term.casefold() for term in terms):
             return 20_000
         best = 0
@@ -62,7 +66,7 @@ class SemanticRegistry:
         *,
         limit: int = 5,
     ) -> tuple[tuple[int, MetricDefinition], ...]:
-        _ = authz
+        require_standard_context(authz)
         rows = [
             (self._score(metric, phrase), metric)
             for metric in self._metrics.values()
@@ -73,7 +77,7 @@ class SemanticRegistry:
 
     def resolve(self, authz: AuthzContext, phrase: str) -> MetricDefinition | None:
         candidates = self.candidates(authz, phrase, limit=2)
-        if not candidates:
+        if not candidates or candidates[0][0] < 10_000:
             return None
         if len(candidates) == 1:
             return candidates[0][1]
@@ -82,7 +86,7 @@ class SemanticRegistry:
         return candidates[0][1]
 
     def all(self, authz: AuthzContext) -> tuple[MetricDefinition, ...]:
-        _ = authz
+        require_standard_context(authz)
         return tuple(self._metrics.values())
 
     @classmethod

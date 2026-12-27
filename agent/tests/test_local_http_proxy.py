@@ -3,6 +3,9 @@ from __future__ import annotations
 import asyncio
 
 import httpx
+import pytest
+
+from agent3.contracts.authz import AuthzContext
 
 import agent3.metadata.datacontrol_http as metadata_http
 import agent3.semantic.datacontrol as semantic_http
@@ -100,5 +103,7 @@ def test_mock_transport_remains_supported_for_portal_provider():
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
     provider = PortalMetadataProvider("http://portal/api/v1", client=client)
-    assert provider.all_tables(authz=object()) == ()
+    with pytest.raises(PermissionError):
+        provider.all_tables(authz=object())
+    assert provider.all_tables(authz=AuthzContext.system()) == ()
     client.close()

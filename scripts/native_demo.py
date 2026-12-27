@@ -24,11 +24,11 @@ sys.path.insert(0, str(ROOT))
 HOST = "127.0.0.1"
 PORTS = (5173, 5174)
 ORIGIN = f"http://{HOST}:{PORTS[0]}"
-EDITION = "2026.12.25-4"
+EDITION = "2026.12.27-agent1"
 UPGRADES = {"2026.12.24-1": "20261224_0027", "2026.12.24-2": "20261224_0028",
-            "2026.12.25-3": "20261225_0029"}
+            "2026.12.25-3": "20261225_0029", "2026.12.25-4": "20261225_0030"}
 ROLES = {5173: ("reader", "basic", "analyst", "external"),
-         5174: ("author", "reviewer", "publisher", "manager", "successor", "supervisor")}
+         5174: ("author", "reviewer", "publisher", "manager", "successor", "supervisor", "policy_checker")}
 
 
 def isolate():
@@ -146,15 +146,16 @@ def prepare(home, refresh=False):
                 enrich(db)
                 upgrade_accounts(db, hash_password(sample["password"]))
                 sample["initial"]["users"] += 2
-        else:
+        elif previous["edition"] != "2026.12.25-4":
             from backend.app.demo_detail import seed_lineage
             with SessionLocal.begin() as db:
                 seed_lineage(db)
-        from backend.app.demo_metrics import extend_library, seed_metrics
-        with SessionLocal() as db:
-            seed = extend_library if previous["edition"] == "2026.12.25-3" else seed_metrics
-            sample["initial"].update(seed(db, upgrade=True))
-            db.commit()
+        if previous["edition"] != "2026.12.25-4":
+            from backend.app.demo_metrics import extend_library, seed_metrics
+            with SessionLocal() as db:
+                seed = extend_library if previous["edition"] == "2026.12.25-3" else seed_metrics
+                sample["initial"].update(seed(db, upgrade=True))
+                db.commit()
         save(folder / "sample.json", sample)
         print("已升级样本副本，原目录保留在", source, flush=True)
     elif fresh:
@@ -170,8 +171,12 @@ def prepare(home, refresh=False):
         from backend.app.demo_directory import seed_directory
         from backend.app.demo_scenarios import seed_scenarios
         password = secrets.token_urlsafe(30)
+        from backend.app.core import agent_policy
+        from backend.app.demo_detail import _tables
         with SessionLocal.begin() as db:
             totals = seed_directory(db, hash_password(password))
+            agent_policy.seed_demo(db, list(_tables(db)))
+        os.environ["DATACONTROL_AGENT_V2"] = "1"
         with SessionLocal() as db:
             totals.update(seed_scenarios(db))
             db.commit()
@@ -185,6 +190,26 @@ def prepare(home, refresh=False):
         # Only switch after both servers and the worker have actually started.
         if previous:
             print("原样本保留在", home / previous["name"], flush=True)
+    if fresh:
+        # Only the built-in fixture IDs qualify. Never auto-classify user imports.
+        from backend.app.demo_directory import ensure_policy_checker
+        from backend.app.demo_detail import _tables
+        from backend.app.core import agent_policy
+        sample = read(folder / "sample.json")
+        with SessionLocal.begin() as db:
+            ids = list(_tables(db))
+            if ensure_policy_checker(db, hash_password(sample["password"])):
+                sample["initial"]["users"] += 1
+            if upgrade:
+                agent_policy.seed_demo(db, ids)
+        save(folder / "sample.json", sample)
+    # Terminal rollback switch. Keep the catalog online without falling through
+    # to the old coarse-grained assistant when policy must be suspended.
+    if os.getenv("DC_DEMO_DISABLE_AGENT") == "1":
+        os.environ.update(DATACONTROL_AGENT_V2="0", DATACONTROL_SCOPED_GUIDANCE="0",
+                          DATACONTROL_SCOPED_WORK="0")
+    else:
+        os.environ["DATACONTROL_AGENT_V2"] = "1"
     return {"edition": EDITION, "name": name}, read(folder / "sample.json")
 
 
@@ -304,6 +329,8 @@ def make_surface(token, sample):
 
 
 def worker_step(sweep):
+    if os.getenv("DC_DEMO_DISABLE_AGENT") == "1":
+        return "idle"
     from backend.app.core import work_queue
     from backend.app.db.session import SessionLocal
     work_queue.require_enabled()
@@ -334,7 +361,10 @@ def smoke_test(token, sample):
                     datasets = "/api/v1/scoped/datasets"
                     assert client.get(datasets).json()["total"] == sample["initial"]["readerDatasets"]
                     assert client.get(datasets, params={"q": "hidden-only"}).json()["total"] == 0
-                    assert client.get("/api/v1/scoped/work").status_code == 200
+                    disabled = os.getenv("DC_DEMO_DISABLE_AGENT") == "1"
+                    assert client.get("/api/v1/scoped/work").status_code == (404 if disabled else 200)
+                    status = client.get("/api/v1/scoped/guidance/status").json()["data"]
+                    assert not status["model"] and status["available"] != disabled
                     assert client.get("/api/v1/scoped/reports/items?period=2026-11-30").json()["data"]
     print("NATIVE DEMO SMOKE PASSED", json.dumps(sample["initial"], ensure_ascii=False), flush=True)
 

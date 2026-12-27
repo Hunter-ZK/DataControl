@@ -195,3 +195,14 @@ def analyze(plan, source):
     mapping = {item["field"]: item for item in source["columns"]}
     result["mappings"] = [mapping[name] for name in fields]
     return result
+
+
+def verify_delivery(plan, source, result):
+    """Rebuild from the approved snapshot; never accept an independently substituted draft."""
+    expected = analyze(plan, source)
+    if result != expected:
+        raise PlanError("最终稿与核准依据不一致，已停止交付。")
+    if "sql" in expected:
+        _, _, refs = _review(result["sql"], source)
+        if refs != plan["fields"]:
+            raise PlanError("字段绑定已变化。")

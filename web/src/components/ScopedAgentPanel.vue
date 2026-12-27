@@ -6,10 +6,10 @@
           <span class="dc-eyebrow">✦ DATA INTELLIGENCE COPILOT</span>
           <h1>DataAgent <span>智能工作台</span></h1>
         </div>
-        <nav v-if="(status.work && WorkPanel) || canCheck" aria-label="工作区">
-          <button v-if="status.available" :aria-pressed="!work && !checkingMetric" @click="checkingMetric=false;work=false"><MessagesSquare :size="16"/>口径问答</button>
-          <button v-if="canCheck" :aria-pressed="checkingMetric" @click="checkingMetric=true"><ListChecks :size="16"/>指标复用</button>
-          <button v-if="status.work && WorkPanel" :aria-pressed="work && !checkingMetric" @click="checkingMetric=false;work=true"><PanelsTopLeft :size="16"/>任务与成果</button>
+        <nav v-if="!cutoff && ((status.work && WorkPanel) || canCheck)" aria-label="工作区">
+          <button v-if="status.available" :disabled="busy" :aria-pressed="!work && !checkingMetric" @click="checkingMetric=false;work=false"><MessagesSquare :size="16"/>口径问答</button>
+          <button v-if="canCheck" :disabled="busy" :aria-pressed="checkingMetric" @click="checkingMetric=true"><ListChecks :size="16"/>指标复用</button>
+          <button v-if="status.work && WorkPanel" :disabled="busy" :aria-pressed="work && !checkingMetric" @click="checkingMetric=false;work=true"><PanelsTopLeft :size="16"/>任务与成果</button>
         </nav>
       </header>
       <p v-if="warning" class="warning" role="alert">{{ warning }}</p>
@@ -19,10 +19,11 @@
         <p>当前账号或环境未开放智能指引。可到报送专题查询已发布口径。</p>
       </div>
       <MetricAgent v-else-if="canCheck && checkingMetric" :initial-query="question"
+        :initial-period="period" :agent-scope="status.v2" :technical="technical" @period="setMetricDay"
         @navigate="(section, context)=>emit('navigate',section,context)"/>
       <component :is="WorkPanel" v-else-if="work && status.work && WorkPanel"
-        :dataset-id="binding?.datasetId || props.datasetId" :column-name="binding?.columnName"
-        :item-id="binding?.itemId" :period="binding ? answer?.period : undefined" />
+        :dataset-id="workBinding?.datasetId || props.datasetId" :column-name="workBinding?.columnName" :column-id="workBinding?.columnId"
+        :item-id="workBinding?.itemId" :period="period" :agent-scope="status.v2" />
       <div v-else-if="status.available" class="agent-workspace dc-card" :class="{ expanded: historyOpen }">
         <aside class="history-pane">
           <div class="history-head">
@@ -53,6 +54,15 @@
             <span class="mode"><i/>{{status.model?'已开放模型协助':'已发布口径检索'}}</span>
             <button class="clear" :disabled="busy" aria-label="清空当前页面" @click="reset"><Eraser :size="15"/>清空当前页面</button>
           </header>
+          <div v-if="status.v2 && profiles.length" class="profile-strip">
+            <label><UserRound :size="16"/>岗位视角
+              <select :value="profile" :disabled="busy" @change="changeProfile">
+                <option v-for="p in profiles" :key="p.key" :value="p.key">{{p.label}}</option>
+              </select>
+            </label>
+            <span>只调整回答重点，权限不变</span>
+          </div>
+          <div v-if="cutoff" class="cutoff" role="note"><History :size="15"/>历史依据 · 截至 {{new Date(cutoff).toLocaleString('zh-CN')}} 的资料，仅供复核</div>
           <div ref="messages" class="messages">
             <div v-if="!answer && !busy" class="welcome">
               <div class="welcome-constellation" aria-hidden="true">
@@ -62,9 +72,9 @@
               <div class="welcome-icon"><Sparkles :size="36"/></div>
               <span class="welcome-label">YOUR DATA COPILOT</span>
               <h2>今天，想探索什么数据？</h2>
-              <p>选择统计日期，查找适用的报表、口径和取数字段。</p>
+              <p>{{activeProfile?.instruction || '选择统计日期，查找适用的报表、口径和取数字段。'}}</p>
               <template v-if="prompts.length">
-                <div class="prompt-heading">从这些问题开始 <small>来自当期已发布表项 · 可编辑</small></div>
+                <div class="prompt-heading">从这些问题开始 <small>{{published.length?'来自当期已发布表项 · 可编辑':'问题示例 · 请补充表项名称'}}</small></div>
                 <div class="prompt-grid">
                   <button v-for="item in prompts" :key="item.intent" @click="usePrompt(item)">
                     <span class="prompt-icon"><component :is="item.icon" :size="22"/></span>
@@ -72,14 +82,16 @@
                   </button>
                 </div>
               </template>
+              <GuidanceLookup v-if="status.v2 && !cutoff" :period="period"/>
             </div>
             <div v-if="submitted" class="user-message">{{submitted}}</div>
-            <div v-if="busy" class="working" role="status"><LoaderCircle :size="18"/>正在核验授权与适用版本…</div>
+            <div v-if="busy" class="working" role="status"><LoaderCircle :size="18"/>{{progress}}</div>
             <article v-if="answer" class="response" aria-live="polite">
               <header><Sparkles :size="16"/>{{answer.label}} · {{answer.period}}
                 <span v-if="answer.rightPeriod!==answer.period">对照 {{answer.rightPeriod}}</span>
               </header>
               <h3 :class="{focus: answer.focus==='summary'}">{{answer.summary}}</h3>
+              <GuidanceBrief v-if="status.v2" :row="answer" :disabled="busy" @revise="revise"/>
               <div v-if="answer.state==='clarify'" class="clarify">
                 <button v-for="choice in answer.choices" :key="choice.itemId" :disabled="busy || choice.underReview" @click="choose(choice.itemId)">
                   <FileText :size="17"/><span>{{choice.reportCode}} · {{choice.reportName}} · {{choice.geography}} · v{{choice.version}}
@@ -100,7 +112,7 @@
                   </table>
                 </div>
                 <div :class="{focus:answer.focus==='related'}">
-                  <p v-for="r in answer.related" :key="r.itemId">{{r.reportCode}} · {{r.position}} · {{r.name}} · {{r.columnName}}
+                  <p v-for="r in answer.related" :key="r.itemId">{{r.reportCode}} · {{r.position}} · {{r.name}}<template v-if="technical && r.columnName"> · {{r.columnName}}</template>
                     <strong v-if="r.underReview" class="pending"> · 核定中，暂停引用</strong>
                   </p>
                 </div>
@@ -109,11 +121,11 @@
                     <strong><FileCheck2 :size="17"/>{{e.reportCode}} · {{e.itemCode}} · {{e.name}} · v{{e.version}}</strong>
                     <p>{{applicable(e)}}</p>
                     <p>{{e.sourceTitle}}　{{e.sourceClause}}</p>
-                    <p class="mapping">{{e.tableName}}.{{e.columnName}} · {{e.geography}} · {{e.unit}}</p>
+                    <p class="mapping"><template v-if="technical && e.tableName && e.columnName">{{e.tableName}}.{{e.columnName}} · </template>{{e.geography}} · {{e.unit}}</p>
                     <small>{{e.citation}}</small>
                     <div class="actions">
                       <button :disabled="busy" @click="bind(e,i)"><MessageSquarePlus :size="15"/>继续核对这一项</button>
-                      <button v-if="status.work && WorkPanel && binding" class="primary" :disabled="busy" @click="work=true">
+                      <button v-if="!cutoff && status.work && WorkPanel && binding && technical && e.datasetId && e.columnName" class="primary" :disabled="busy" @click="work=true">
                         <PanelsTopLeft :size="15"/>起草字段定位草案
                       </button>
                     </div>
@@ -121,19 +133,25 @@
                 </div>
                 <button v-if="status.model" :disabled="busy" @click="assist">请模型标出核对重点</button>
                 <p v-if="answer.focus">已依据本次工具结果标出重点。内容以发布记录为准。</p>
-                <small>未读取业务数据，未执行 SQL。</small>
+                <div class="actions receipt">
+                  <small>仅核对元数据，未读取业务数据，未执行 SQL。</small>
+                  <button v-if="status.v2 && answer.state==='ready'" type="button" :disabled="busy" @click="copyAnswer">
+                    <Copy :size="15"/>复制核对依据
+                  </button>
+                  <span v-if="copyNotice" role="status">{{copyNotice}}</span>
+                </div>
               </template>
             </article>
           </div>
           <form class="composer-wrap" aria-label="核对报送依据" @submit.prevent="ask">
             <fieldset :disabled="busy">
               <div class="options">
-                <label>统计日期<input v-model="period" type="date" required /></label>
-                <label>核对内容<select v-model="intent">
+                <label>统计日期<input v-model="period" type="date" :disabled="!!cutoff" required @change="commitDay"/></label>
+                <label>核对内容<select v-model="intent" @change="invalidateAnswer">
                   <option value="auto">根据问题选择</option>
-                  <option v-for="[key, title] in choices" :key="key" :value="key">{{title}}</option>
+                  <option v-for="[key, title] in availableChoices" :key="key" :value="key">{{title}}</option>
                 </select></label>
-                <label v-if="intent==='compare' && selected">对照日期<input type="date" v-model="other" required /></label>
+                <label v-if="intent==='compare' && selected">对照日期<input type="date" v-model="other" required @change="invalidateAnswer" /></label>
                 <button v-if="selected" class="linked" type="button" aria-label="取消绑定表项" @click="unbind">
                   {{selectedName||'已绑定表项'}}<X :size="14"/>
                 </button>
@@ -157,38 +175,61 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch, type Component } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import { isAxiosError } from 'axios'
 import { ArrowUpRight, BookOpenCheck, Database, Eraser, FileCheck2, FileText, History, ListChecks, LoaderCircle,
   MessageSquare, MessageSquarePlus, MessagesSquare, PanelsTopLeft, Plus, Search, Send, ShieldCheck,
-  Sparkles, Trash2, Waypoints, X } from 'lucide-vue-next'
+  Sparkles, Trash2, Waypoints, X, Copy, UserRound } from 'lucide-vue-next'
 import { http } from '@/api/client'
 import type { NavigationRequest, Section } from '@/api/portalNavigation'
-import { reportApi, reportError, type Comparison, type Report } from '@/api/scopedReports'
+import { reportApi, reportError, today, type Report, type ReportPage } from '@/api/scopedReports'
+import { guidanceText, permits, profileExamples, sameEvidence, type GuidanceAnswer as Answer, type GuidanceStatus, type ProfileKey } from '@/api/guidance'
+import { usePageRecheck } from '@/composables/usePageRecheck'
+import GuidanceBrief from './agent/GuidanceBrief.vue'
+import GuidanceLookup from './agent/GuidanceLookup.vue'
+import {containsSensitiveInput,metadataWarning} from '@/utils/metadataInput'
 
 const MetricAgent = defineAsyncComponent(()=>import('./ScopedMetricAgent.vue'))
 const module = Object.values(import.meta.glob<{default: Component}>('./ScopedWorkPanel.vue'))[0]
 const WorkPanel = module ? defineAsyncComponent(module) : undefined
-interface Answer {
-  id:string; label:string; revision:number; summary:string; state:string; period:string; rightPeriod:string
-  choices:Report[]; evidence:Report[]; dimensions:Comparison['dimensions']; related:Report[]; notes:string[]; focus?:string
-}
 type Recent = Pick<Answer,'id'|'label'|'period'> & {createdAt:string}
-const props=defineProps<{itemId?:string;asOf?:string;initialQuery?:string;runId?:string;datasetId?:string;metricsEnabled?:boolean}>()
-const emit=defineEmits<{navigate:[section:Section, context:NavigationRequest]}>()
+const props=defineProps<{itemId?:string;itemVersionId?:string;initialPeriod?:string;asOf?:string;initialQuery?:string;runId?:string;datasetId?:string;metricsEnabled?:boolean}>()
+const emit=defineEmits<{period:[day:string];navigate:[section:Section, context:NavigationRequest]}>()
 const root='/scoped/guidance'
 const loading=ref(true), busy=ref(false), warning=ref(''), work=ref(false)
-const status=ref({available:false,work:false,model:false})
-const canCheck=computed(()=>status.value.available && !!props.metricsEnabled)
+const closed=():GuidanceStatus=>({available:false,work:false,model:false})
+const status=ref<GuidanceStatus>(closed())
+const profile=ref<ProfileKey>('business')
+const profiles=computed(()=>status.value.profiles?.filter(p=>Object.prototype.hasOwnProperty.call(profileExamples,p.key)) || [])
+const activeProfile=computed(()=>profiles.value.find(p=>p.key===profile.value))
+const technical=computed(()=>permits(status.value,'technical'))
+const canCheck=computed(()=>!cutoff.value && status.value.available && !!props.metricsEnabled && permits(status.value,'metric'))
+const progress=ref('正在核验授权与适用版本…'),copyNotice=ref('')
+const profileParam=()=>status.value.v2?{profile:profile.value}:{}
+const versionId=ref(props.itemVersionId)
+const cutoff=ref(props.asOf)
+let generation=0
+let recheckTicket=0
 const checkingMetric=ref(false)
 watch(canCheck, allowed=>{if(!allowed)checkingMetric.value=false})
 const question=ref(props.initialQuery?.slice(0,500)||''), selected=ref(props.itemId || ''), intent=ref('auto')
-const period=ref(props.asOf || new Date().toLocaleDateString('sv-SE')), other=ref('')
+const period=ref(props.initialPeriod || today()), other=ref('')
+const boundDay=ref(period.value)
 const answer=ref<Answer|null>(null), recent=ref<Recent[]>([])
 const states={same:'一致', different:'不同',unknown:'待核',incomparable:'不可比'}
 const choices=[['lookup','查找适用表项'],['source','核对制度出处'],['compare','比较统计口径'],['mapping','核对取数字段'],
   ['join','核对关联约束'],['reconcile','核对勾稽关系'],['impact','核对同源表项'],['gaps','识别依据缺口']]
+const availableChoices=computed(()=>choices.filter(([key])=>
+  (!['mapping','join'].includes(key) || technical.value) && (key!=='impact' || permits(status.value,'lineage')) &&
+  (key!=='gaps' || permits(status.value,'governance'))))
 const binding=computed(()=>answer.value?.evidence.length===1 ? answer.value.evidence[0] : undefined)
+const workBinding=ref<Pick<Report,'datasetId'|'columnId'|'columnName'|'itemId'>>()
+// Revalidating a hidden answer must not reset the open task editor.
+watch(work,open=>{
+  const row=binding.value
+  workBinding.value=open && row && technical.value && row.datasetId && row.columnName?
+    {datasetId:row.datasetId,columnId:row.columnId,columnName:row.columnName,itemId:row.itemId}:undefined
+},{flush:'sync'})
 const messages=ref<HTMLElement>(), composer=ref<HTMLTextAreaElement>()
 const selectedName=ref(''), submitted=ref(''), historyOpen=ref(false), search=ref('')
 const filtered=computed(()=>recent.value.filter(r=>(r.label+' '+r.period).includes(search.value)))
@@ -196,18 +237,25 @@ const clock=(at:string)=>new Date(at).toLocaleTimeString('zh-CN',{hour:'2-digit'
 
 // Only the short-lived guidance index is used as history. Never cache raw question text on disk.
 const published = ref<string[]>([])
-watch([period,()=>status.value.available,work],async ([day,allowed,onTask],_,cancel)=>{
+const suggestionRefresh=ref(0)
+watch([period,()=>status.value.available,work,()=>status.value.v2,checkingMetric,cutoff,suggestionRefresh],async ([day,allowed,onTask,v2,onMetric],_,cancel)=>{
   published.value=[]
-  if(!allowed || onTask || !day)return
+  if(!allowed || onTask || onMetric || !day)return
   let expired=false
   cancel(()=>{expired=true})
   try {
-    const page=await reportApi.items({period:day},0,12)
+    const page=v2 ? (await http.get<ReportPage<Report>>('/scoped/agent/report-items',{params:{period:day,offset:0,limit:12,asOf:cutoff.value}})).data
+      : await reportApi.items({period:day},0,12)
     if(!expired) published.value=Array.from(new Set(page.data.filter(r=>!r.underReview).map(r=>r.name))).filter(name=>name.length<=120)
   } catch { /* A suggestion failure must not block a direct question. */ }
 },{immediate:true})
 const prompts=computed(()=>{
   const names=published.value
+  if(status.value.v2) {
+    if(!names.length)return []
+    const examples=profile.value==='developer' && !technical.value?profileExamples.business:profileExamples[profile.value]
+    return examples.map((text,i)=>({icon:i?BookOpenCheck:FileText,intent:'auto',text:names[i%names.length]+text}))
+  }
   if(!names.length)return []
   return [
     {icon:Database,intent:'mapping',text:names[0]+'的取数字段是什么？'},
@@ -226,81 +274,233 @@ function submitKey(event:KeyboardEvent){
   event.preventDefault()
   composer.value?.form?.requestSubmit()
 }
-function unbind(){ selected.value='';selectedName.value='';other.value='';answer.value=null;submitted.value='' }
+function unbind(){
+  versionId.value=undefined
+  selected.value=selectedName.value=other.value=''
+  invalidateAnswer()
+}
 function reset(){unbind();question.value='';warning.value='';intent.value='auto';historyOpen.value=false}
 function bind(row:Report,i:number){
   period.value=(i ? answer.value?.rightPeriod : answer.value?.period) || period.value
-  selected.value=row.itemId;selectedName.value=row.name;question.value='';intent.value='source';warning.value=''
+  selected.value=row.itemId;versionId.value=row.versionId;boundDay.value=period.value
+  selectedName.value=row.name;question.value='';intent.value='source';warning.value=''
+  emit('period',period.value)
+  if(status.value.v2)invalidateAnswer()
   composer.value?.focus()
 }
-async function update(run:()=>Promise<Answer|null>){
+function invalidateAnswer() {
+  answer.value=null
+  copyNotice.value=''
+  submitted.value=''
+}
+function commitDay() {
+  if(period.value!==boundDay.value) {
+    // The stable item can be revisited on another day. Do not reuse its old version.
+    versionId.value=undefined
+    selectedName.value=''
+    boundDay.value=period.value
+    invalidateAnswer()
+  }
+  if(period.value)emit('period',period.value)
+}
+function setMetricDay(day:string) {
+  period.value=day
+  commitDay()
+}
+function revise(){
+  const previous=answer.value
+  if(!previous)return
+  const original=submitted.value || previous.evidence[0]?.name || ''
+  unbind()
+  question.value=original
+  intent.value='auto'
+  copyNotice.value=''
+  warning.value='已清除原判断。请调整统计日、表项或核对内容，再次核对。'
+  composer.value?.focus()
+}
+function revoke() {
+  reset()
+  recent.value=[]
+  published.value=[]
+  status.value=closed()
+  work.value=checkingMetric.value=false
+}
+function failure(cause:unknown) {
+  const code=isAxiosError(cause)?cause.response?.status:0
+  invalidateAnswer()
+  if(code===401 || code===403)revoke()
+  if(code===404 || code===410 || code===409)unbind()
+  warning.value=reportError(cause)
+}
+async function update(run:()=>Promise<Answer|null>,label='正在核验授权与适用版本…'){
   if(busy.value)return
-  busy.value=true; warning.value=''
+  const ticket=++generation
+  busy.value=true
+  warning.value=copyNotice.value=''
+  progress.value=label
   try {
-    answer.value=await run()
-    recent.value=(await http.get(root)).data.data
+    const result=await run()
+    if(ticket!==generation)return
+    if(result?.perspective && result.perspective.key!==profile.value)throw Error('Profile changed')
+    answer.value=result
+    if(result) {
+      const asOf=result.assumptions?.find(item=>item.label==='资料截止日')?.value
+      if(asOf)cutoff.value=asOf
+      period.value=boundDay.value=result.period
+      emit('period',result.period)
+    }
+    progress.value='正在刷新核对记录…'
+    const rows=(await http.get<{data:Recent[]}>(root)).data.data
+    if(ticket===generation)recent.value=rows
   } catch(e) {
-    const code=isAxiosError(e)?e.response?.status:0
-    if(code!==503)answer.value=null
-    if(code===401 || code===403){reset();recent.value=[];status.value={available:false,model:false,work:false}}
-    const detail=isAxiosError(e)?e.response?.data?.detail:null
-    warning.value=typeof detail==='string'?detail:reportError(e)
+    if(ticket===generation)failure(e)
   } finally {
-    busy.value=false
-    await nextTick()
-    if(messages.value)messages.value.scrollTop=0
+    if(ticket===generation) {
+      busy.value=false
+      await nextTick()
+      if(messages.value)messages.value.scrollTop=0
+    }
   }
 }
 async function ask(){
-  if(busy.value)return
-  answer.value=null
+  if(busy.value || !period.value || !status.value.available)return
+  if(containsSensitiveInput(question.value)){warning.value=metadataWarning;return}
+  commitDay()
+  invalidateAnswer()
   submitted.value=question.value.trim()
-  await update(async()=>{
-    const result:Answer=(await http.post(root,{requestKey:crypto.randomUUID(),period:period.value,question:question.value,
-      intent:intent.value,itemId:selected.value||undefined,
-      rightPeriod:intent.value==='compare' && selected.value ? other.value : undefined})).data.data
-    question.value=''
-    if(selected.value)selectedName.value=result.evidence[0]?.name||''
-    return result
-  })
-  if(!answer.value)submitted.value=''
+  const input={requestKey:crypto.randomUUID(),period:period.value,question:question.value,
+    intent:intent.value,itemId:selected.value||undefined,...profileParam(),
+    itemVersionId:status.value.v2 && selected.value ? versionId.value : undefined,
+    asOf:status.value.v2 ? cutoff.value : undefined,
+    query:status.value.v2 && prompts.value.some(p=>p.text===question.value)
+      ? published.value.filter(n=>question.value.startsWith(n)).sort((a,b)=>b.length-a.length)[0] : undefined,
+    rightPeriod:intent.value==='compare' && selected.value ? other.value : undefined}
+  await update(async()=> (await http.post<{data:Answer}>(root,input)).data.data)
+  const result=answer.value
+  if(!result){submitted.value='';return}
+  question.value=''
+  if(selected.value) {
+    const match=result.evidence.find(r=>r.itemId===selected.value)
+    selectedName.value=match?.name || ''
+    versionId.value=match?.versionId
+  }
 }
 function applicable(row:Report){
   return '口径适用期 ' + row.validFrom + (row.validTo ? ' 至 ' + row.validTo + ' 前' : ' 起')
 }
 function choose(itemId:string){
   const row=answer.value!
-  const data={requestKey:crypto.randomUUID(),revision:row.revision,itemId}
-  const decide=async()=> (await http.post(root+'/'+row.id+'/decisions',data)).data.data
+  const data={requestKey:crypto.randomUUID(),revision:row.revision,itemId,...profileParam()}
+  const decide=async()=> (await http.post(root+'/'+encodeURIComponent(row.id)+'/decisions',data)).data.data
+  answer.value=null
   return update(async()=>{
     try {return await decide()}
     catch(e){
-      // The decision may already be committed. Repeat exactly once with the same
-      // key and version. A different selection or revoked evidence still fails.
+      // The original receipt may have been lost. Same key, same revision, one retry only.
       if(!isAxiosError(e) || (e.response && ![502,503,504].includes(e.response.status))) throw e
       return decide()
     }
-  })
+  },'正在重新核对所选表项…')
+}
+async function readAnswer(id:string) {
+  const result=(await http.get<{data:Answer}>(root+'/'+encodeURIComponent(id),{params:profileParam()})).data.data
+  if(result.id!==id)throw Error('Unexpected guidance receipt')
+  return result
 }
 function replay(id:string){
   reset()
-  return update(async()=>{
-    const result:Answer=(await http.get(root+'/'+encodeURIComponent(id))).data.data
-    period.value=result.period
-    return result
-  })
+  cutoff.value=props.asOf
+  return update(()=>readAnswer(id),'正在复核原统计日、授权与依据版本…')
+}
+async function changeProfile(e:Event) {
+  const key=(e.target as HTMLSelectElement).value as ProfileKey
+  if(busy.value || !profiles.value.some(p=>p.key===key) || key===profile.value)return
+  profile.value=key
+  const previous=answer.value
+  if(!previous)return
+  answer.value=null
+  await update(()=>readAnswer(previous.id),'正在按新视角重新核对依据…')
+}
+async function copyAnswer(){
+  const prior=answer.value
+  if(!prior || busy.value || prior.state!=='ready')return
+  const ticket=++generation
+  busy.value=true
+  progress.value='复制前正在复核授权、口径与版本…'
+  copyNotice.value=warning.value=''
+  answer.value=null
+  try {
+    const current=await readAnswer(prior.id)
+    if(ticket!==generation)return
+    if(!sameEvidence(prior,current)){
+      unbind()
+      warning.value='核对依据或版本已变化，未复制。请重新核对。'
+      return
+    }
+    answer.value=current
+    try {
+      await navigator.clipboard.writeText(guidanceText(current))
+      if(ticket===generation)copyNotice.value='已复制本次核对依据。'
+    } catch {
+      if(ticket===generation)copyNotice.value='未能写入剪贴板，请检查浏览器权限。'
+    }
+  } catch(e) {if(ticket===generation)failure(e)}
+  finally {if(ticket===generation)busy.value=false}
 }
 function assist(){ return update(async()=> (await http.post(root+'/'+answer.value!.id+'/assist')).data.data) }
 function forget(id:string){
   return update(async()=>{
-    await http.delete(root+'/'+id)
+    await http.delete(root+'/'+encodeURIComponent(id))
     if(answer.value?.id===id)reset()
     return answer.value
   })
 }
+async function readStatus(){
+  const result=(await http.get<{data:GuidanceStatus}>(root+'/status')).data.data
+  if(status.value.v2 && !result.v2)throw Error('Data scope changed')
+  return result
+}
+function applyStatus(result:GuidanceStatus){
+  status.value={...result,available:result.available && permits(result,'guidance'),
+    work:result.work && permits(result,'technical') && permits(result,'task')}
+  if(!profiles.value.some(p=>p.key===profile.value))profile.value=profiles.value[0]?.key || 'business'
+  if(!status.value.available) {
+    reset()
+    recent.value=[]
+    checkingMetric.value=false
+  }
+  if(!status.value.work)work.value=false
+  else if(!status.value.available)work.value=true
+}
+usePageRecheck(async()=>{
+  if(loading.value || !status.value.v2)return
+  const stamp=++recheckTicket
+  const previous=answer.value
+  const ticket=++generation
+  answer.value=null
+  selectedName.value=''
+  recent.value=[]
+  published.value=[]
+  busy.value=true
+  progress.value='正在重新核验访问范围…'
+  try {
+    const current=await readStatus()
+    if(stamp!==recheckTicket || ticket!==generation)return
+    applyStatus(current)
+    ++suggestionRefresh.value
+    if(!status.value.available)return
+    busy.value=false
+    await update(()=>previous?readAnswer(previous.id):Promise.resolve(null),'正在核验当前记录…')
+    if(selected.value && answer.value)selectedName.value=(answer.value as Answer).evidence.find(e=>e.itemId===selected.value)?.name || ''
+  } catch(e) {
+    if(stamp===recheckTicket) {revoke();warning.value=reportError(e)}
+  } finally {if(ticket===generation)busy.value=false}
+})
+onBeforeUnmount(()=>{++generation;++recheckTicket})
 onMounted(async()=>{
   try {
-    status.value=(await http.get(root+'/status')).data.data
+    applyStatus(await readStatus())
+    if(props.asOf && !status.value.v2){revoke();warning.value='此环境不支持历史依据核对。';return}
     work.value=status.value.work && (!status.value.available || !!props.datasetId && !props.itemId)
     if(status.value.available){
       if(props.runId && /^[a-f0-9-]{36}$/i.test(props.runId))await replay(props.runId)
@@ -444,4 +644,13 @@ fieldset>small{display:block;color:#586f92;margin:0 0 9px}
   .welcome-icon{width:45px;height:45px}.welcome-icon>svg{width:29px}
   .prompt-heading{margin:8px 1px}.prompt-grid button{min-height:54px;padding:8px}
 }
+.cutoff{display:flex;align-items:center;gap:7px;padding:8px 20px;color:#845307;background:#fff8e8;font-size:13px}
+.profile-strip,.profile-strip label{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.profile-strip{padding:9px 20px;border-bottom:1px solid #e1eafa;gap:12px;color:#536f94;background:#fbfdff;font-size:12px}
+.profile-strip label{color:#27486e;font-size:13px;font-weight:600}
+.profile-strip select{background:#edf4ff;color:#1e55b5;font:inherit;border:1px solid #c6dcfa;border-radius:8px;min-height:33px;padding:4px 9px;cursor:pointer}
+.profile-strip select:focus-visible,.response button:focus-visible,.prompt-grid button:focus-visible{outline:3px solid #5a89d9;outline-offset:2px}
+.receipt{padding:12px 0;border-top:1px solid #e1eaf8;font-size:13px;color:#365a86}
+.receipt button{margin-left:auto}
+@media(max-width:560px){.profile-strip{padding:6px 10px;gap:4px 9px}.profile-strip label{gap:5px}.profile-strip span{font-size:11px}.receipt button{margin-left:0}}
 </style>

@@ -14,7 +14,7 @@
       <div v-if="detail" class="layout">
         <nav class="nav dc-card"><button v-for="t in tabs" :key="t.key" :class="{active:tab===t.key}" @click="tab=t.key">{{t.label}}</button></nav>
         <section class="content dc-card">
-          <div class="heading"><h2>{{tabs.find(t=>t.key===tab)?.label}}</h2><el-button v-if="tab!=='audit'" type="primary" @click="open(tab==='departments'?'department':tab==='users'?'user':tab==='roles'?'role':tab==='bindings'?'binding':'asset')">新增</el-button></div>
+          <div class="heading"><h2>{{tabs.find(t=>t.key===tab)?.label}}</h2><el-button v-if="tab!=='audit' && tab!=='policy'" type="primary" @click="open(tab==='departments'?'department':tab==='users'?'user':tab==='roles'?'role':tab==='bindings'?'binding':'asset')">新增</el-button></div>
           <el-table v-if="tab==='departments'" :data="detail.departments" row-key="id"><el-table-column prop="name" label="部门名称"/><el-table-column prop="id" label="部门标识"/><el-table-column label="操作" width="100"><template #default="{row}"><el-button link type="primary" @click="editDepartment(row)">重命名</el-button></template></el-table-column></el-table>
           <el-table v-else-if="tab==='users'" :data="detail.users" row-key="id">
             <el-table-column prop="username" label="用户名" min-width="115"/><el-table-column prop="displayName" label="姓名" min-width="100"/>
@@ -34,6 +34,7 @@
             <el-table-column prop="roleCode" label="角色"/><el-table-column label="部门"><template #default="{row}">{{detail.departments.find(d=>d.id===row.departmentId)?.name || '单位级'}}</template></el-table-column>
             <el-table-column label="操作" width="100"><template #default="{row}"><el-button link type="danger" @click="unbind(row.id)">撤销</el-button></template></el-table-column>
           </el-table>
+          <AgentPolicyPanel v-else-if="tab==='policy'" :key="detail.id" :unit="detail"/>
           <el-table v-else-if="tab==='audit'" :data="auditRows"><el-table-column prop="createdAt" label="时间" min-width="170"/><el-table-column prop="actorId" label="操作人 ID"/><el-table-column prop="action" label="操作"/><el-table-column prop="objectId" label="对象标识"/></el-table>
           <el-table v-else :data="detail.assetScopes" row-key="datasetId">
             <el-table-column prop="datasetId" label="数据集 ID"/><el-table-column label="归属部门"><template #default="{row}">{{detail.departments.find(d=>d.id===row.departmentId)?.name}}</template></el-table-column>
@@ -61,6 +62,7 @@
 import {computed,onMounted,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import axios from 'axios'
+import AgentPolicyPanel from '../components/AgentPolicyPanel.vue'
 import {organizationApi,type OrganizationContext,type OrganizationDetail,type OrganizationAudit} from '@/api/client'
 type Action='tenant'|'department'|'user'|'role'|'binding'|'asset'|'reset'|'departmentEdit'|'userEdit'|'roleEdit'
 const titles:Record<Action,string>={tenant:'新增单位',department:'新增部门',user:'新增用户',role:'新增自定义角色',binding:'分配角色与部门范围',asset:'分配数据集归属',reset:'重置密码',departmentEdit:'编辑部门',userEdit:'编辑用户',roleEdit:'编辑自定义角色'}
@@ -68,7 +70,7 @@ const context=ref<OrganizationContext|null>(null),detail=ref<OrganizationDetail|
 const name=ref(''),username=ref(''),displayName=ref(''),password=ref(''),code=ref(''),permissions=ref<string[]>([]),userId=ref<number>(),roleCode=ref(''),departmentId=ref(''),datasetId=ref('')
 const selectedTenant=computed(()=>context.value?.tenants.find(t=>t.id===tenantId.value))
 const auditRows=ref<OrganizationAudit[]>([])
-const tabs=computed(()=>[{key:'departments',label:'部门管理'},{key:'users',label:'用户管理'},{key:'roles',label:'角色管理'},{key:'bindings',label:'授权管理'},{key:'audit',label:'管理审计'},...(context.value?.platform?[{key:'assets',label:'数据集归属'}]:[])])
+const tabs=computed(()=>[{key:'departments',label:'部门管理'},{key:'users',label:'用户管理'},{key:'roles',label:'角色管理'},{key:'bindings',label:'授权管理'},{key:'policy',label:'Agent 权限与岗位'},{key:'audit',label:'管理审计'},...(context.value?.platform?[{key:'assets',label:'数据集归属'}]:[])])
 function message(e:unknown){const d=axios.isAxiosError(e)?e.response?.data?.detail:undefined;return typeof d==='string'?d:'操作失败，请检查输入及授权'}
 function clearSecret(){password.value=''}
 function open(a:Action,id?:number){action.value=a;name.value='';username.value='';displayName.value='';clearSecret();code.value='';permissions.value=[];userId.value=id;roleCode.value='';departmentId.value='';datasetId.value='';dialogError.value='';dialog.value=true}

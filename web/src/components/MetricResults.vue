@@ -85,6 +85,7 @@
           </table>
         </template>
         <dl>
+          <template v-if="!agentScope || (technical && row.tableName && row.columnName)">
           <dt>结果表</dt><dd>
             <button class="link" @click="emit('locate', row)">
               {{ row.bizName }} <code>{{ row.tableName }}</code><ArrowUpRight :size="14"/>
@@ -95,9 +96,10 @@
               <code>{{ row.columnName }}</code> <ArrowUpRight :size="14"/>
             </button>
           </dd>
+          </template>
           <dt>统计粒度</dt><dd>{{ grain(row) }}</dd>
           <dt>可汇总维度</dt><dd>{{ row.additiveDimensions.join('、') || '未登记可汇总维度' }}</dd>
-          <dt>定位条件</dt><dd>{{ row.conditions || '未登记附加条件' }}</dd>
+          <template v-if="!agentScope || technical"><dt>定位条件</dt><dd>{{ row.conditions || '未登记附加条件' }}</dd></template>
         </dl>
       </article>
     </template>
@@ -107,12 +109,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowRight, ArrowUpRight, Check, CircleCheck, FileSpreadsheet, ListChecks, LocateFixed, TriangleAlert } from 'lucide-vue-next'
-import { frequencies, metricApi, resultKey, type Metric, type MetricDecision, type MetricRef, type MetricResult, type ReuseRequest } from '@/api/metricLibrary'
+import { frequencies, metricApi, agentMetricApi, resultKey, type Metric, type MetricDecision, type MetricRef, type MetricResult, type ReuseRequest } from '@/api/metricLibrary'
 import { isConflict, isUnavailable } from '@/api/scopedReports'
 
 import type { ReuseGoal } from '@/utils/metricIntent'
 
-const props = defineProps<{ metric: Metric; period: string; goal?: ReuseGoal }>()
+const props = defineProps<{ metric: Metric; period: string; goal?: ReuseGoal; agentScope?: boolean; technical?: boolean }>()
 const emit = defineEmits<{ locate: [row: MetricResult, field?: boolean]; report: [reference: MetricRef]; stale: [] }>()
 const labels: Record<MetricDecision['decision'], string> = {
   DIRECT: '可直接复用', AGGREGATE: '需要汇总', REVIEW: '需要复核', REJECT: '不可复用',
@@ -206,7 +208,7 @@ async function assess() {
   const signal = active.signal
   const body: ReuseRequest = {...request.value, frequency, unit: request.value.unit.trim(), geography: request.value.geography.trim(), dimensions: target.value}
   try {
-    const rows = await metricApi.assess(props.metric.id, body, signal)
+    const rows = await (props.agentScope ? agentMetricApi : metricApi).assess(props.metric.id, body, signal)
     if (signal.aborted) return
     // Resolve by fixed form address, never API ordering. A changed result set requires a fresh detail.
     const map = new Map(rows.map(row => [resultKey(row), row]))

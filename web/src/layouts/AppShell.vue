@@ -101,6 +101,7 @@
           <span>{{item.label}}</span><small>{{item.group}}</small>
         </button>
       </div>
+      <p v-if="portal && period" class="command-period">统计日 {{period}} · 按当期适用口径检索</p>
       <div class="command-results">
         <button v-for="item in commandSuggestions" :key="item.assetType+item.assetId"
           @click="chooseCommand(item)"><AssetIcon :type="item.assetType" :size="16" mode="inline"/><b>{{item.title}}</b><code>{{item.technicalName}}</code><small>{{item.assetType}}</small></button>
@@ -123,7 +124,7 @@ import { reportApi, today } from '@/api/scopedReports'
 import { useCapabilities } from '@/api/portalCapabilities'
 import { groups as allGroups, sections, type NavigationRequest, type Section } from '@/api/portalNavigation'
 
-const props=defineProps<{portal?:Section; metricsEnabled?:boolean; initial?:string; desktop?: boolean}>()
+const props=defineProps<{portal?:Section; period?:string; metricsEnabled?:boolean; initial?:string; desktop?: boolean}>()
 const {access}=useCapabilities()
 const groups=computed(()=>allGroups.map(g=>({...g,items:g.items.filter(i=>(i.key!=='metrics'||props.metricsEnabled!==false)&&(i.key!=='agent'||access.value.available||access.value.work))})))
 const emit=defineEmits<{navigate:[page:Section, request?:NavigationRequest]}>()
@@ -167,6 +168,7 @@ function runAssetOperation(id:string) {
 const serviceAvailable=ref<boolean|null>(null)
 let commandEpoch=0
 let lookupTimer:ReturnType<typeof setTimeout>|undefined
+watch(()=>props.period,()=>{if(commandOpen.value && props.portal)void loadCommandSuggestions()})
 watch(commandOpen, open=>{
   if(!open && props.portal){
     ++commandEpoch
@@ -181,8 +183,8 @@ watch(()=>route.fullPath,()=>{
 async function scopedSuggestions(q:string,epoch:number){
   const [data,items,metrics] = await Promise.allSettled([
     http.get<{data:ScopedDataset[]}>('/scoped/datasets',{params:{q,limit:5}}),
-    reportApi.items({q,period:today()},0,3),
-    props.metricsEnabled===false?null:http.get<{data:{id:string;name:string;code:string}[]}>('/scoped/metrics',{params:{q,period:today(),limit:3}}),
+    reportApi.items({q,period:props.period || today()},0,3),
+    props.metricsEnabled===false?null:http.get<{data:{id:string;name:string;code:string}[]}>('/scoped/metrics',{params:{q,period:props.period || today(),limit:3}}),
   ])
   if(epoch!==commandEpoch)return
   const tables = data.status==='fulfilled' ? data.value.data.data.map(t=>({
@@ -215,9 +217,9 @@ async function loadCommandSuggestions(){
 function chooseCommand(item:SearchSuggestion){
   commandOpen.value=false
   if(props.portal){
-    if(item.assetType==='TABLE')navigate('assets',{assetId:item.assetId})
-    else if(item.assetType==='METRIC')navigate('metrics',{metricId:item.assetId,period:today()})
-    else navigate('reports',{itemId:item.assetId,period:today()})
+    if(item.assetType==='TABLE')navigate('assets',{assetId:item.assetId,period:props.period})
+    else if(item.assetType==='METRIC')navigate('metrics',{metricId:item.assetId,period:props.period || today()})
+    else navigate('reports',{itemId:item.assetId,period:props.period || today()})
     return
   }
   const code=item.technicalName||item.assetId

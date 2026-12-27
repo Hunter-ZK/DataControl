@@ -82,6 +82,8 @@ def load_portal_semantics(
             http.close()
 
     authz = AuthzContext.system(purpose="portal-semantic-load")
+    # Never reuse a table (including a miss) across loads, identities or revisions.
+    tables = {}
     metrics: list[MetricDefinition] = []
     for row in rows if isinstance(rows, list) else []:
         source_id = row.get("sourceDatasetId")
@@ -91,7 +93,10 @@ def load_portal_semantics(
         name = row.get("name")
         if not all((source_id, aggregation, measure, code, name)):
             continue
-        table = metadata.get_table(authz, str(source_id))
+        key = str(source_id)
+        if key not in tables:
+            tables[key] = metadata.get_table(authz, key)
+        table = tables[key]
         if table is None:
             continue
         raw_additivity = str(row.get("timeAdditivity") or "additive").casefold()

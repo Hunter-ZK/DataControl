@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import time
+from datetime import date, datetime
 from ipaddress import ip_address
 from typing import Annotated, Any, Literal
 from contextlib import asynccontextmanager
@@ -11,7 +12,7 @@ from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request, Header
 from fastapi.responses import StreamingResponse, JSONResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from dataagent_gateway.runner import HarnessRunError, HeadlessHarnessRunner, _debug_capture_enabled
 from dataagent_gateway.quick import LocalQuickFailure, LocalQuickRunner
@@ -39,6 +40,25 @@ async def service_boundary(request: Request, call_next):
 
 
 
+class BoundAssetRef(BaseModel):
+    """A Portal-verified metadata hint, never a grant or a query result."""
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    type: Literal["TABLE"]
+    id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,80}$")
+    tableName: str = Field(max_length=256, pattern=r"^[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Za-z_0-9]*){0,2}$")
+    period: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    asOf: str | None = Field(default=None, max_length=40, pattern=r"^\d{4}-\d{2}-\d{2}([T ][0-9:.+-]+Z?)?$")
+    versionId: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.:-]{1,100}$")
+
+    @model_validator(mode="after")
+    def check_dates(self):
+        if self.period:
+            date.fromisoformat(self.period)
+        if self.asOf:
+            datetime.fromisoformat(self.asOf)
+        return self
+
+
 class QueryRequest(BaseModel):
     question: str = Field(min_length=2, max_length=16000)
     sessionId: str | None = Field(default=None, max_length=200)
@@ -47,9 +67,22 @@ class QueryRequest(BaseModel):
     taskTier: Literal["standard", "multi", "quick"] = "standard"
     publicGatewayConsent: bool = False
     quickMaxTokens: Literal[128, 256, 512] = 256
+    boundAssetRefs: list[BoundAssetRef] = Field(default_factory=list, max_length=1)
+
+    def harness_input(self) -> str:
+        if not self.boundAssetRefs:
+            return self.question.strip()
+        return json.dumps({
+            "question": self.question.strip(),
+            "boundAssetRefs": [item.model_dump(exclude_none=True) for item in self.boundAssetRefs],
+            "scope": "current_request_only",
+            "policy": "仅为本次请求的元数据定位依据。重新核验字段、时点及适用版本，不授予权限，不执行查询。",
+        }, ensure_ascii=False, separators=(",", ":"))
 
     @model_validator(mode="after")
     def check_prompt_budget(self):
+        if self.boundAssetRefs and self.runId is None:
+            raise ValueError("Bound metadata requires a run")
         # Larger composed stage context is allowed only for trusted multi-mode tasks.
         # The Portal's public question input remains capped at 4000 characters.
         if len(self.question) > 4000 and not (self.modelMode in {"local-deepseek", "deepseek"} and self.taskTier == "multi"):
@@ -160,12 +193,12 @@ async def _run_options(body, token):
 async def _authorized_run_inner(runner, body, token, options, **kwargs):
     """Renew the execution lease independently of model activity; deny stale results."""
     if access_policy.environment() == "test":
-        return await runner.run(body.question.strip(), session_id=body.sessionId, **kwargs, **options)
+        return await runner.run(body.harness_input(), session_id=body.sessionId, **kwargs, **options)
     async def renew():
         while True:
             await asyncio.sleep(10)
             await inspect_run(token, action="heartbeat")
-    work = asyncio.create_task(runner.run(body.question.strip(), session_id=body.sessionId, **kwargs, **options))
+    work = asyncio.create_task(runner.run(body.harness_input(), session_id=body.sessionId, **kwargs, **options))
     lease = asyncio.create_task(renew())
     try:
         done, _ = await asyncio.wait({work, lease}, return_when=asyncio.FIRST_COMPLETED)

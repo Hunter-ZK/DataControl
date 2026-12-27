@@ -50,7 +50,7 @@
       </aside>
     </div>
     <ScopedTableAssistant v-if="scoped && consulting && access.available && !readOnly" :row="scoped" :field="askField" :period="period"
-      @close="consulting=false" @run="id=>emit('run',id)" @unavailable="consulting=false;validate?.()"/>
+      @close="consulting=false" @run="(id,day)=>emit('run',id,day)" @unavailable="consulting=false;validate?.()"/>
     <el-drawer v-if="scoped" v-model="columnOpen" @close="columnOpen=false" :size="'min(550px,96vw)'" append-to-body title="字段详情">
       <section v-if="column && columnOpen" class="field-profile">
         <span class="dc-eyebrow">{{scoped.tableName}}</span>
@@ -145,7 +145,7 @@ function moveTab(event:KeyboardEvent,index:number){
 }
 const consulting=ref(false),askField=ref<ScopedColumn>()
 const props=defineProps<{period?:string;scoped?:ScopedDatasetDetail;readOnly?:boolean;validate?:()=>Promise<boolean>;initialField?:string;initialTab?:string;backLabel?:string}>()
-const emit=defineEmits<{expandLineage:[];back:[];run:[id:string];find:[term:string];state:[tab:string,fieldId?:string]}>()
+const emit=defineEmits<{expandLineage:[];back:[];run:[id:string,period:string];find:[term:string];state:[tab:string,fieldId?:string]}>()
 const column=ref<ScopedColumn>(),columnOpen=ref(false),naming=ref(false)
 const columnEdges=computed(()=>(props.scoped?.fieldLinks||[]).filter(e=>e.source.id===column.value?.assetId||e.target.id===column.value?.assetId))
 const focusField=ref<string>()

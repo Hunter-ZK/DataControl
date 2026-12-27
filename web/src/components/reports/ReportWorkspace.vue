@@ -14,7 +14,7 @@
         <el-button type="primary" native-type="submit" :loading="loading">查询表项</el-button>
         <el-button @click="reset">重置</el-button>
         <el-button v-if="access.available && !applied.asOf" :disabled="loading || selected?.underReview"
-          @click="emit('navigate','agent',{q:applied.q,period:applied.period,itemId:selected?.itemId})">智能指引</el-button>
+          @click="emit('navigate','agent',{q:applied.q,period:applied.period,itemId:selected?.itemId,itemVersionId:selected?.versionId})">智能指引</el-button>
       </form>
       <div class="options">
         <label><input type="checkbox" :checked="historical" @change="toggleHistory"> 按当时已知的资料回看</label>
@@ -128,7 +128,9 @@
         <div class="source-links">
           <el-button link type="primary" @click="visitSource(selected)">查看来源表</el-button>
           <el-button link type="primary" @click="emit('navigate','reports',sourceContext(selected))">查看影响</el-button>
-          <el-button link type="primary" v-if="!applied.asOf && access.available" :disabled="selected.underReview" @click="emit('navigate','agent',{ itemId: selected.itemId, period: applied.period })">交给 Data Agent</el-button>
+          <el-button link type="primary" v-if="!applied.asOf && access.available" :disabled="selected.underReview" @click="emit('navigate','agent',{ itemId: selected.itemId, itemVersionId: selected.versionId, period: applied.period })">交给 Data Agent</el-button>
+          <el-button link type="primary" v-if="applied.asOf && access.v2 && access.available" :disabled="selected.underReview"
+            @click="emit('navigate','agent',{itemId:selected.itemId,itemVersionId:selected.versionId,period:applied.period,asOf:applied.asOf})">核对历史依据</el-button>
         </div>
         <ReportFacts :row="selected"/>
         <LinkedMetrics v-if="metricsEnabled && !applied.asOf" :report-version-id="selected.versionId"
@@ -204,6 +206,7 @@ const emit = defineEmits<{
   navigate: [page: 'reports' | 'agent' | 'metrics', context: WorkspaceRequest & {metricId?:string}]
   asset: [id: string, context: WorkspaceRequest]
   remember: [context: ReportRequest]
+  period: [value: string]
   unavailable: []
 }>()
 const q = ref(props.initial.q || ''), period = ref(props.initial.period || today())
@@ -364,6 +367,7 @@ function search() {
     error.value = '请选择统计日和所需的记录截止时间。'
     return
   }
+  emit('period',period.value)
   applied.value = {
     period: period.value, q: q.value.trim() || undefined, datasetId: datasetId.value || undefined,
     topic: topic.value.trim() || undefined, asOf: historical.value ? new Date(recorded.value).toISOString() : undefined,

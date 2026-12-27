@@ -132,6 +132,13 @@ def _page(db, actor, period, q, dataset_id, topic, offset, limit, as_of, departm
         raise HTTPException(422, "检索条件超出范围")
     day, at = _day(period), _cutoff(as_of)
     stmt = _authorized_versions(db, actor, day, at, department_ids, item_id)
+    delegated = hasattr(department_ids, "fields")
+    if delegated:
+        approved = Version.column_id.in_(department_ids.fields)
+        if dataset_id or column_id or department_ids.operation in {"lineage", "technical", "governance"}:
+            stmt = stmt.where(approved)
+        else:
+            stmt = stmt.where(or_(approved, Version.dataset_id.in_(department_ids.business)))
     rank = literal(0)
     if q.strip():
         exact = func.lower(q.strip())
@@ -143,7 +150,12 @@ def _page(db, actor, period, q, dataset_id, topic, offset, limit, as_of, departm
                   Version.definition, Version.approved_alias, Version.geography, Version.table_name, Version.column_name,
                   Version.source_title, Version.source_clause, Column.cn_name, Column.standard_no,
                   Column.code_table_no)
-        stmt = stmt.where(or_(canonical, *(field.icontains(q.strip(), autoescape=True) for field in fields)))
+        technical = {Version.table_name, Version.column_name, Column.cn_name, Column.standard_no, Column.code_table_no}
+        matches = []
+        for field in fields:
+            test = field.icontains(q.strip(), autoescape=True)
+            matches.append(and_(approved, test) if delegated and field in technical else test)
+        stmt = stmt.where(or_(canonical, *matches))
     if dataset_id:
         stmt = stmt.where(Version.dataset_id == dataset_id)
     if column_id:
@@ -184,6 +196,17 @@ def _page(db, actor, period, q, dataset_id, topic, offset, limit, as_of, departm
                          if q.strip() and any(q.strip().casefold() in v.casefold() for v in values if v))})
     from backend.app.core.report_governance import mark_disputes
     mark_disputes(db, data, day)
+    if delegated:
+        for item in data:
+            if item["columnId"] not in department_ids.fields:
+                for key in ("datasetId", "columnId", "tableName", "columnName", "columnLabel", "standardNo",
+                            "codeTableNo", "joinContract", "filters", "nullPolicy", "reconciliation"):
+                    item[key] = None
+                item["citation"] = (f"{item['reportCode']}/{item['itemCode']} v{item['version']} · "
+                                    f"{item['sourceTitle']} {item['sourceClause']} · {item['period']}")
+                if item["underReview"]:
+                    item["citation"] = None
+                item["matchReason"] = "业务说明"
     total = rows[0].total
     end = offset + len(data)
     return {"code": "OK", "data": data, "total": total, "nextOffset": end if end < total else None}

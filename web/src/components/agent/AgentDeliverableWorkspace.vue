@@ -77,6 +77,8 @@ import AgentValidationPanel from './AgentValidationPanel.vue'
 import AgentTrace from './AgentTrace.vue'
 import type { AgentMessage } from './types'
 import { displaySql } from './presentation'
+import { useReceiptCheck } from './receipt'
+const verify=useReceiptCheck()
 
 const props=withDefaults(defineProps<{ messages:AgentMessage[]; tier?:'standard'|'multi'; running?:boolean }>(),{tier:'standard',running:false})
 const emit=defineEmits<{close:[]}>()
@@ -97,12 +99,16 @@ function currentContent(){
   return item.events?.length?JSON.stringify(item.events,null,2):''
 }
 async function copyCurrent(){
+  const item=selectedMessage.value
+  if(!item || !await verify(item) || selectedMessage.value!==item)return
   const content=currentContent()
   if(!content){ElMessage.info('当前栏目没有可复制的结果');return}
   try{await navigator.clipboard.writeText(content);ElMessage.success('已复制当前成果')}
   catch{ElMessage.warning('复制失败，请手动选取内容')}
 }
-function downloadCurrent(){
+async function downloadCurrent(){
+  const item=selectedMessage.value
+  if(!item || !await verify(item) || selectedMessage.value!==item)return
   const content=currentContent()
   if(!content){ElMessage.info('当前栏目没有可导出的结果');return}
   const isSql=tab.value==='sql'

@@ -224,7 +224,16 @@ export interface ServerAgentConversation {
   lastRunStatus?: string | null
 }
 
+export interface BoundAssetRef {
+  type: 'TABLE'
+  id: string
+  period?: string
+  asOf?: string
+  versionId?: string
+}
+
 export interface AgentStatus {
+  metadataOnly?: boolean
   modelMode?: AgentModelMode
   ready: boolean
   mode: string
@@ -283,6 +292,7 @@ export async function streamAgentTurn(
   taskTier: 'standard' | 'multi' | 'quick' = 'standard',
   publicGatewayConsent = false,
   quickMaxTokens: 128 | 256 | 512 = 256,
+  boundAssetRefs: BoundAssetRef[] = [],
 ): Promise<AgentResult> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-DataControl-Client': 'browser' }
   const token = legacyBearer()
@@ -295,6 +305,7 @@ export async function streamAgentTurn(
       conversationId: conversationId || undefined,
       displayQuestion: displayQuestion || undefined, taskTier,
       publicGatewayConsent, quickMaxTokens,
+      boundAssetRefs: boundAssetRefs.length ? boundAssetRefs : undefined,
     }),
     signal,
   })
@@ -307,11 +318,18 @@ export async function streamAgentTurn(
   const parseLine = (line: string) => {
     if (!line.trim()) return
     const event = JSON.parse(line) as AgentStreamEvent
+    if (signal.aborted) throw new AgentTurnCancelledError()
+    if (event.type === 'activity' && !['tool_call','tool_result'].includes(event.event?.type)) return
+    if (!['started', 'heartbeat', 'activity', 'result', 'cancelled', 'error'].includes(event.type)) return
+    if ((event.type === 'heartbeat' || event.type === 'started') && event.runId !== runId) return
     if (event.type === 'error') {
       throw new AgentStreamFailureError(event.message, event.code, event.reason)
     }
     if (event.type === 'cancelled') throw new AgentTurnCancelledError()
-    if (event.type === 'result') result = event.result
+    if (event.type === 'result') {
+      if (result) throw new Error('Unexpected second Agent result')
+      result = event.result
+    }
     onEvent(event)
   }
   try {

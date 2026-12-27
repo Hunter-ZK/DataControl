@@ -144,6 +144,7 @@ function preview(title:string,content:string) {
 }
 function ask(task:string) {
   openAssetAgent({assetType:props.kind,assetId:id.value,name:label.value,
+    versionId:typeof props.asset.versionId==='string'?props.asset.versionId:undefined,
     technicalName:code.value,task:task==='sql'?'sql':task==='explain'?'explain':'ask'})
 }
 async function toggleFavorite() {

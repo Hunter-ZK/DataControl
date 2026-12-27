@@ -48,6 +48,7 @@ class SQLValidator:
         *,
         dialect: str = "maxcompute",
         metric_id: str | None = None,
+        reference_ids: set[str] | None = None,
     ) -> ValidationResult:
         issues: list[ValidationIssue] = []
 
@@ -156,7 +157,7 @@ class SQLValidator:
                 )
             )
 
-        issues.extend(validate_sources(self._metadata, authz, tree, dialect))
+        issues.extend(validate_sources(self._metadata, authz, tree, dialect, reference_ids=reference_ids))
 
         if metric_id:
             issues.extend(self._validate_metric(authz, tree, metric_id))

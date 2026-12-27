@@ -6,7 +6,7 @@ from typing import Any
 from agent3.contracts.authz import AuthzContext
 from agent3.context.service import ContextService
 from agent3.knowledge.injection import scan_retrieved_evidence
-from agent3.knowledge.verified_sql import InMemoryVerifiedSQLStore, reference_evidence
+from agent3.knowledge.verified_sql import InMemoryVerifiedSQLStore, reference_summary
 from agent3.metadata.provider import MetadataProvider
 from agent3.semantic.compiler import SemanticCompileError, SemanticCompiler
 from agent3.semantic.models import (
@@ -100,22 +100,26 @@ class Agent3Core:
         result = self.compile_query(authz, ir)
         return {**result, "revised": True, "changedKeys": sorted(changes)}
 
-    def get_schema(self, authz: AuthzContext, table_name: str) -> dict[str, Any]:
+    def get_schema(self, authz: AuthzContext, table_name: str, *, offset: int = 0, limit: int = 24) -> dict[str, Any]:
         table = self.metadata.get_table(authz, table_name)
         if table is None:
             return {"found": False, "table": table_name}
+        from agent3.context.linker import select_columns
+        fields = select_columns(table, "", set(table.partition_fields), limit=limit, offset=offset)
         return {
             "found": True,
             "table": table.full_name,
+            "offset": offset,
+            "nextOffset": offset + len(fields) if offset + len(fields) < len(table.columns) else None,
             "description": table.description,
             "partition_fields": list(table.partition_fields),
             "partition_metadata_known": table.partition_metadata_known,
             "partition_filter_required": table.partition_filter_required,
             "engine": table.engine,
-            "columns": [asdict(column) for column in table.columns],
+            "columns": [asdict(column) for column in fields],
             "warnings": list(
                 scan_retrieved_evidence(
-                    "\n".join([table.description, *(column.description for column in table.columns)])
+                    "\n".join([table.description, *(column.description for column in fields)])
                 )
             ),
         }
@@ -252,12 +256,13 @@ class Agent3Core:
         lookup = getattr(self.metadata, "get_sql_examples", None)
         if lookup:
             try:
-                items = [reference_evidence(row) for row in lookup(authz, query, limit=limit)]
+                items = [reference_summary(row) for row in lookup(authz, query, limit=limit)]
             except (RuntimeError, ValueError, TypeError, KeyError):
                 return {"items": [], "status": "reference_service_unavailable"}
             return {"items": [item for item in items if item is not None][:limit],
                     "status": "available", "authority": "reference_only"}
-        return {"items": [asdict(item) for item in self.verified_sql.search(authz, query, limit=limit)]}
+        # Demo examples have no revision-bound source review. Use confirmed context only.
+        return {"items": [], "status": "confirmed_context_required", "authority": "reference_only"}
 
     def validate_sql(
         self,

@@ -1,12 +1,14 @@
 """Scoped, referenced answers with session-bound tool invocation."""
 
+import json
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select, delete
 from sqlalchemy.orm import Session
 
 from backend.app.api.assets import get_db
 from backend.app.api.auth import get_current_user
-from backend.app.core import auth_sessions, guidance, scoped_permissions as policy, access_policy
+from backend.app.core import agent_policy, agent_evidence, auth_sessions, guidance, scoped_permissions as policy, access_policy
 from backend.app.db.application_models import AuditLog
 from backend.app.db.guidance_models import GuidanceRun
 from backend.app.db.models import User
@@ -20,7 +22,7 @@ def ok(value):
 
 
 def has_bridge(request):
-    return access_policy.ENV in {"test", "development"} and callable(getattr(request.app.state, "guidance_bridge", None))
+    return not agent_policy.enabled() and access_policy.ENV in {"test", "development"} and callable(getattr(request.app.state, "guidance_bridge", None))
 
 
 @router.get("/status")
@@ -36,6 +38,19 @@ def status(request: Request, actor: User = Depends(get_current_user), db: Sessio
     eligible = {d for d, p in grants if p == "agent:use" and (d, "asset:read") in grants}
     work = (member is not None and not member.must_change_password
             and bool(policy.trial_departments(member.tenant_id, eligible, "WORK")))
+    if agent_policy.enabled():
+        capabilities = set(getattr(departments, "tools", []))
+        if work:
+            try:
+                task_scope = agent_evidence.issue(db, actor, "task")
+                capabilities.update(task_scope.tools & {"technical", "task", "sql_validate", "sql_generate", "draft"})
+            except HTTPException:
+                work = False
+        return ok({"available": bool(departments), "v2": True, "model": False, "work": work,
+                   "capabilities": sorted(capabilities),
+                   "profiles": agent_policy.profiles(db, member.tenant_id) if departments else [],
+                   "tools": [v for k, v in guidance.TOOLS.items()
+                             if agent_evidence.OPERATIONS.get(k, "guidance") in getattr(departments, "tools", ())]})
     return ok({"available": bool(departments), "model": bool(departments) and has_bridge(request),
                "work": work,
                "tools": list(guidance.TOOLS.values()) if departments else []})
@@ -48,18 +63,31 @@ def ask(body: guidance.Ask, actor: User = Depends(get_current_user), db: Session
 
 @router.get("")
 def recent(actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    tenant, _ = guidance.scope(db, actor)
+    tenant, scope = guidance.scope(db, actor)
     # Replays always re-resolve. The index contains no asset identifiers or labels.
     rows = db.scalars(select(GuidanceRun).where(GuidanceRun.tenant_id == tenant,
                       GuidanceRun.user_id == actor.id, GuidanceRun.expires_at > auth_sessions.now())
                       .order_by(GuidanceRun.created_at.desc(), GuidanceRun.id).limit(20))
+    if agent_policy.enabled():
+        revisions = {"guidance": scope.revision}
+        active = []
+        for row in rows:
+            op = agent_evidence.OPERATIONS.get(row.intent, "guidance")
+            if op not in scope.tools:
+                continue
+            if op not in revisions:
+                revisions[op] = agent_evidence.issue(db, actor, op).revision
+            refs = json.loads(row.references_json)
+            if refs and all(r.get("authorization") == revisions[op] for r in refs):
+                active.append(row)
+        rows = active
     return ok([{"id": row.id, "period": row.period.isoformat(), "label": guidance.TOOLS[row.intent][1],
                 "createdAt": row.created_at.isoformat() + "Z"} for row in rows])
 
 
 @router.get("/{key}")
-def replay(key: str, actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return ok(guidance.render(db, actor, key))
+def replay(key: str, profile: str = "business", actor: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return ok(guidance.render(db, actor, key, profile))
 
 
 @router.post("/{key}/decisions")

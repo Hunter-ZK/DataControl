@@ -340,3 +340,27 @@ def seed_directory(db, password_hash: str) -> dict:
         "lineage": len(links), "rules": rules,
         "queries": ["绿色贷款", "DWS_GREEN_MONTHLY", "逾期天数", "地区代码", "hidden-only"],
     }
+
+
+def ensure_policy_checker(db, password_hash):
+    """Add a separate reviewer only to the staged synthetic copy. Never repurpose another user."""
+    if access_policy.ENV not in {"test", "development"}:
+        raise RuntimeError("Local synthetic account only")
+    name, binding_id = "policy_checker", "policy-checker-UNIT_ADMIN"
+    prior = db.scalar(select(User).where(User.username == name))
+    if prior is not None:
+        binding = db.get(RoleBinding, binding_id)
+        if (binding and prior.role == "SCOPED" and binding.user_id == prior.id and binding.tenant_id == "a"
+                and binding.department_id is None and binding.role_code == "UNIT_ADMIN"):
+            return False
+        raise RuntimeError("演示审批人账号重名，已停止升级，旧样本保持原状。")
+    person = User(username=name, role="SCOPED", display_name="甲单位策略复核员",
+                  status="ENABLED", password_hash=password_hash)
+    db.add(person)
+    db.flush()
+    db.add(Membership(user_id=person.id, tenant_id="a"))
+    db.flush()
+    db.add(RoleBinding(id=binding_id, user_id=person.id, tenant_id="a", role_code="UNIT_ADMIN",
+                       department_id=None))
+    db.flush()
+    return True

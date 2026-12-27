@@ -16,7 +16,7 @@
             <div v-if="hot.length" class="hot"><span>试试搜索</span>
               <button v-for="term in hot" :key="term" @click="quick(term)">{{term}}</button>
             </div>
-            <button v-if="agent.available && keyword.trim()" class="ask" @click="navigate('agent',{q:keyword.trim()})"><Sparkles :size="15"/>向 DataAgent 提问</button>
+            <button v-if="agent.available && keyword.trim()" class="ask" @click="navigate('agent',{q:keyword.trim(),period})"><Sparkles :size="15"/>向 DataAgent 提问</button>
           </div>
           <section v-if="submitted || results.length" :class="submitted ? 'home-search-results' : 'search-suggestions'"
             aria-label="资产检索结果" aria-live="polite">
@@ -89,7 +89,7 @@
               <button class="link" @click="navigate('agent')">全部会话</button>
             </div>
             <div v-if="chats.length" class="chat-list">
-              <button v-for="chat in chats" :key="chat.id" class="recent-chat row-action" @click="navigate('agent',{ runId: chat.id })">
+              <button v-for="chat in chats" :key="chat.id" class="recent-chat row-action" @click="navigate('agent',{ runId: chat.id, period:chat.period })">
                 <Sparkles :size="15"/><span>{{chat.label}} · {{chat.period}}</span><ArrowUpRight :size="14"/>
               </button>
             </div>
@@ -153,7 +153,7 @@ import type { NavigationRequest as Request } from '@/api/portalNavigation'
 import WorkspaceArt from './WorkspaceArt.vue'
 import AssetIcon from '@/components/AssetIcon.vue'
 
-const props=defineProps<{metricsEnabled?:boolean}>()
+const props=defineProps<{metricsEnabled?:boolean;period?:string}>()
 type Page = 'metrics' | 'assets' | 'search' | 'reports' | 'agent' | 'definitions' | 'standards' | 'overview'
 const discovery=ref<MetricDiscovery>()
 const home=new AbortController()
@@ -166,7 +166,7 @@ const keyword = ref('')
 const overview = ref<ScopedCatalogIndex>()
 const {access:agent}=useCapabilities()
 const chats = ref<Chat[]>([])
-const period = today()
+const period = props.period || today()
 const reports = ref<ReportPage<Report>>()
 const reportError = ref(false)
 const sources = computed(() => {

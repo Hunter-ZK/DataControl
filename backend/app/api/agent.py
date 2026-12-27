@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from datetime import date, datetime
 import json
 import logging
 from uuid import UUID
@@ -8,20 +9,52 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from backend.app.core import agent_evidence, knowledge_epoch, report_service
 
 from backend.app.agent.runtime import AgentRuntimeError, AgentCapacityUnavailable, EmbeddedAgentGateway
 from backend.app.core.access_policy import model_allowed
 from backend.app.agent import history
 from backend.app.api.auth import get_current_user, get_optional_user
-from backend.app.db.models import User
+from backend.app.db.models import User, Dataset
 from backend.app.db.application_models import AgentTurn
 from backend.app.db.session import SessionLocal
 
 router = APIRouter(prefix="/api/v1/agent", tags=["agent"])
 
 
+class BoundTable(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["TABLE"]
+    id: str = Field(min_length=1, max_length=32)
+    period: date | None = None
+    asOf: datetime | None = None
+    versionId: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+def resolve_binding(db, context, refs):
+    if not context and not refs:
+        return []
+    if not context or not refs or len(refs) != 1:
+        raise HTTPException(409, "对象绑定已变化，请重新选择。")
+    ref = refs[0]
+    day = ref.period.isoformat() if ref.period else None
+    if (context.get("assetId") != ref.id or context.get("period") != day
+            or context.get("versionId") != ref.versionId or bool(ref.asOf) != bool(context.get("asOf"))
+            or ref.asOf and report_service._cutoff(context["asOf"]) != report_service._cutoff(ref.asOf)):
+        raise HTTPException(409, "对象绑定已变化，请重新选择。")
+    actual = db.scalar(select(Dataset.table_name).where(Dataset.asset_id == ref.id, Dataset.status == "ONLINE",
+                                                        Dataset.owner_tenant_id.is_(None)))
+    epoch = str(knowledge_epoch.current(db))
+    if (not actual or actual != context.get("tableName") or ref.versionId and ref.versionId != epoch
+            or str(context.get("catalogRevision", epoch)) != epoch):
+        raise HTTPException(409, "当前资料版本不可用，请重新选择。")
+    return [{**ref.model_dump(mode="json", exclude_none=True), "tableName": actual, "versionId": epoch}]
+
+
 class AgentQuery(BaseModel):
+    boundAssetRefs: list[BoundTable] = Field(default_factory=list, max_length=1)
     question: str = Field(min_length=2, max_length=4000)
     sessionId: str | None = Field(default=None, max_length=200)
     runId: UUID | None = None
@@ -50,6 +83,7 @@ async def agent_status(modelMode: Literal["deepseek", "free-test", "local-deepse
         "code": "OK",
         "data": {
             **asdict(status),
+            "metadataOnly": True,
             "sqlExecutionEnabled": False,
             "hiddenReasoningExposed": False,
         },
@@ -60,7 +94,8 @@ async def agent_status(modelMode: Literal["deepseek", "free-test", "local-deepse
 async def agent_query(body: AgentQuery, user: User = Depends(get_current_user)):
     # Legacy one-shot API: authenticated and deliberately stateless.
     # A caller-controlled dsh session could otherwise cross user boundaries.
-    if body.sessionId or body.conversationId:
+    agent_evidence.clean([body.question, body.displayQuestion])
+    if body.sessionId or body.conversationId or body.boundAssetRefs:
         raise HTTPException(400, detail="Use authenticated conversation stream for continuation")
     check_public_test(body.modelMode, body.publicGatewayConsent)
     if body.taskTier == "quick" and body.modelMode != "local-deepseek":
@@ -98,6 +133,7 @@ LOG = logging.getLogger("uvicorn.error")
 
 @router.post("/query/stream")
 async def agent_query_stream(body: AgentQuery, user: User | None = Depends(get_optional_user)):
+    agent_evidence.clean([body.question, body.displayQuestion])
     if body.runId is None:
         raise HTTPException(422, detail="runId is required")
     check_public_test(body.modelMode, body.publicGatewayConsent)
@@ -120,6 +156,8 @@ async def agent_query_stream(body: AgentQuery, user: User | None = Depends(get_o
             raise HTTPException(401, detail="Authentication required for server history")
         with SessionLocal() as db:
             conv = history.owned(db, user.id, str(body.conversationId))
+            context = json.loads(conv.context_asset_json) if conv.context_asset_json else None
+            bindings = resolve_binding(db, context, body.boundAssetRefs)
             if conv.task_tier != body.taskTier:
                 raise HTTPException(409, "Cannot mix task tiers within a conversation")
             effective_session = history.resumable_session(db, conv)  # Never reuse stale provider context.
@@ -128,12 +166,15 @@ async def agent_query_stream(body: AgentQuery, user: User | None = Depends(get_o
                 display_question=body.displayQuestion,
             )
     if replay:
+        with SessionLocal() as db:
+            cached_result = history.current_result(db, json.loads(previous.result_json)) if previous.result_json else {}
+
         async def cached():
             yield (json.dumps({"type": "started", "runId": run_id}, ensure_ascii=False) + "\n").encode("utf-8")
             if previous.status == "completed" and previous.result_json:
                 yield (json.dumps({
                     "type": "result",
-                    "result": history.public_answer(json.loads(previous.result_json)),
+                    "result": history.public_answer(cached_result),
                 }, ensure_ascii=False) + "\n").encode("utf-8")
             elif previous.status == "cancelled":
                 yield b'{"type":"cancelled"}\n'
@@ -157,6 +198,7 @@ async def agent_query_stream(body: AgentQuery, user: User | None = Depends(get_o
                 task_tier=body.taskTier, quick_max_tokens=body.quickMaxTokens,
                 user_id=user.id, conversation_id=str(body.conversationId),
                 auth_session_digest=getattr(user, "_auth_session_digest", None),
+                **({"bound_asset_refs": bindings} if bindings else {}),
             ):
                 try:
                     event = json.loads(line)
@@ -169,10 +211,10 @@ async def agent_query_stream(body: AgentQuery, user: User | None = Depends(get_o
                 elif event_type == "activity":
                     item = event.get("event")
                     if isinstance(item, dict) and item.get("type") == "debug_event":
+                        # Only retain the operation and decision, never a prompt or SQL trace.
                         if persisted:
-                            history.append_debug_event(run_id, item)
-                        # Detailed traces are persisted for the admin workbench and
-                        # are deliberately not forwarded into the ordinary chat UI.
+                            history.append_debug_event(run_id, {"type": "debug_event",
+                                                                "stage": "metadata", "status": "redacted"})
                         continue
                     if persisted:
                         history.append_activity(run_id, event)
@@ -226,7 +268,7 @@ async def agent_query_stream(body: AgentQuery, user: User | None = Depends(get_o
                     if persisted:
                         history.transition(
                             run_id, reason,
-                            error=f"{code}: {str(event.get('message') or 'Gateway error')[:190]}",
+                            error=code,
                         )
                     terminal = True
                     event = {

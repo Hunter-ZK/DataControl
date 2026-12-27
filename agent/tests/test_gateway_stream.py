@@ -374,3 +374,38 @@ def test_harness_without_final_answer_has_actionable_error_code(monkeypatch):
         assert events[-1]["reason"] == "failed"
 
     asyncio.run(scenario())
+
+
+def test_bound_metadata_is_structured_validated_and_local_to_one_run(monkeypatch):
+    from uuid import uuid4
+
+    import pytest
+    from pydantic import ValidationError
+
+    bound = {"type":"TABLE", "id":"DS42", "tableName":"dw.test_table", "period":"2026-09-30",
+             "asOf":"2026-10-01T04:05:06+00:00", "versionId":"V1"}
+    fields = {"question":"显示结构", "runId":uuid4(), "boundAssetRefs":[bound]}
+    for invalid in ([bound,bound], [{**bound,"period":"2026-02-30"}], [{**bound,"asOf":"some date"}],
+                    [{**bound,"tableName":"dw.test table"}], [{**bound,"secret":"invalid"}],
+                    [{**bound,"type":"COLUMN"}]):
+        with pytest.raises(ValidationError):
+            QueryRequest(**{**fields,"boundAssetRefs":invalid})
+    with pytest.raises(ValidationError):
+        QueryRequest(question="显示结构",boundAssetRefs=[bound])
+
+    monkeypatch.setenv("DATACONTROL_ENV","test")
+    seen = []
+    async def fake_run(self, question, **kwargs):
+        seen.append(question)
+        return {"status":"completed","sqlExecuted":False,"answer":"synthetic"}
+    monkeypatch.setattr(HeadlessHarnessRunner,"run",fake_run)
+
+    async def collect():
+        for body in (QueryRequest(**fields), QueryRequest(question="显示结构", runId=uuid4())):
+            response = await query_stream(body)
+            async for part in response.body_iterator:
+                assert "dw.test_table" not in str(part)
+    asyncio.run(collect())
+    assert json.loads(seen[0])["boundAssetRefs"] == [bound]
+    assert json.loads(seen[0])["scope"] == "current_request_only"
+    assert seen[1] == "显示结构"

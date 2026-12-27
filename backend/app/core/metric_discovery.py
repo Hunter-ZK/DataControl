@@ -64,7 +64,7 @@ def history(db, actor, member, day, metric_id):
         spec = specs[row.id]
         result.append(dict(versionId=row.id, version=row.version, name=row.name, topic=row.topic,
                            systemCode=row.system_code, systemName=row.system_code, effectiveFrom=row.valid_from,
-                           effectiveTo=until, definition=spec.definition, unit=spec.unit,
+                           effectiveTo=until, definition=spec.definition, unit=spec.unit, filters=spec.filters,
                            grain="、".join(dict.fromkeys(grains.get(row.id, []))) or "无可见结果粒度"))
     return result
 

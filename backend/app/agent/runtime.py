@@ -215,6 +215,7 @@ class EmbeddedAgentGateway:
         task_tier: str = "standard", quick_max_tokens: int = 256, user_id: int | None = None,
         auth_session_digest: str | None = None,
         conversation_id: str | None = None, business_task_id: str | None = None, fence: int | None = None,
+        bound_asset_refs: list[dict] | None = None,
     ) -> AsyncIterator[bytes]:
         status = await self.status(model_mode, task_tier)
         if not status.ready:
@@ -224,6 +225,8 @@ class EmbeddedAgentGateway:
             "taskTier": task_tier, "publicGatewayConsent": public_gateway_consent,
             "quickMaxTokens": quick_max_tokens,
         }
+        if bound_asset_refs:
+            body["boundAssetRefs"] = bound_asset_refs
         if session_id:
             body["sessionId"] = session_id
         try:

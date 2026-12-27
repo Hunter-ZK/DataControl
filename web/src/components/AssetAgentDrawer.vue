@@ -8,7 +8,7 @@
         <button type="button" class="close-control" aria-label="关闭 Agent 抽屉" @click="closeDrawer"><X :size="20"/></button>
       </header>
       <div v-if="context" class="asset-context">
-        <span>已关联资产 · {{context.assetType}}</span>
+        <span>{{context.assetType==='TABLE'?'已绑定数据集':'候选资产 · 需核对同名项'}} · {{context.assetType}}</span>
         <b>{{context.name}}</b><code>{{context.technicalName}}</code>
       </div>
       <div class="drawer-modes"><span><ShieldCheck :size="14"/> DeepSeek 官方 · 标准问数</span>
@@ -21,7 +21,7 @@
       <section ref="scrollRegion" class="drawer-messages" aria-live="polite">
         <div v-if="!messages.length" class="drawer-welcome">
           <Sparkles :size="30"/><h3>基于当前资产提问</h3>
-          <p>将资产标识与类型作为可追溯上下文，利用现有 Agent3 工具检索证据。回答不会执行 SQL。</p>
+          <p>仅核对获准的元数据与口径，不读取业务值，不执行 SQL。请勿粘贴样本或密钥。</p>
         </div>
         <AgentMessage v-for="(message,index) in messages" :key="context?.requestId + ':' + index" :message="message" :busy="running"
           @clarify="clarify(index,$event)"/>
@@ -50,6 +50,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { safeMessage, provideReceiptCheck } from './agent/receipt'
+import { containsSensitiveInput, metadataWarning } from '@/utils/metadataInput'
+import { usePageRecheck } from '@/composables/usePageRecheck'
 import { ArrowUpRight, PanelsTopLeft, Send, ShieldCheck, Sparkles, Square, X } from 'lucide-vue-next'
 import { ElMessage } from 'element-plus'
 import AgentTrace from '@/components/agent/AgentTrace.vue'
@@ -79,7 +82,7 @@ let requestToken=0
 
 function promptFor(c:AssetAgentContext) {
   const noun=c.assetType==='TABLE'?'数据集':c.assetType==='COLUMN'?'字段':c.assetType==='METRIC'?'指标':'数据资产'
-  const subject=noun+'“'+c.name+'”（type='+c.assetType+', asset_id='+c.assetId+', code='+c.technicalName+'）'
+  const subject=c.assetType==='TABLE'?'已绑定的数据集':noun+'“'+c.name+'”'
   if(c.task==='sql')return '请基于'+subject+'生成可信查询 SQL，核对真实字段和业务口径，明确缺失条件，不执行 SQL。'
   if(c.task==='explain')return '请根据元数据及可信证据解释'+subject+'的含义、用途与依赖关系。'
   return '请解释'+subject+'，包括用途、相关来源和可能的查询方式。'
@@ -110,23 +113,21 @@ function send(){ return runTurn() }
 async function runTurn(turn?:ClarificationTurn){
   const msg=turn?.display ?? question.value.trim()
   if(!msg||running.value||!context.value||!authenticated.value||!status.value?.ready)return
+  if(containsSensitiveInput(msg,turn?.prompt || '')){error.value=metadataWarning;return}
   const c=context.value
   error.value=''
   running.value=true;events.value=[]
   if(!turn)question.value=''
-  const first=messages.value.length===0
   try{
     if(!conversationId.value){
       const boundContext=c.assetType==='TABLE'?{
-        assetId:c.assetId,bizName:c.name,tableName:c.technicalName,
+        assetId:c.assetId,bizName:c.name,tableName:c.technicalName,versionId:c.versionId,
       }:null
       const saved=await agentApi.createConversation('资产问答 · '+c.name,'deepseek',boundContext,'standard')
       conversationId.value=saved.id
     }
     messages.value.push({role:'user',text:msg})
-    const prompt=turn?.prompt ?? (first
-      ? '当前对象：'+c.assetType+'（asset_id='+c.assetId+'，technical_name='+c.technicalName+'，name='+c.name+'）。请先通过 Agent3 MCP 获取真实资产事实并说明依据，不使用外部网络；不执行 SQL。\n问题：'+msg
-      : msg)
+    const prompt=turn?.prompt ?? msg
     controller=new AbortController()
     runId=crypto.randomUUID()
     const result=await agentApi.stream(prompt,null,runId,(update:AgentStreamEvent)=>{
@@ -134,8 +135,11 @@ async function runTurn(turn?:ClarificationTurn){
         events.value=[...events.value,update.event].slice(-120)
         void scrollBottom()
       }
-    },controller.signal,'deepseek',conversationId.value,msg,'standard',false)
-    messages.value.push(assistant(result));await scrollBottom()
+    },controller.signal,'deepseek',conversationId.value,msg,'standard',false,256,
+      c.assetType==='TABLE'?[{type:'TABLE',id:c.assetId,versionId:c.versionId}]:[])
+    if(controller.signal.aborted || context.value?.requestId!==c.requestId)return false
+    const entry=assistant(result)
+    messages.value.push(status.value?.metadataOnly?safeMessage(entry):entry);await scrollBottom()
     return true
   }catch(e){
     if(e instanceof AgentTurnCancelledError){
@@ -147,7 +151,7 @@ async function runTurn(turn?:ClarificationTurn){
 }
 async function clarify(index: number, payload: ClarificationInput) {
   if (running.value || !context.value || !authenticated.value || !status.value?.ready) return
-  const turn = clarificationTurn(messages.value, index, payload, context.value.assetId)
+  const turn = clarificationTurn(messages.value, index, payload)
   if (!turn) {
     error.value = '请检查本轮选项与问题长度。如记录不完整，请重新提问。'
     return
@@ -175,7 +179,26 @@ function continueInChat(){
     q:question.value.trim()||promptFor(c),
   }})}
 }
-onBeforeUnmount(()=>{if(running.value)ElMessage.warning('Agent 任务可能仍在服务端执行，可从会话历史查看状态。')})
+function clearResults() {
+  conversationId.value=null
+  messages.value=[]
+  events.value=[]
+  error.value='原会话或授权已变化，请重新核对。'
+}
+provideReceiptCheck(()=>conversationId.value,()=>messages.value,clearResults,()=>!!status.value?.metadataOnly)
+usePageRecheck(async()=>{
+  const id=conversationId.value
+  if(!visible.value || !id || running.value || !status.value?.metadataOnly)return
+  const token=++requestToken
+  messages.value=[]
+  try{
+    const current=(await agentApi.conversations()).find(row=>row.id===id)
+    if(token!==requestToken || id!==conversationId.value || running.value)return
+    if(!current)return clearResults()
+    messages.value=(current.messages as Message[]).map(safeMessage)
+  }catch{if(token===requestToken && id===conversationId.value)clearResults()}
+})
+onBeforeUnmount(()=>{++requestToken;controller?.abort();if(running.value)ElMessage.warning('Agent 任务可能仍在服务端执行，可从会话历史查看状态。')})
 </script>
 
 <style scoped>

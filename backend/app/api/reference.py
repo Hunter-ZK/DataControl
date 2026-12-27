@@ -151,6 +151,8 @@ def data_standards(keyword: str | None = None, db: Session = Depends(get_db)):
 
 @router.get("/word-roots")
 def word_roots(keyword: str | None = None, db: Session = Depends(get_db)):
+    from backend.app.core import knowledge_epoch
+    revision = knowledge_epoch.current(db)
     stmt = select(WordRoot)
     if keyword:
         like = f"%{keyword}%"
@@ -163,7 +165,7 @@ def word_roots(keyword: str | None = None, db: Session = Depends(get_db)):
         "data": [
             {
                 "assetId": row.asset_id,
-                "root": row.root_en,
+                "root": row.root_en, "version": str(revision),
                 "cnName": row.cn_name,
                 "enFull": row.en_full,
                 "synonyms": row.synonyms,

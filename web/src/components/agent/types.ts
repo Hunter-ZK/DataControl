@@ -25,6 +25,9 @@ export type AgentMessage = {
 
 export type ContextAsset = {
   assetId: string
+  period?: string
+  asOf?: string
+  versionId?: string
   tableName: string
   bizName?: string | null
 }

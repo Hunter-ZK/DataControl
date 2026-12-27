@@ -106,8 +106,19 @@ def _epoch_ms(value: datetime) -> int:
     return int(value.timestamp() * 1000)
 
 
+def current_result(db, payload):
+    try:
+        knowledge_epoch.assert_current(db, payload.get("knowledgeRevision"))
+    except knowledge_epoch.KnowledgeChanged:
+        return {"answer": "知识版本已变化，请重新生成。", "sqlExecuted": False}
+    if payload.get("sql") and payload.get("validationState") != "passed":
+        return {"answer": "旧稿缺少静态核验，请重新生成。", "sqlExecuted": False}
+    return payload
+
+
 def serialize(db: Session, conv: AgentConversation) -> dict:
     messages = _decode(conv.legacy_messages_json, [])[:80]
+    messages = [m for m in messages if isinstance(m, dict) and not m.get("sql")]
     turns = db.execute(
         select(AgentTurn).where(AgentTurn.conversation_id == conv.id)
         .order_by(AgentTurn.created_at, AgentTurn.id)
@@ -115,7 +126,7 @@ def serialize(db: Session, conv: AgentConversation) -> dict:
     for turn in turns:
         messages.append({"role": "user", "text": turn.display_question or turn.question})
         if turn.status == "completed":
-            result = _decode(turn.result_json, {})
+            result = current_result(db, _decode(turn.result_json, {}))
             messages.append({
                 "role": "assistant", "text": result.get("answer") or "分析完成。",
                 **{k: result[k] for k in ("summary", "sql", "validation", "validationState",

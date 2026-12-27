@@ -8,6 +8,16 @@ from backend.app.core import access_policy
 from backend.app.db.lineage_models import ColumnLineage
 from backend.app.db.models import ChangeLog, Dataset, TableLineage
 
+# Approved synonyms for the 2026 desktop fixture. Distinct business roles
+# intentionally have no shared default. Evidence selection always requires a binding.
+AGENT_TERMS = {
+    "currency": ("币种", "货币", "币别", "ccy"),
+    "stat_date": ("统计日", "统计日期", "统计时点", "as of date"),
+    "org_region": ("机构所在地", "报送机构所在地"),
+    "client_region": ("客户所在地", "客户地区"),
+    "green_balance": ("绿贷余额", "绿色贷款余额", "green loan balance"),
+}
+
 CODES = {
     "DC-CURRENCY": (("CNY", "人民币"), ("USD", "美元"), ("EUR", "欧元")),
     "DC-AREA": (("A01", "演练东区"), ("A02", "演练西区"), ("A99", "待核定地区")),

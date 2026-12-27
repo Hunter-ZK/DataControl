@@ -73,8 +73,8 @@
           <div v-if="modelMode==='local-deepseek' && taskTier==='quick'" class="runtime-warning"><Zap :size="18"/><span>极速模式：仅参考本次问题，单次调用本地模型并尝试关闭深度思考；不读取历史对话、不查询元数据、不调用 Agent 工具或校验 SQL。可信问数请切换标准模式。</span></div>
           <div v-if="contextAsset" class="context-strip">
             <Database :size="17" />
-            <div><span>当前数据资产</span><b>{{ contextAsset.bizName || contextAsset.tableName }}</b><code>{{ contextAsset.tableName }}</code></div>
-            <button @click="clearContext"><X :size="15" />清除</button>
+            <div><span>当前数据资产</span><b>{{ contextAsset.bizName || contextAsset.tableName }}</b><code>{{ contextAsset.tableName }}</code><span v-if="contextAsset.period">统计日 {{contextAsset.period}}</span></div>
+            <button :disabled="loading" @click="clearContext"><X :size="15" />清除</button>
           </div>
           <div v-if="!status?.ready" class="runtime-warning"><TriangleAlert :size="18" /><span>{{ agentUnavailableReason }}</span></div>
 
@@ -133,7 +133,7 @@
               </button>
             </div>
 
-            <article v-if="loading" class="loading-answer">
+            <article v-if="loading" class="loading-answer" role="status" aria-live="polite">
               <div class="loading-label">
                 <span class="agent-avatar"><LoaderCircle class="spin" :size="16" /></span>
                 <b>{{ stopRequested ? '正在停止任务' : 'DataAgent 正在分析' }}</b>
@@ -141,7 +141,7 @@
               </div>
               <p v-if="taskTier==='quick'">本地 CPU 模型单次生成中{{liveElapsedMs>0?'，已运行 '+Math.floor(liveElapsedMs/1000)+' 秒':''}}；不调用 MCP 工具。服务器每 10 秒发送一次保活信号。</p>
               <template v-else>
-                <p>{{ liveEvents.length ? '以下步骤来自真实 Agent3 工具调用，完成后将展示证据与最终答案。' : '已开始处理，等待 Agent3 返回实际工具步骤。' }}</p>
+                <p>{{ liveEvents.length ? '以下为本轮工具记录，最终校验结论以回答为准。' : accepted ? '服务端已受理，等待首个工具记录或最终回答。' : '正在提交请求…' }}<span v-if="liveElapsedMs>0"> · 已等待 {{Math.floor(liveElapsedMs/1000)}} 秒</span></p>
                 <AgentTaskJourney :events="liveEvents" :tier="taskTier" :running="true"/>
               </template>
             </article>
@@ -154,13 +154,13 @@
                 v-model="question"
                 rows="1"
                 :disabled="!status?.ready || loading"
-                placeholder="输入你的问题，例如：今年贷款增长怎么样？"
+                placeholder="输入你的问题，例如贷款同比增长的口径是什么？"
                 @input="resizeComposer"
                 @keydown.enter.exact.prevent="submit"
               />
               <button class="send" :disabled="!status?.ready || loading || !question.trim()" @click="submit" title="发送问题" aria-label="发送问题"><ArrowUp :size="22" /></button>
             </div>
-            <div class="composer-hint"><span>Enter 发送 · Shift+Enter 换行</span><span><ShieldCheck :size="16" />资产依据 · SQL 静态校验 · 不执行查询</span></div>
+            <div class="composer-hint"><span>Enter 发送 · Shift+Enter 换行</span><span><ShieldCheck :size="16" />仅限元数据 · 请勿粘贴业务数据或凭据</span></div>
           </div>
         </section>
         <AgentDeliverableWorkspace v-if="workspaceOpen" :messages="messages" :tier="taskTier==='quick'?'standard':taskTier" :running="loading" @close="workspaceOpen=false"/>
@@ -198,7 +198,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { boundTable, cleanHistory, provideReceiptCheck, safeMessage } from '@/components/agent/receipt'
+import { containsSensitiveInput, metadataWarning } from '@/utils/metadataInput'
+import { usePageRecheck } from '@/composables/usePageRecheck'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowUp, ArrowUpRight, ChartNoAxesCombined, Code2, Copy, Cpu, Database, History, LoaderCircle, PanelRight, PanelsTopLeft, RotateCcw, ShieldCheck, Sparkles, Square, ThumbsDown, ThumbsUp, TriangleAlert, Workflow, X, Zap } from 'lucide-vue-next'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -219,6 +222,10 @@ import { useAgentConversations } from '@/composables/useAgentConversations'
 const route = useRoute()
 const router = useRouter()
 const status = ref<AgentStatus | null>(null)
+const strict=ref(true)
+const accepted=ref(false)
+let alive=true
+let replayEpoch=0
 const modelMode = ref<AgentModelMode>('deepseek')
 async function chooseModel(value: AgentModelMode) {
   if (loading.value || modelMode.value === value) return
@@ -305,7 +312,7 @@ const suggestedPrompts = computed(() => {
   const dims = latestAnswer.value?.evidence?.dimensions || []
   if (!latestAnswer.value?.sql) return []
   const prompts = ['解释这个 SQL 的统计口径']
-  if (dims.includes('region_code')) prompts.push('仅查看广东省的结果')
+  if (dims.includes('region_code')) prompts.push('解释地区筛选条件')
   if (dims.includes('org_code')) prompts.push('改为按机构统计')
   return prompts.slice(0, 3)
 })
@@ -316,6 +323,7 @@ const contextAsset = ref<ContextAsset | null>(null)
 
 const {
   conversations,
+  rememberedServerId,
   activeConversationId,
   searchQuery,
   conversationGroups,
@@ -333,7 +341,13 @@ const {
   hasUnscopedLegacy,
   adoptUnscopedLegacy,
   declineUnscopedLegacy,
-} = useAgentConversations()
+} = useAgentConversations(()=>strict.value)
+const checkReceipt=provideReceiptCheck(
+  ()=>conversations.value.find(c=>c.id===activeConversationId.value)?.serverId,
+  ()=>messages.value,
+  ()=>{conversations.value=[];clearActive();resetConversationState()},
+  ()=>strict.value,
+)
 
 const quickPrompts = computed(() => taskTier.value === 'quick' ? [
   '解释 ODS、DWD、DWS 的区别',
@@ -343,10 +357,10 @@ const quickPrompts = computed(() => taskTier.value === 'quick' ? [
   '给我几个规范的字段命名建议',
   '如何写好业务需求说明？',
 ] : [
-  '今年贷款增长怎么样？',
-  '本期各地区贷款余额是多少？',
-  '各地区不良贷款率是多少？',
-  '贷款余额最高的前 10 个地区',
+  '贷款同比增长的统计口径是什么？',
+  '按地区统计贷款余额需要哪些字段？',
+  '不良贷款率的分子和分母如何定义？',
+  '如何避免跨期重复汇总贷款余额？',
   '广东省人民币贷款余额怎么统计？',
   '贷款余额使用哪张数据表？',
 ])
@@ -358,7 +372,10 @@ async function refreshStatus() {
   try {
     const state = await agentApi.status(chosen, selectedTier)
     if (serial === statusRequestSerial && chosen === modelMode.value
-        && selectedTier === taskTier.value) status.value = state
+        && selectedTier === taskTier.value) {
+      status.value = state
+      strict.value=state.metadataOnly===true
+    }
   } catch {
     if (serial === statusRequestSerial) status.value = null
   }
@@ -369,7 +386,11 @@ async function loadContext() {
   if (!asset) { contextAsset.value = null; return }
   try {
     const row = await assetApi.table(asset)
-    contextAsset.value = { assetId: String(row.assetId), tableName: String(row.tableName), bizName: row.bizName ? String(row.bizName) : null }
+    contextAsset.value = { assetId: String(row.assetId), tableName: String(row.tableName),
+      bizName: row.bizName ? String(row.bizName) : null,
+      versionId: typeof row.versionId==='string' ? row.versionId : undefined,
+      period: typeof route.query.period==='string' ? route.query.period : undefined,
+      asOf: typeof route.query.asOf==='string' ? route.query.asOf : undefined }
   } catch { contextAsset.value = null }
 }
 
@@ -387,6 +408,10 @@ async function selectConversation(conversation: AgentConversation) {
   mobileHistoryOpen.value = false
   workspaceOpen.value=false
   if (route.query.asset || route.query.q) await router.replace({ name: 'agent' })
+  if(strict.value){
+    if(conversation.serverId)await recheckHistory(conversation.serverId)
+    return
+  }
   const selected = activateConversation(conversation.id)
   if (selected) {
     restoreConversation(selected)
@@ -421,6 +446,7 @@ function resetConversationState() { sessionId.value = null; messages.value = [];
 
 async function newSession() {
   if (loading.value) return
+  ++replayEpoch
   mobileHistoryOpen.value = false
   clearActive(); resetConversationState()
   modelMode.value='deepseek';taskTier.value='standard'
@@ -429,14 +455,15 @@ async function newSession() {
 }
 
 async function clearContext() {
-  contextAsset.value = null
-  syncActive(messages.value, sessionId.value, null, modelMode.value)
+  if(loading.value)return
+  clearActive()
+  resetConversationState()
   await router.replace({ name: 'agent' })
 }
 
 function usePrompt(value: string) {
   question.value = value
-  nextTick(() => { resizeComposer(); submit() })
+  nextTick(() => { resizeComposer(); composer.value?.focus() })
 }
 
 async function scrollBottom() {
@@ -482,6 +509,7 @@ function reportAgentDevtools(result: AgentResult) {
 }
 
 function onAgentStreamEvent(update: AgentStreamEvent) {
+  if(update.type==='started'){accepted.value=true;return}
   if (update.type === 'heartbeat') {
     if (Number.isFinite(update.elapsedMs) && update.elapsedMs >= 0) {
       liveElapsedMs.value = Math.max(liveElapsedMs.value, update.elapsedMs)
@@ -496,7 +524,9 @@ function onAgentStreamEvent(update: AgentStreamEvent) {
 
 async function copyLatestAnswer() {
   if (!latestAnswer.value) return
-  try { await navigator.clipboard.writeText(latestAnswer.value.text); ElMessage.success('已复制回答') }
+  const item=latestAnswer.value
+  if(!await checkReceipt(item) || latestAnswer.value!==item)return
+  try { await navigator.clipboard.writeText(item.text); ElMessage.success('已复制回答') }
   catch { ElMessage.warning('复制失败，请手动选择内容。') }
 }
 function recordFeedback(value: 'useful' | 'incorrect') {
@@ -521,6 +551,7 @@ async function stopAgentTurn() {
   // closes this browser's stream and must not be mistaken for a server-side stop.
   try {
     const outcome = await agentApi.cancel(runId)
+    if(runId!==activeRunId)return
     if (!outcome.cancelled) {
       stopRequested.value = false
       ElMessage.warning('服务端未确认取消，正在等待任务最终状态；请勿将其视为已停止。')
@@ -539,6 +570,7 @@ async function runAgentTurn(displayText: string, prompt: string, createTitle?: s
     await router.push({ name: 'login', query: { redirect: '/agent' } })
     return
   }
+  if(containsSensitiveInput(displayText,prompt)){ElMessage.warning(metadataWarning);return false}
   const existing = conversations.value.find(c => c.id === activeConversationId.value)
   const selectedMode = modelMode.value
   if (existing && existing.modelMode !== selectedMode) {
@@ -554,6 +586,8 @@ async function runAgentTurn(displayText: string, prompt: string, createTitle?: s
   }
   messages.value.push({ role: 'user', text: displayText })
   syncActive(messages.value, sessionId.value, contextAsset.value, selectedMode)
+  ++replayEpoch
+  accepted.value=false
   loading.value = true
   if (activeConversationId.value) {
     const active = conversations.value.find((c) => c.id === activeConversationId.value)
@@ -574,28 +608,32 @@ async function runAgentTurn(displayText: string, prompt: string, createTitle?: s
   stopRequested.value = false
   liveEvents.value = []
   liveElapsedMs.value = 0
-  activeRunId = crypto.randomUUID()
+  const turnId=crypto.randomUUID()
+  activeRunId = turnId
   activeController = new AbortController()
   await scrollBottom()
   try {
     const serverId = conversations.value.find((c) => c.id === activeConversationId.value)?.serverId || null
-    const result = await agentApi.stream(prompt, sessionId.value, activeRunId,
-      onAgentStreamEvent, activeController.signal, selectedMode, serverId, displayText,
-      taskTier.value, selectedMode==='free-test', quickMaxTokens.value)
+    if(!alive || !serverId)return false
+    const result = await agentApi.stream(prompt, null, turnId,
+      event=>{if(activeRunId===turnId && alive)onAgentStreamEvent(event)}, activeController.signal, selectedMode, serverId, displayText,
+      taskTier.value, selectedMode==='free-test', quickMaxTokens.value, boundTable(contextAsset.value))
+    if(!alive || activeRunId!==turnId)return false
     reportAgentDevtools(result)
-    if (result.sessionId) sessionId.value = result.sessionId
-    messages.value.push(assistantMessage(result))
+    const item=assistantMessage(result)
+    messages.value.push(strict.value?safeMessage(item):item)
     syncActive(messages.value, sessionId.value, contextAsset.value, modelMode.value)
     await scrollBottom()
     return true
   } catch (error) {
+    if(!alive || activeRunId!==turnId)return false
     if (error instanceof AgentTurnCancelledError) {
       // A partially written dsh session must not be silently resumed.
       sessionId.value = null
-      messages.value.push({ role: 'assistant', events: liveEvents.value, text: '本轮任务已停止，未生成可采信的最终结果。Agent 会话上下文已重置，请重新发起需要的查询。' })
+      messages.value.push({ role: 'assistant', events: liveEvents.value, text: '本轮已停止，未产生最终结果。会话和已选条件已保留，继续时将重新核对依据。' })
       syncActive(messages.value, sessionId.value, contextAsset.value, modelMode.value)
     } else {
-      console.error('DataAgent query failed', error)
+      // Keep prompt and response bodies out of the browser console.
       // Never reuse an interrupted or failed Harness session.
       sessionId.value = null
       let explanation: string
@@ -634,15 +672,12 @@ async function submit() {
   if (!userQuestion || !status.value?.ready || loading.value) return
   question.value = ''
   resizeComposer()
-  const prompt = contextAsset.value
-    ? `当前问题针对 DataControl 数据资产：${contextAsset.value.bizName || contextAsset.value.tableName}（asset_id=${contextAsset.value.assetId}，table=${contextAsset.value.tableName}）。请优先通过 Agent3 MCP 读取该资产及关联内部事实后回答，不要凭空猜测，不使用外部网络。\n用户问题：${userQuestion}`
-    : userQuestion
-  await runAgentTurn(userQuestion, prompt, userQuestion)
+  await runAgentTurn(userQuestion, userQuestion, userQuestion)
 }
 
 async function submitClarification(index: number, payload: ClarificationInput) {
   if (modelMode.value !== 'deepseek' || loading.value || !status.value?.ready) return
-  const turn = clarificationTurn(messages.value, index, payload, contextAsset.value?.assetId)
+  const turn = clarificationTurn(messages.value, index, payload)
   if (!turn) {
     ElMessage.warning('请检查本轮选项与问题长度。如记录不完整，请重新提问。')
     return
@@ -655,6 +690,54 @@ async function submitClarification(index: number, payload: ClarificationInput) {
     syncActive(messages.value, sessionId.value, contextAsset.value, modelMode.value)
   }
 }
+
+async function recheckHistory(id:string|null) {
+  if(loading.value || !alive)return
+  const ticket=++replayEpoch
+  const prior=messages.value
+  const draft=question.value
+  if(id){
+    messages.value=[]
+    contextAsset.value=null
+    workspaceOpen.value=inspectorOpen.value=false
+  }
+  try {
+    const rows=await agentApi.conversations()
+    if(ticket!==replayEpoch || !alive)return
+    const fresh=cleanHistory(rows as unknown as AgentConversation[])
+    mergeServer(fresh)
+    if(!id)return
+    const current=conversations.value.find(row=>row.serverId===id)
+    if(!current)throw Error('Conversation unavailable')
+    const same=current.id===activeConversationId.value
+    if(same) {
+      current.messages.forEach((entry,i)=>{
+        const old=prior[i]
+        if(entry.clarification && old?.clarification?.id===entry.clarification.id &&
+           JSON.stringify(entry.clarification.options)===JSON.stringify(old.clarification.options)){
+          entry.clarificationSelection=old.clarificationSelection
+          entry.clarificationResolved=old.clarificationResolved
+        }
+      })
+    }
+    activateConversation(current.id)
+    restoreConversation(current)
+    question.value=same?draft:''
+    await refreshStatus()
+  } catch {
+    if(ticket!==replayEpoch || !alive)return
+    conversations.value=[]
+    if(id){clearActive();resetConversationState()}
+    ElMessage.warning('会话或授权暂时无法核验，未显示旧回答。')
+  }
+}
+usePageRecheck(async()=>{
+  if(!strict.value || loading.value)return
+  const id=conversations.value.find(c=>c.id===activeConversationId.value)?.serverId
+  if(id)await recheckHistory(id)
+  else if(contextAsset.value && route.query.asset)await loadContext()
+})
+onBeforeUnmount(()=>{alive=false;++replayEpoch;activeController?.abort()})
 
 async function refreshServerHistory() {
   if (!localStorage.getItem('datacontrol_token')) return
@@ -690,8 +773,9 @@ onMounted(async () => {
     await router.replace({ name: 'login', query: { redirect: route.fullPath } })
     return
   }
+  await refreshStatus()
   loadConversations()
-  if (hasUnscopedLegacy()) {
+  if (!strict.value && hasUnscopedLegacy()) {
     try {
       await ElMessageBox.confirm(
         '发现旧版本未标记所属账号的浏览器会话。为避免账号间混用，默认不会展示。确认这些记录属于当前登录账号后，是否导入当前账号？',
@@ -708,11 +792,16 @@ onMounted(async () => {
     modelMode.value = 'deepseek'
     if (hasRouteAsset) await loadContext()
     if (initialQuestion) question.value = initialQuestion
-  } else {
+  } else if(!strict.value) {
     const restored = restoreLast()
     if (restored) restoreConversation(restored)
   }
-  await refreshStatus()
+  if(strict.value){
+    const requested=typeof route.query.conversationId==='string'?route.query.conversationId:null
+    await recheckHistory(requested || (hasRouteAsset || initialQuestion ? null:rememberedServerId()))
+    resizeComposer()
+    return
+  }
   await refreshServerHistory()
   const requestedId = typeof route.query.conversationId === 'string' ? route.query.conversationId : null
   if (requestedId) {

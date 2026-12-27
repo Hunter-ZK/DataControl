@@ -232,6 +232,7 @@ const props = defineProps<{initial: NavigationRequest}>()
 const emit = defineEmits<{
   navigate: [section: Section, context: NavigationRequest]
   remember: [context: NavigationRequest]
+  period: [value: string]
   unavailable: []
 }>()
 const limit = 20
@@ -321,6 +322,7 @@ function submit() {
   if (!period.value || tooMany.value) return
   const q = !metricId && view.value==='search' ? search.value.trim() || undefined : applied.value.q
   applied.value = {...applied.value, period:period.value, q}
+  emit('period',period.value)
   void load(metricId?offset.value:0)
 }
 function lastMonth() {
