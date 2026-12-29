@@ -64,7 +64,7 @@ def _member(db, actor, write=False):
     return member
 
 
-def _target(db, actor, member, body):
+def _target(db, actor, body):
     key = body.targetId
     if body.kind == "metric":
         scoped_metrics.enabled()
@@ -176,7 +176,7 @@ def _record(db, actor, row, action, note):
 def submit(body: Submission, actor: Actor, db: DB):
     agent_evidence.clean([body.attribute, body.description, body.proposal])
     member = _member(db, actor, True)
-    department, dataset, label = _target(db, actor, member, body)
+    department, dataset, label = _target(db, actor, body)
     row = Correction(id=str(uuid4()), tenant_id=member.tenant_id, department_id=department,
                      author_id=actor.id, kind=body.kind, target_id=body.targetId, dataset_id=dataset,
                      label=label, attribute=body.attribute, description=body.description,

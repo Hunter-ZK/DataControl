@@ -205,3 +205,25 @@ def test_fresh_upgrade_matches_alembic_metadata(tmp_path: Path) -> None:
     env = {**os.environ, "DATACONTROL_DATABASE_URL": f"sqlite:///{tmp_path / 'metadata.db'}"}
     for args in (("upgrade", "head"), ("check",)):
         subprocess.run([sys.executable, "-m", "alembic", *args], cwd=ROOT, check=True, env=env)
+
+
+def test_correction_upgrade_checks_bootstrapped_schema_before_stamping(tmp_path: Path) -> None:
+    path = tmp_path / "correction.db"
+    env = dict(os.environ, DATACONTROL_DATABASE_URL=f"sqlite:///{path}")
+    command = [sys.executable, "-m", "alembic", "upgrade", "head"]
+    subprocess.run(command, cwd=ROOT, env=env, capture_output=True, check=True)
+    db = sqlite3.connect(path)
+    try:
+        # A complete schema left by a bootstrap is accepted.
+        with db:
+            db.execute("UPDATE alembic_version SET version_num='20261227_0032'")
+        subprocess.run(command, cwd=ROOT, env=env, capture_output=True, check=True)
+        assert db.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "20261229_0033"
+        with db:
+            db.execute("UPDATE alembic_version SET version_num='20261227_0032'")
+            db.execute("DROP INDEX ix_correction_inbox")
+        refused = subprocess.run(command, cwd=ROOT, env=env, capture_output=True)
+        assert refused.returncode and b"Incompatible biz_metadata_correction" in refused.stderr
+        assert db.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "20261227_0032"
+    finally:
+        db.close()

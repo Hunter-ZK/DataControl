@@ -20,6 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     if os.getenv("DATACONTROL_ENV") != "test":
         raise SystemExit("PostgreSQL verification requires DATACONTROL_ENV=test")
+    # libpq can route a loopback hostname to a different address via these settings.
+    if os.getenv("PGHOSTADDR") or os.getenv("PGSERVICE"):
+        raise SystemExit("Unset PGHOSTADDR and PGSERVICE before PostgreSQL verification")
     url = make_url(os.environ["DATACONTROL_TEST_POSTGRES_URL"])
     if (url.drivername != "postgresql+psycopg" or url.host not in {"localhost", "127.0.0.1", "::1"}
             or not (url.database or "").startswith("dc_test_") or url.query):

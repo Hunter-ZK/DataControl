@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import secrets
 import os
 from threading import Barrier
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import create_engine, select, text
@@ -52,6 +53,35 @@ def test_transactional_epoch_and_tenant_constraints(pg):
             db.flush()
         db.rollback()
         assert knowledge_epoch.current(db) == before
+
+
+def test_migrated_business_task_admission(pg, monkeypatch):
+    """Use the Alembic schema before organization fixtures add tenants."""
+    from backend.app.agent import business_tasks as tasks, run_grants
+    from backend.tests.test_business_tasks import result
+
+    monkeypatch.setenv("DATACONTROL_AGENT_POSTGRES", "1")
+    monkeypatch.delenv("DATACONTROL_SCOPED_PILOT", raising=False)
+    with pg.connect() as conn, Session(conn, expire_on_commit=False, join_transaction_mode="create_savepoint") as db:
+        conn.begin()  # Session commits release savepoints. Connection close rolls back the legacy user.
+        owner = User(username="task_owner", display_name="Synthetic")
+        db.add(owner)
+        db.commit()
+        revision = knowledge_epoch.current(db)
+        assert revision > 0
+        task = tasks.create(db, owner.id, str(uuid4()), "fixture")
+        claim = tasks.claim(db)
+        assert claim and claim["taskId"] == task.id
+        identity = dict(run_id=str(uuid4()), model_mode="local-deepseek", task_tier="multi")
+        token = run_grants.issue(db, user_id=owner.id, purpose="business", resource_id=task.id,
+                                 fence=claim["fence"], **identity)
+        assert run_grants.activate(db, token, **identity)["knowledgeRevision"] == revision
+        assert run_grants.heartbeat(db, token)["runId"] == identity["run_id"]
+        run_grants.revoke(db, token)
+        with pytest.raises(run_grants.GrantDenied):
+            run_grants.verify(db, token, require_active=True)
+        tasks.publish_draft(db, task.id, claim["fence"], result(knowledgeRevision=revision))
+        assert tasks.owned(db, owner.id, task.id).status == "waiting_review"
 
 
 def test_organization_writer_serialization(pg):

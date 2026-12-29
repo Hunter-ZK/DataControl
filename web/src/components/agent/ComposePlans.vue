@@ -9,8 +9,15 @@ const plans=computed(()=>props.items.filter((r):r is Extract<Reference,{kind:'pl
   r.kind==='plan' && r.input.mode==='fields'))
 const preview=ref<JointPlan>(), busy=ref(false), notice=ref('')
 const sources=computed(()=>plans.value.map(({id,receipt})=>({id,receipt})))
-const compatible=computed(()=>plans.value.length===2 && plans.value.every(p=>
-  p.input.profile===plans.value[0].input.profile && p.input.period===props.day && p.period===props.day))
+const guidance=computed(()=>{
+  const [first,second]=plans.value
+  if(plans.value.length>2)return '仅能组合两份字段方案，请先移除多余的方案。'
+  if(!second)return '请再加入一份不同的已审关联。选择相同的统计日和岗位视角，组合结果保留第一份方案的左表粒度。'
+  if(first.input.relationId===second.input.relationId)return '两份方案使用了同一条关联，请移除一份，改选连接第三张表的已审关联。'
+  if(first.input.profile!==second.input.profile)return '两份方案的岗位视角不同，请用相同岗位重新生成。'
+  if(plans.value.some(p=>p.input.period!==props.day || p.period!==props.day))return '统计日已改变，请重新生成两份方案。'
+  return ''
+})
 let generation=0
 let timer:ReturnType<typeof setTimeout>|undefined
 function reset(){
@@ -24,7 +31,7 @@ watch([()=>props.day,()=>JSON.stringify(sources.value)],reset,{flush:'sync'})
 onBeforeUnmount(reset)
 usePageRecheck(reset)
 async function check(copy=false){
-  if(!compatible.value || busy.value)return
+  if(guidance.value || busy.value)return
   const prior=preview.value
   if(copy && (!prior || !(Date.parse(prior.expiresAt)>Date.now()))){reset();return}
   reset()
@@ -54,7 +61,7 @@ async function check(copy=false){
 <template>
   <section v-if="plans.length" aria-label="三表关联核对" class="combined">
     <b>三表关联核对</b>
-    <p v-if="!compatible">加入两份同统计日、同岗位的字段映射方案，按加入顺序保留第一份方案的左表粒度。</p>
+    <p v-if="guidance">{{guidance}}</p>
     <button v-else :disabled="busy" @click="check()">重新核验并组合两份字段方案</button>
     <template v-if="preview">
       <p>{{preview.topology==='chain'?'连续左关联':'同源左关联'}} · {{preview.summary}}</p>
@@ -62,6 +69,7 @@ async function check(copy=false){
         <p v-for="item in preview.evidence" :key="item">{{item}}</p>
       </details>
       <pre tabindex="0">{{preview.sql}}</pre>
+      <small>需求单只导出依据，三表 SQL 请在此单独复制。</small>
       <button :disabled="busy" @click="check(true)">核验并复制三表草案</button>
     </template>
     <p v-if="notice || busy" role="status">{{busy?'正在核验两份方案的授权与版本…':notice}}</p>

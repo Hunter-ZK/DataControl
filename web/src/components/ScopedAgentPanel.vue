@@ -19,7 +19,7 @@
         <p>当前账号或环境未开放智能指引。可到报送专题查询已发布口径。</p>
       </div>
       <ContractPanel v-else-if="canInspect && examining" :initial-period="period" :initial-profile="profile"
-        :profiles="profiles" :allow-drafts="allowDrafts" :initial-asset="contractSource || binding?.datasetId || props.datasetId" @collect="collect"
+        :profiles="profiles" :allow-drafts="allowDrafts" :allow-compose="!!status.composePlans" :initial-asset="contractSource || binding?.datasetId || props.datasetId" @collect="collect"
         @period="setMetricDay" />
       <MetricAgent v-else-if="canCheck && checkingMetric" :initial-query="question"
         :initial-period="period" :agent-scope="status.v2" :technical="technical" @period="setMetricDay" @collect="collect"

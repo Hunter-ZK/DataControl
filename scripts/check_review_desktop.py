@@ -1,0 +1,230 @@
+"""离线核验桌面样本升级、分权登录、检索、血缘、关联审批和纠错。
+
+从仓库根目录运行，先构建 web 和 admin-web，再用项目 Python 执行
+    npm --prefix web run build
+    npm --prefix admin-web run build
+    python scripts/check_review_desktop.py
+
+只使用新建的临时 SQLite 样本。0032 通过迁移及合成目录构造，无需旧安装包。
+HTTP 通过 ASGI 在进程内传递，不覆盖真实端口、浏览器交互或安装包验收。
+"""
+import asyncio
+from contextlib import AsyncExitStack, closing
+import hashlib
+import multiprocessing
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import sys
+import tempfile
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from scripts import native_demo as demo
+
+
+def seed_previous(home):
+    """Prepare only the governed directory needed to check the 0032 transition."""
+    demo.isolate()
+    folder = home / ("sample-" + secrets.token_hex(8))
+    folder.mkdir()
+    path = folder / "synthetic.db"
+    os.environ.update(DATACONTROL_STATE_DIR=str(folder),
+                      DATACONTROL_DATABASE_URL="sqlite:///" + path.as_posix(),
+                      DATACONTROL_SEARCH_DB=str(folder / "search.db"),
+                      DATACONTROL_AGENT_V2="1", DATACONTROL_METADATA_CONTRACTS="1")
+    from alembic import command
+    from alembic.config import Config
+    config = Config()
+    config.set_main_option("script_location", "migrations")
+    command.upgrade(config, "20261227_0032")
+    from backend.app.core import agent_policy, metadata_contracts
+    from backend.app.core.security import hash_password
+    from backend.app.db.session import SessionLocal, engine
+    from backend.app.demo_detail import _tables
+    from backend.app.demo_directory import seed_directory, ensure_policy_checker
+    password = secrets.token_urlsafe(30)
+    encoded = hash_password(password)
+    with SessionLocal.begin() as db:
+        totals = seed_directory(db, encoded)
+        agent_policy.seed_demo(db, list(_tables(db)))
+        totals["users"] += int(ensure_policy_checker(db, encoded))
+        metadata_contracts.seed_demo(db)
+    engine.dispose()
+    # Controlled edits are confined to the fixture. All surface actions use real sessions.
+    with closing(sqlite3.connect(path)) as db, db:
+        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='biz_metadata_correction'").fetchone()
+        for sql in (
+            "DELETE FROM sys_role_binding WHERE id='reader-a2-AUTHOR'",
+            "DELETE FROM sys_agent_tool_grant",
+            "UPDATE ast_column SET biz_definition='自定义口径' WHERE rowid=(SELECT min(rowid) FROM ast_column)",
+            "UPDATE sys_agent_classification SET level='restricted' WHERE rowid="
+            "(SELECT min(rowid) FROM sys_agent_classification WHERE field_id <> '')",
+            "UPDATE sys_metadata_contract SET status='revoked' WHERE kind='join'",
+        ):
+            assert db.execute(sql).rowcount == 1
+    demo.save(folder / "sample.json", {"password": password, "initial": totals})
+    demo.save(home / "active.json", {"name": folder.name, "edition": "2026.12.27-agent2"})
+
+
+def fingerprint(path):
+    return hashlib.sha256(path.read_bytes()).digest()
+
+
+def verify_upgrade(old, new):
+    assert new != old
+    with closing(sqlite3.connect(new)) as db:
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert db.execute("SELECT version_num FROM alembic_version").fetchall() == [("20261229_0033",)]
+        assert db.execute("SELECT count(*) FROM biz_metadata_correction").fetchone() == (0,)
+        db.execute("ATTACH DATABASE ? AS prior", (str(old),))
+        for table in ("ast_column", "rel_column_lineage", "sys_user", "sys_membership",
+                      "sys_role_binding", "sys_agent_tool_grant", "sys_agent_classification",
+                      "sys_metadata_contract", "sys_scoped_role_permission"):
+            added = int(table in ("sys_user", "sys_membership", "sys_role_binding"))
+            assert not db.execute(f"SELECT * FROM prior.{table} EXCEPT SELECT * FROM main.{table}").fetchall(), table
+            counts = f"SELECT (SELECT count(*) FROM main.{table}) - (SELECT count(*) FROM prior.{table})"
+            assert db.execute(counts).fetchone() == (added,), table
+
+
+async def verify_discovery(clients):
+    path = "/api/v1/scoped/datasets"
+    for role, count in (("reader", 7), ("analyst", 0), ("external", 0)):
+        response = await clients[role].get(path, params={"q": "绿色贷款 余额"})
+        assert response.raise_for_status().json()["total"] == count
+    reader = clients["reader"]
+    lineage = path + "/demo-green/lineage/paths"
+    result = (await reader.get(lineage)).raise_for_status().json()["data"]
+    expected = ["demo-green-clean", "demo-green-daily", "demo-green"]
+    assert any([n["datasetId"] for n in row["nodes"]] == expected for row in result)
+    assert (await clients["external"].get(lineage)).status_code == 404
+    table = (await reader.get(path + "/demo-green")).raise_for_status().json()["data"]
+    date_id = next(f["assetId"] for f in table["columns"] if f["columnName"] == "stat_date")
+    fields = (await reader.get(lineage, params={"fieldId": date_id})).raise_for_status().json()["data"]
+    assert any([n["datasetId"] for n in r["nodes"]] == expected and
+               all(n["column"] == "stat_date" for n in r["nodes"]) for r in fields)
+
+
+async def verify_plans(clients):
+    """Exercise the public review endpoints on the disposable fresh sample only."""
+    from backend.app.core.metadata_contracts import JoinSpec
+    reader, editor, reviewer = (clients[role] for role in ("reader", "manager", "policy_checker"))
+    admin = "/api/v1/admin/organization/tenants/a/metadata-contracts/a1"
+    plans = "/api/v1/scoped/agent/plans"
+    period = "2026-09-30"
+    async def explore():
+        response = await reader.get("/api/v1/scoped/agent/contracts/demo-green", params={"period": period})
+        return response.raise_for_status().json()["data"]
+
+    assert len((await explore())["relations"]) == 1
+    candidates = (await editor.get(admin)).raise_for_status().json()["data"]["candidates"]
+    item = next(c for c in candidates if c.get("templateId"))
+    request = {k: v for k, v in item.items() if k in JoinSpec.model_fields}
+    request["cardinality"] = "one_to_one"
+    proposed = (await editor.post(admin + "/joins", json=request)).raise_for_status().json()["data"]
+    assert len((await explore())["relations"]) == 1
+    decision = {"ids": [proposed["id"]], "action": "approve"}
+    (await reviewer.post(admin + "/decisions", json=decision)).raise_for_status()
+    view = await explore()
+    assert len(view["relations"]) == 2
+    sources = []
+    for relation in view["relations"]:
+        body = dict(datasetId="demo-green", contractId=view["contract"]["id"], relationId=relation["id"],
+                    fieldIds=view["contract"]["keys"], targetFieldIds=relation["targetContract"]["keys"],
+                    profile="developer", period=period)
+        plan = (await reader.post(plans, json=body)).raise_for_status().json()["data"]
+        assert plan["status"] == "ready" and plan["sqlExecuted"] is False
+        sources.append(dict(id=plan["id"], receipt=plan["receipt"]))
+    response = await reader.post(plans + "/compose", json={"sources": sources})
+    preview = response.raise_for_status().json()["data"]
+    assert preview["sqlExecuted"] is False and preview["sql"].count("LEFT JOIN") == 2
+    repeated = await reader.post(plans + "/compose", json={"sources": sources, "previewReceipt": preview["receipt"]})
+    assert repeated.raise_for_status().json()["data"] == preview
+
+
+async def exercise(sample, *, fresh):
+    token = secrets.token_urlsafe(32)
+    surface = demo.make_surface(token, sample)
+    clients = {}
+    async with AsyncExitStack() as stack:
+        for port, roles in demo.ROLES.items():
+            origin = f"http://{demo.HOST}:{port}"
+            identity = "/api/v1/" + ("admin/" if port == demo.PORTS[1] else "") + "auth/me"
+            for role in roles:
+                client = clients[role] = await stack.enter_async_context(httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=surface), base_url=origin, trust_env=False,
+                    headers={"Origin": origin, "X-DataControl-Client": "browser"}))
+                assert (await client.get("/ready")).json()["status"] == "ready"
+                assert (await client.post("/__demo/enter")).status_code == 403
+                login = await client.post("/__demo/enter", headers={"X-Demo-Key": token, "X-Demo-Role": role})
+                assert login.status_code == 200, role
+                assert (await client.get(identity)).json()["data"]["username"] == role
+        selector = (await clients["reader"].get("/__demo/roles")).raise_for_status().text
+        assert sorted(re.findall(r'data-role="(\w+)"', selector)) == sorted(clients)
+        if fresh:
+            await verify_discovery(clients)
+            await verify_plans(clients)
+        portal, inbox = "/api/v1/scoped/corrections", "/api/v1/admin/organization/corrections"
+        reader, staff = clients["reader"], clients["maintainer"]
+        assert (await clients["author"].get(inbox)).status_code == 403
+        assert (await reader.get(inbox)).status_code == (await staff.get(portal)).status_code == 404
+        form = dict(kind="table", targetId="demo-green", attribute="口径", description="未说明统计期", proposal="标注期末")
+        opened = (await reader.post(portal, json=form)).raise_for_status().json()["data"]
+        key = opened["id"]
+        assert opened["status"] == "OPEN"
+        assert any(r["id"] == key for r in (await staff.get(inbox)).json()["data"])
+        reply = dict(revision=1, note="已补充说明")
+        endpoint = f"{inbox}/{key}/reply"
+        assert (await staff.post(endpoint, json=reply)).json()["data"]["status"] == "ANSWERED"
+        assert (await staff.post(endpoint, json=reply)).status_code == 409
+        assert not any(r["id"] == key for r in (await clients["external"].get(portal)).json()["data"])
+        result = await reader.post(f"{portal}/{key}/decision", json={"revision": 2, "action": "close"})
+        closed = result.raise_for_status().json()["data"]
+        assert closed["status"] == "CLOSED" and len(closed["events"]) == 3
+
+
+def check(home):
+    demo.isolate()
+    pointer = home / "active.json"
+    old = home / demo.read(pointer)["name"] / "synthetic.db" if pointer.exists() else None
+    original = fingerprint(old) if old else None
+    active, sample = demo.prepare(home)
+    current = home / active["name"] / "synthetic.db"
+    if old:
+        verify_upgrade(old, current)
+        assert fingerprint(old) == original
+    demo.save(pointer, active)
+    assert demo.prepare(home) == (active, sample)
+    asyncio.run(exercise(sample, fresh=old is None))
+    from backend.app.db.session import engine
+    engine.dispose()
+
+
+def main():
+    if not __debug__:
+        raise RuntimeError("Run without -O so all checks are active")
+    os.environ.pop("DC_DEMO_DISABLE_CONTRACTS", None)
+    os.environ.pop("DC_DEMO_DISABLE_AGENT", None)
+    os.chdir(ROOT)
+    # Database settings are bound at import time. Spawn each phase on all platforms.
+    ctx = multiprocessing.get_context("spawn")
+    with tempfile.TemporaryDirectory(prefix="dc-review-check-") as folder:
+        fresh, previous = Path(folder) / "fresh", Path(folder) / "previous"
+        fresh.mkdir()
+        previous.mkdir()
+        for function, home in ((seed_previous, previous), (check, previous), (check, fresh)):
+            process = ctx.Process(target=function, args=(home,))
+            process.start()
+            process.join()
+            if process.exitcode:
+                raise SystemExit(f"Desktop check failed in {function.__name__} ({home.name})")
+    print("PASS: 0032 upgrade, fresh sample, logins, search, lineage, reviewed joins and corrections (in-process ASGI)")
+
+
+if __name__ == "__main__":
+    main()

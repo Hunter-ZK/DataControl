@@ -9,7 +9,7 @@ import { deliverable, modes, planApi, sameBinding, type ContractExplorer, type P
 import { usePageRecheck } from '@/composables/usePageRecheck'
 import { containsSensitiveInput, metadataWarning } from '@/utils/metadataInput'
 
-const props=defineProps<{initialPeriod:string;initialProfile:ProfileKey;initialAsset?:string;profiles:Profile[];allowDrafts:boolean}>()
+const props=defineProps<{initialPeriod:string;initialProfile:ProfileKey;initialAsset?:string;profiles:Profile[];allowDrafts:boolean;allowCompose?:boolean}>()
 const emit=defineEmits<{collect:[entry:Reference];period:[day:string]}>()
 const day=ref(props.initialPeriod), profile=ref(props.initialProfile), mode=ref<PlanInput['mode']>('fields')
 const search=ref(''), queried=ref(''), assets=ref<AssetOption[]>([]), next=ref<number|null>(null)
@@ -416,6 +416,7 @@ onBeforeUnmount(()=>{++generation;clearTimeout(timer)})
             </div>
             <details v-if="plan.evidence.length"><summary>依据与版本</summary><p v-for="(e,i) in plan.evidence" :key="i">{{e}}</p></details>
             <template v-if="safeSql">
+              <p v-if="allowCompose && mode==='fields'" class="hint">三表关联需先审核两条关联规则，再用同一统计日和岗位生成两份字段映射，分别加入需求单。涉及季度快照时请选择季末。</p>
               <pre><code>{{plan.sql}}</code></pre>
               <div class="actions">
                 <button class="primary" :disabled="!!busy" @click="checkAgain('copy')">重新核验并复制</button>

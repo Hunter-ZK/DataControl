@@ -29,3 +29,16 @@ it.each([true,false])('rechecks both bindings before copying and clears changed 
   expect(writeText).toHaveBeenCalledTimes(same?1:0)
   expect(host.textContent).not.toContain('changed')
 })
+
+it.each([
+  {items:[source('a')],reason:'请再加入'},
+  {items:[source('a'),source('a')],reason:'同一条关联'},
+  {items:[source('a'),source('b'),source('c')],reason:'移除多余'},
+])('explains how to fix the plan selection without sending a request ($reason)',({items,reason})=>{
+  const api=vi.spyOn(planApi,'compose')
+  app=createApp(ComposePlans,{day,items})
+  app.mount(host)
+  expect(host.textContent).toContain(reason)
+  expect(host.querySelector('button')).toBeNull()
+  expect(api).not.toHaveBeenCalled()
+})
