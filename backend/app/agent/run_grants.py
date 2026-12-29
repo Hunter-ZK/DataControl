@@ -4,14 +4,15 @@ from __future__ import annotations
 import hashlib
 import secrets
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 from sqlalchemy import select, update, delete, func
 from sqlalchemy.orm import aliased
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.core import access_policy, auth_sessions, knowledge_epoch
-from backend.app.agent import grant_telemetry
+from backend.app.agent import admission, grant_telemetry
+from backend.app.agent.admission import now
 from backend.app.db.application_models import AgentRunGrant, AgentBusinessTask, AgentTurn, AgentConversation
 from backend.app.db.models import User
 from backend.app.db.session import SessionLocal
@@ -28,10 +29,6 @@ class CapacityUnavailable(RuntimeError):
 
 class GrantDenied(PermissionError):
     pass
-
-
-def now():
-    return datetime.now(UTC).replace(tzinfo=None)
 
 
 def digest(token):
@@ -60,7 +57,7 @@ def _subject_live(db, grant):
     if grant.purpose == "business":
         row = db.get(AgentBusinessTask, grant.resource_id, populate_existing=True)
         return bool(row and row.user_id == grant.user_id and row.status == "running"
-                    and row.version == grant.fence and row.lease_until and row.lease_until > now()
+                    and row.version == grant.fence and row.lease_until and row.lease_until > now(db)
                     and grant.model_mode == access_policy.business_model_mode() and grant.task_tier == "multi")
     return grant.purpose == "one_shot" and grant.resource_id is None and grant.fence is None
 
@@ -69,7 +66,7 @@ def issue(db, *, user_id, run_id, model_mode, task_tier, purpose, resource_id=No
           auth_session_digest=None):
     if user_id is None:
         raise GrantDenied("Run requires an authenticated user")
-    stamp = now()
+    stamp = now(db)
     revision = knowledge_epoch.current(db)
     token = secrets.token_urlsafe(48)
     row = AgentRunGrant(token_sha256=digest(token), run_id=run_id, user_id=user_id,
@@ -96,10 +93,10 @@ def verify(db, token, *, require_active=False):
         raise GrantDenied("Invalid run capability")
     row = db.scalar(select(AgentRunGrant).where(AgentRunGrant.token_sha256 == digest(token))
                     .execution_options(populate_existing=True))
-    if not row or row.revoked_at is not None or row.expires_at <= now() or not _subject_live(db, row):
+    if not row or row.revoked_at is not None or row.expires_at <= now(db) or not _subject_live(db, row):
         raise GrantDenied("Run capability expired, revoked or unauthorized")
     if require_active and (row.activated_at is None or row.execution_lease_until is None
-                           or row.execution_lease_until <= now()):
+                           or row.execution_lease_until <= now(db)):
         raise GrantDenied("Run execution lease is inactive")
     return {"principal": f"user:{row.user_id}", "runId": row.run_id,
             "purpose": row.purpose, "modelMode": row.model_mode, "taskTier": row.task_tier,
@@ -107,14 +104,12 @@ def verify(db, token, *, require_active=False):
 
 
 def activate(db, token, *, run_id, model_mode, task_tier):
-    """Single-use admission; conditional update shares SQLite capacity across callers.
-
-    Formal multi-writer database support requires separate transaction tests.
-    """
+    """Single-use admission with a database-wide cap shared by all callers."""
+    admission.lock(db, grants=True)
     identity = verify(db, token)
     if (identity["runId"], identity["modelMode"], identity["taskTier"]) != (run_id, model_mode, task_tier):
         raise GrantDenied("Run capability does not match request")
-    stamp = now()
+    stamp = now(db)
     other = aliased(AgentRunGrant)
     active = (other.activated_at.is_not(None), other.revoked_at.is_(None),
               other.expires_at > stamp, other.execution_lease_until > stamp)
@@ -133,7 +128,7 @@ def activate(db, token, *, run_id, model_mode, task_tier):
     if count != 1:
         db.rollback()
         row = db.get(AgentRunGrant, digest(token), populate_existing=True)
-        if row is None or row.activated_at is not None or row.revoked_at is not None or row.expires_at <= now():
+        if row is None or row.activated_at is not None or row.revoked_at is not None or row.expires_at <= now(db):
             raise GrantDenied("Run capability was already used or revoked")
         raise CapacityUnavailable("Agent execution capacity unavailable")
     db.commit()
@@ -143,8 +138,9 @@ def activate(db, token, *, run_id, model_mode, task_tier):
 
 
 def heartbeat(db, token):
+    admission.lock(db, grants=True)
     identity = verify(db, token, require_active=True)
-    stamp = now()
+    stamp = now(db)
     count = db.execute(update(AgentRunGrant).where(
         AgentRunGrant.token_sha256 == digest(token), AgentRunGrant.revoked_at.is_(None),
         AgentRunGrant.expires_at > stamp, AgentRunGrant.execution_lease_until > stamp
@@ -161,7 +157,7 @@ def revoke(db, token):
     row = db.get(AgentRunGrant, digest(token), populate_existing=True)
     run_id = row.run_id if row else None
     count = db.execute(update(AgentRunGrant).where(AgentRunGrant.token_sha256 == digest(token),
-                                                  AgentRunGrant.revoked_at.is_(None)).values(revoked_at=now())).rowcount
+                                                  AgentRunGrant.revoked_at.is_(None)).values(revoked_at=now(db))).rowcount
     db.commit()
     if count == 1:
         grant_telemetry.emit("grant_revoked", run_id)

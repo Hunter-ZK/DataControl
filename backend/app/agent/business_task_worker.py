@@ -124,12 +124,16 @@ async def run_stages(runtime, claim, confirmed, active):
 
 
 async def run_once(runtime=None):
-    from backend.app.core import access_policy, scoped_boundary
+    from backend.app.core import scoped_boundary
+    if access_policy.ENV not in {"development", "test"}:
+        return "environment_worker_disabled"
     if access_policy.scoped_pilot():
         return "organization_pilot_worker_disabled"
     with SessionLocal() as db:
         if scoped_boundary.has_organizations(db):
             return "organization_database_worker_disabled"
+        if not tasks.database_enabled(db):
+            return "task_database_worker_disabled"
     runtime = runtime or EmbeddedAgentGateway()
     model_mode = access_policy.business_model_mode()
     status = await runtime.status(model_mode, "multi")
@@ -208,11 +212,24 @@ async def run_once(runtime=None):
                               elapsed_ms=worker_telemetry.elapsed(start))
 
 
-async def serve(poll_seconds=5.0, runtime=None):
-    """Opt-in single-worker service, bounded polling; no dependency on browser."""
+async def serve(poll_seconds=5.0, runtime=None, *, concurrency=1):
+    """Optional second polling loop. Database admission still limits all workers."""
     if not 1 <= poll_seconds <= 60:
         raise ValueError("Poll interval must be 1–60 seconds")
+    if concurrency not in (1, 2):
+        raise ValueError("Worker concurrency must be 1 or 2")
     runtime = runtime or EmbeddedAgentGateway()
+    if concurrency == 1:
+        return await _poll(poll_seconds, runtime)
+    with SessionLocal() as db:
+        if tasks.running_limit(db) < concurrency:
+            raise ValueError("Two workers require the enabled PostgreSQL development profile and DeepSeek")
+    async with asyncio.TaskGroup() as workers:
+        for _ in range(concurrency):
+            workers.create_task(_poll(poll_seconds, runtime))
+
+
+async def _poll(poll_seconds, runtime):
     while True:
         try:
             outcome = await run_once(runtime)
@@ -227,9 +244,13 @@ async def serve(poll_seconds=5.0, runtime=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serve", action="store_true", help="Poll the durable local task queue")
+    parser.add_argument("--concurrency", type=int, choices=(1, 2), default=1,
+                        help="Polling loops in this process. Database limits apply across processes")
     parser.add_argument("--poll-seconds", type=float, default=5.0)
     parser.add_argument("--event-log", help="Optional local JSONL worker event file")
     args = parser.parse_args()
+    if args.concurrency > 1 and not args.serve:
+        parser.error("--concurrency 2 requires --serve")
     logger = logging.getLogger(worker_telemetry.LOGGER_NAME)
     handler = (logging.FileHandler(args.event_log, mode="a", encoding="utf-8")
                if args.event_log else logging.StreamHandler())
@@ -239,7 +260,7 @@ def main():
     logger.propagate = False
     if args.serve:
         try:
-            asyncio.run(serve(args.poll_seconds))
+            asyncio.run(serve(args.poll_seconds, concurrency=args.concurrency))
         except KeyboardInterrupt:
             pass
     else:

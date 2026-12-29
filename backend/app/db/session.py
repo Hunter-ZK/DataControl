@@ -1,3 +1,5 @@
+import os
+
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.engine import make_url
@@ -14,16 +16,28 @@ if DATABASE_URL.startswith("postgresql+psycopg:"):
 engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True, **options)
 
 
+def _configure_sqlite(connection, _record):
+    """Only writable, file-backed application databases need a WAL."""
+    cursor = connection.cursor()
+    try:
+        cursor.execute("PRAGMA busy_timeout = 5000")
+        cursor.execute("PRAGMA foreign_keys = ON")
+        if cursor.execute("PRAGMA foreign_keys").fetchone() != (1,):
+            raise RuntimeError("SQLite foreign key enforcement unavailable")
+        if (os.getenv("DATACONTROL_SQLITE_WAL", "1") != "1"
+                or engine.url.query.get("mode") == "ro" or engine.url.query.get("immutable") == "1"
+                or not cursor.execute("PRAGMA database_list").fetchone()[2]):
+            return
+        # Do not try to change mode on each checkout while another writer is live.
+        if cursor.execute("PRAGMA journal_mode").fetchone() != ("wal",):
+            if cursor.execute("PRAGMA journal_mode = WAL").fetchone() != ("wal",):
+                raise RuntimeError("SQLite WAL unavailable on application database")
+    finally:
+        cursor.close()
+
+
 if engine.dialect.name == "sqlite":
-    @event.listens_for(engine, "connect")
-    def _enable_foreign_keys(connection, _record):
-        cursor = connection.cursor()
-        try:
-            cursor.execute("PRAGMA foreign_keys = ON")
-            if cursor.execute("PRAGMA foreign_keys").fetchone() != (1,):
-                raise RuntimeError("SQLite foreign key enforcement unavailable")
-        finally:
-            cursor.close()
+    event.listen(engine, "connect", _configure_sqlite)
 
 
 SessionLocal = sessionmaker(engine, expire_on_commit=False)

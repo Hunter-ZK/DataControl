@@ -8,17 +8,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, datetime, timedelta
+import os
+from datetime import timedelta
 from uuid import uuid4
 
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session
 from fastapi import HTTPException
 
 from backend.app.agent.history import _safe_answer, public_answer
-from backend.app.agent import task_plan
-from backend.app.core import knowledge_epoch, access_policy
+from backend.app.agent import admission, task_plan
+from backend.app.agent.admission import now
+from backend.app.core import knowledge_epoch, access_policy, scoped_boundary
 from backend.app.db.application_models import AgentBusinessTask, AgentTaskArtifact, AgentTaskDecision, AgentTaskCheckpoint
 from backend.app.db.models import User
 
@@ -28,8 +30,20 @@ MAX_ACTIVE_TASKS_PER_USER = 10
 MAX_ACTIVE_TASKS_GLOBAL = 100
 
 
-def now():
-    return datetime.now(UTC).replace(tzinfo=None)
+def database_enabled(db):
+    dialect = db.get_bind().dialect.name
+    return dialect == "sqlite" or (
+        dialect == "postgresql" and os.getenv("DATACONTROL_AGENT_POSTGRES") == "1")
+
+
+def running_limit(db):
+    """Explicitly isolated legacy Agent queue, never the organization pilot."""
+    if (access_policy.ENV not in {"development", "test"} or access_policy.scoped_pilot()
+            or not database_enabled(db) or scoped_boundary.has_organizations(db)):
+        raise HTTPException(503, "Business tasks disabled for this application profile")
+    if db.get_bind().dialect.name == "postgresql" and access_policy.business_model_mode() == "deepseek":
+        return 2  # Leave room for conversations under the four-run cap.
+    return 1
 
 
 def owned(db: Session, user_id: int, task_id: str):
@@ -51,12 +65,10 @@ def create(db: Session, user_id: int, request_key: str, question: str, task_type
         if row and (row.question != question or row.task_type != task_type):
             raise HTTPException(409, "Request key already belongs to another task")
         return row
-    # Serialize admission before reading counts. SQLite serializes writers;
-    # PostgreSQL/multi-host admission requires a separate verified global lock.
-    if db.get_bind().dialect.name != "sqlite":
-        raise HTTPException(503, "Task admission database is not yet certified")
-    if db.execute(update(User).where(User.id == user_id, User.status == "ENABLED")
-                  .values(status=User.status).execution_options(synchronize_session=False)).rowcount != 1:
+    running_limit(db)
+    admission.lock(db)
+    enabled = select(User.id).where(User.id == user_id, User.status == "ENABLED", User.role != "SCOPED")
+    if db.scalar(enabled.with_for_update(read=True)) is None:
         db.rollback()
         raise HTTPException(403, "Task owner is not enabled")
     try:
@@ -74,9 +86,10 @@ def create(db: Session, user_id: int, request_key: str, question: str, task_type
     if active_total >= MAX_ACTIVE_TASKS_GLOBAL or active_user >= MAX_ACTIVE_TASKS_PER_USER:
         db.rollback()
         raise HTTPException(429, "Active task quota reached", headers={"Retry-After": "30"})
+    stamp = now(db)
     row = AgentBusinessTask(id=str(uuid4()), user_id=user_id, request_key=request_key,
                             question=question, task_type=task_type, plan_revision=1, status="queued", version=1, attempt=0,
-                            max_attempts=3, created_at=now(), updated_at=now())
+                            max_attempts=3, created_at=stamp, updated_at=stamp)
     db.add(row)
     try:
         db.commit()
@@ -88,20 +101,17 @@ def create(db: Session, user_id: int, request_key: str, question: str, task_type
     return row
 
 
-def _cas(db, row, *, require_live=False, require_expired=False, require_idle=False, **values):
+def _cas(db, row, *, require_live=False, require_expired=False, **values):
     conditions = [
         AgentBusinessTask.id == row.id, AgentBusinessTask.version == row.version,
         AgentBusinessTask.status == row.status,
     ]
+    stamp = now(db)
     if require_live:
-        conditions.append(AgentBusinessTask.lease_until > now())
+        conditions.append(AgentBusinessTask.lease_until > stamp)
     if require_expired:
-        conditions.append(AgentBusinessTask.lease_until <= now())
-    if require_idle:
-        other = aliased(AgentBusinessTask)
-        conditions.append(~select(other.id).where(other.status == "running",
-                                                 other.lease_until > now()).exists())
-    count = db.execute(update(AgentBusinessTask).where(*conditions).values(version=row.version + 1, updated_at=now(), **values)
+        conditions.append(AgentBusinessTask.lease_until <= stamp)
+    count = db.execute(update(AgentBusinessTask).where(*conditions).values(version=row.version + 1, updated_at=stamp, **values)
        .execution_options(synchronize_session=False)).rowcount
     if count != 1:
         db.rollback()
@@ -112,21 +122,28 @@ def claim(db: Session, *, lease_seconds: int = LEASE_SECONDS):
     """Claim a queued task or recover an expired attempt, using an atomic fence."""
     if not 1 <= lease_seconds <= 900:
         raise ValueError("Invalid lease duration")
-    stamp = now()
-    eligible = or_(AgentBusinessTask.status == "queued",
-                   and_(AgentBusinessTask.status == "running", AgentBusinessTask.lease_until <= stamp))
-    rows = db.scalars(select(AgentBusinessTask).where(eligible)
-                     .order_by(AgentBusinessTask.created_at, AgentBusinessTask.id).limit(20)
-                     .execution_options(populate_existing=True)).all()
+    limit = running_limit(db)
+    admission.lock(db)
+    stamp = now(db)
+    task = AgentBusinessTask
+    busy = db.scalars(select(task.user_id).where(
+        task.status == "running", task.lease_until > stamp)).all()
+    if len(busy) >= limit:
+        db.commit()
+        return None
+    # Exclude busy owners before LIMIT so a long backlog cannot block other owners.
+    eligible = or_(task.status == "queued", and_(task.status == "running", task.lease_until <= stamp))
+    rows = db.scalars(select(task).where(eligible, task.user_id.not_in(busy))
+                      .order_by(task.created_at, task.id).limit(20)
+                      .execution_options(populate_existing=True)).all()
     for row in rows:
-        user = db.get(User, row.user_id)
+        user = db.get(User, row.user_id, populate_existing=True)
         try:
-            if user is None or user.status != "ENABLED" or row.attempt >= row.max_attempts:
+            if user is None or user.status != "ENABLED" or user.role == "SCOPED" or row.attempt >= row.max_attempts:
                 _cas(db, row, require_expired=row.status == "running", status="failed", lease_until=None,
                      error="Owner disabled or attempt budget exhausted")
-                db.commit()
                 continue
-            _cas(db, row, require_expired=row.status == "running", require_idle=True,
+            _cas(db, row, require_expired=row.status == "running",
                  status="running", attempt=row.attempt + 1,
                  lease_until=stamp + timedelta(seconds=lease_seconds), error=None)
             claimed = {"taskId": row.id, "fence": row.version + 1, "attempt": row.attempt + 1,
@@ -137,13 +154,16 @@ def claim(db: Session, *, lease_seconds: int = LEASE_SECONDS):
         except HTTPException as exc:
             if exc.status_code != 409:
                 raise
+            # CAS rolled back and released the lock. Re-enter on the next poll.
+            return None
+    db.commit()
     return None
 
 
 def _worker_row(db, task_id, fence):
     row = db.get(AgentBusinessTask, task_id, populate_existing=True)
     if (row is None or row.status != "running" or row.version != fence
-            or row.lease_until is None or row.lease_until <= now()):
+            or row.lease_until is None or row.lease_until <= now(db)):
         raise HTTPException(409, "Worker lease expired or task changed")
     return row
 
@@ -151,14 +171,16 @@ def _worker_row(db, task_id, fence):
 def renew(db, task_id, fence, *, lease_seconds=LEASE_SECONDS):
     if not 1 <= lease_seconds <= 900:
         raise ValueError("Invalid lease duration")
+    admission.lock(db)
     row = _worker_row(db, task_id, fence)
     user = db.get(User, row.user_id, populate_existing=True)
-    if user is None or user.status != "ENABLED":
+    if user is None or user.status != "ENABLED" or user.role == "SCOPED":
         raise HTTPException(409, "Task owner no longer enabled")
+    stamp = now(db)
     changed = db.execute(update(AgentBusinessTask).where(
         AgentBusinessTask.id == task_id, AgentBusinessTask.version == fence,
-        AgentBusinessTask.status == "running", AgentBusinessTask.lease_until > now()
-    ).values(lease_until=now() + timedelta(seconds=lease_seconds), updated_at=now())
+        AgentBusinessTask.status == "running", AgentBusinessTask.lease_until > stamp
+    ).values(lease_until=stamp + timedelta(seconds=lease_seconds), updated_at=stamp)
       .execution_options(synchronize_session=False)).rowcount
     if changed != 1:
         db.rollback()
@@ -190,7 +212,7 @@ def defer_capacity(db, task_id, fence):
     """No failed model attempt occurred; preserve checkpoints and retry budget."""
     row = _worker_row(db, task_id, fence)
     _cas(db, row, require_live=True, status="queued", attempt=max(0, row.attempt - 1),
-         lease_until=None, error="Waiting for local model capacity")
+         lease_until=None, error="Waiting for model capacity")
     db.commit()
 
 
@@ -218,13 +240,13 @@ def _checkpoint(db, row, stage, safe):
     content, digest = _content(safe)
     db.add(AgentTaskCheckpoint(id=str(uuid4()), task_id=row.id, plan_revision=row.plan_revision,
                               stage=stage, attempt=row.attempt, result_json=content,
-                              content_sha256=digest, created_at=now()))
+                              content_sha256=digest, created_at=now(db)))
 
 
 def save_checkpoint(db, task_id, fence, stage, result):
     row = _worker_row(db, task_id, fence)
     user = db.get(User, row.user_id, populate_existing=True)
-    if user is None or user.status != "ENABLED":
+    if user is None or user.status != "ENABLED" or user.role == "SCOPED":
         raise HTTPException(409, "Task owner no longer enabled")
     if row.task_type != "extraction" or stage not in task_plan.STAGE_IDS[:-1]:
         raise ValueError("Unknown intermediate stage")
@@ -239,10 +261,11 @@ def save_checkpoint(db, task_id, fence, stage, result):
     if stage in prior:
         return  # first committed checkpoint remains immutable
     # Fence check and insert in one transaction; no lease/version change.
+    stamp = now(db)
     changed = db.execute(update(AgentBusinessTask).where(
         AgentBusinessTask.id == task_id, AgentBusinessTask.version == fence,
-        AgentBusinessTask.status == "running", AgentBusinessTask.lease_until > now()
-    ).values(updated_at=now()).execution_options(synchronize_session=False)).rowcount
+        AgentBusinessTask.status == "running", AgentBusinessTask.lease_until > stamp
+    ).values(updated_at=stamp).execution_options(synchronize_session=False)).rowcount
     if changed != 1:
         db.rollback()
         raise HTTPException(409, "Worker lease lost")
@@ -256,8 +279,8 @@ def publish_draft(db, task_id, fence, result, *, stage=None):
             or result.get("hiddenReasoningExposed") is not False
             or not isinstance(result.get("answer"), str) or not result["answer"].strip()):
         raise ValueError("Invalid or unsafe Agent result")
-    user = db.get(User, row.user_id)
-    if user is None or user.status != "ENABLED":
+    user = db.get(User, row.user_id, populate_existing=True)
+    if user is None or user.status != "ENABLED" or user.role == "SCOPED":
         _cas(db, row, require_live=True, status="failed", lease_until=None, error="Owner disabled")
         db.commit()
         raise HTTPException(409, "Task owner no longer enabled")
@@ -285,7 +308,7 @@ def publish_draft(db, task_id, fence, result, *, stage=None):
     _cas(db, row, require_live=True, status=status, lease_until=None, error=None)
     db.add(AgentTaskArtifact(id=str(uuid4()), task_id=task_id, attempt=row.attempt,
                              content_json=content, content_sha256=digest,
-                             created_at=now()))
+                             created_at=now(db)))
     db.commit()
 
 
@@ -363,7 +386,7 @@ def decide(db, user_id, task_id, version, kind, note, artifact_id=None):
     _cas(db, row, status=target, lease_until=None, error=None, plan_revision=revision)
     db.add(AgentTaskDecision(id=str(uuid4()), task_id=task_id, task_version=version,
                             actor_id=user_id, artifact_id=artifact.id if artifact else None,
-                            kind=kind, note=note, created_at=now()))
+                            kind=kind, note=note, created_at=now(db)))
     db.commit()
     db.refresh(row)
     return row
