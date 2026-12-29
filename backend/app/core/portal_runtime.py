@@ -9,7 +9,7 @@ from sqlalchemy.engine import make_url
 from backend.app.core import access_policy
 from backend.app.core.config import DATABASE_URL
 
-SCHEMA = "20261227_0032"
+SCHEMA = "20261229_0033"
 HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}")
 
 
@@ -32,6 +32,8 @@ def validate():
         raise RuntimeError("Staging release gate requires explicit Portal opt-in")
     if os.getenv("DATACONTROL_SCOPED_METRICS", "0") not in {"0", "1"}:
         raise RuntimeError("DATACONTROL_SCOPED_METRICS must be 0 or 1")
+    if os.getenv("DATACONTROL_SCOPED_CORRECTIONS", "0") not in {"0", "1"}:
+        raise RuntimeError("DATACONTROL_SCOPED_CORRECTIONS must be 0 or 1")
     if origin(False) == origin(True):
         raise RuntimeError("Staging requires separate Portal and Admin origins")
     url = make_url(DATABASE_URL)

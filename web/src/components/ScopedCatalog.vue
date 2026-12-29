@@ -25,6 +25,7 @@
         :more="more.lineage!==null" :focus-field="focusField" @update:focus-field="setFocus"
         @more="loadSection('lineage',true)" @open="(id,field)=>id===activeId && field ? openField(field) : openAsset(id,true,true,field)">
         <template #contracts>
+          <CorrectionForm v-if="!context?.asOf" :name="detail.tableName" :target="{kind:'lineage',targetId:detail.assetId}"/>
           <AssetContracts v-if="!context?.asOf" :asset-id="detail.assetId" :period="context?.period"
             @plan="day=>emit('navigate','agent',{openContract:true,datasetId:detail?.assetId,period:day})"/>
         </template>
@@ -271,6 +272,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import CorrectionForm from '@/components/CorrectionForm.vue'
 import LinkedMetrics from './LinkedMetrics.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'

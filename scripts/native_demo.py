@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from contextlib import ExitStack
+import errno
 import hmac
 import json
 import os
@@ -24,12 +25,12 @@ sys.path.insert(0, str(ROOT))
 HOST = "127.0.0.1"
 PORTS = (5173, 5174)
 ORIGIN = f"http://{HOST}:{PORTS[0]}"
-EDITION = "2026.12.27-agent2"
+EDITION = "2026.12.29-review1"
 UPGRADES = {"2026.12.24-1": "20261224_0027", "2026.12.24-2": "20261224_0028",
             "2026.12.25-3": "20261225_0029", "2026.12.25-4": "20261225_0030",
-            "2026.12.27-agent1": "20261227_0031"}
+            "2026.12.27-agent1": "20261227_0031", "2026.12.27-agent2": "20261227_0032"}
 ROLES = {5173: ("reader", "basic", "analyst", "external"),
-         5174: ("author", "reviewer", "publisher", "manager", "successor", "supervisor", "policy_checker")}
+         5174: ("author", "reviewer", "publisher", "manager", "successor", "supervisor", "policy_checker", "maintainer")}
 
 
 def isolate():
@@ -39,7 +40,7 @@ def isolate():
                                    "OPENAI_", "PG", "VITE_", "BROWSER", "PYTHONPATH")):
             os.environ.pop(key)
     os.environ.update(DATACONTROL_ENV="development", DATACONTROL_SCOPED_PILOT="1",
-                      DATACONTROL_SCOPED_METRICS="1", DATACONTROL_SCOPED_WORK="1", DATACONTROL_SCOPED_GUIDANCE="1",
+                      DATACONTROL_SCOPED_CORRECTIONS="1", DATACONTROL_SCOPED_METRICS="1", DATACONTROL_SCOPED_WORK="1", DATACONTROL_SCOPED_GUIDANCE="1",
                       DATACONTROL_PORTAL_SERVICE_TOKEN="", DATACONTROL_GATEWAY_SERVICE_TOKEN="",
                       DATACONTROL_AUTH_SECRET=secrets.token_urlsafe(48),
                       DATACONTROL_DESKTOP_FIXTURE="1", DATACONTROL_MODEL_PROVIDER="disabled", DATACONTROL_MODEL_NAME="none")
@@ -147,11 +148,11 @@ def prepare(home, refresh=False):
                 enrich(db)
                 upgrade_accounts(db, hash_password(sample["password"]))
                 sample["initial"]["users"] += 2
-        elif previous["edition"] not in {"2026.12.25-4", "2026.12.27-agent1"}:
+        elif previous["edition"] not in {"2026.12.25-4", "2026.12.27-agent1", "2026.12.27-agent2"}:
             from backend.app.demo_detail import seed_lineage
             with SessionLocal.begin() as db:
                 seed_lineage(db)
-        if previous["edition"] not in {"2026.12.25-4", "2026.12.27-agent1"}:
+        if previous["edition"] not in {"2026.12.25-4", "2026.12.27-agent1", "2026.12.27-agent2"}:
             from backend.app.demo_metrics import extend_library, seed_metrics
             with SessionLocal() as db:
                 seed = extend_library if previous["edition"] == "2026.12.25-3" else seed_metrics
@@ -201,7 +202,7 @@ def prepare(home, refresh=False):
         sample = read(folder / "sample.json")
         with SessionLocal.begin() as db:
             ids = list(_tables(db))
-            if not upgrade or previous["edition"] != "2026.12.27-agent1":
+            if not upgrade or previous["edition"] not in {"2026.12.27-agent1", "2026.12.27-agent2"}:
                 if ensure_policy_checker(db, hash_password(sample["password"])):
                     sample["initial"]["users"] += 1
                 if upgrade:
@@ -209,7 +210,11 @@ def prepare(home, refresh=False):
             # No second pass over V1 grants. In particular, never restore revoked rights.
             from backend.app.core import metadata_contracts
             os.environ["DATACONTROL_AGENT_V2"] = "1"
-            metadata_contracts.seed_demo(db)
+            if not upgrade or previous["edition"] != "2026.12.27-agent2":
+                metadata_contracts.seed_demo(db)
+            from backend.app.demo_directory import add_demo_maintainer
+            add_demo_maintainer(db, hash_password(sample["password"]))
+            sample["initial"]["users"] += 1
         save(folder / "sample.json", sample)
     # Terminal rollback switch. Keep the catalog online without falling through
     # to the old coarse-grained assistant when policy must be suspended.
@@ -448,6 +453,8 @@ def main():
                 sock.bind((HOST, port))
                 sock.listen(128)
             except OSError as exc:
+                if exc.errno != errno.EADDRINUSE:
+                    raise RuntimeError(f"无法监听本机端口 {port}，请检查系统网络权限（{exc.strerror}）。") from exc
                 if not args.refresh and not args.smoke and port == PORTS[0] and reopen(home):
                     return
                 raise RuntimeError(f"端口 {port} 正在使用。请先关闭已启动的 DataControl 或释放端口，再双击。") from exc

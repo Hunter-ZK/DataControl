@@ -154,3 +154,9 @@
   .manage-rail button { padding: 8px; gap: 6px; font-size: 13px }
   .admin-shell .manage-main { padding: 12px }
 }
+
+.admin-bar .management-tabs { min-width: 0 }
+@media(max-width:520px){
+  .admin-top:has(.management-tabs) .identity { display:none }
+  .admin-top:has(.management-tabs) .account { flex:none }
+}

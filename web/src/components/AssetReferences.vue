@@ -71,6 +71,8 @@
         <div class="caption">
           <span class="dc-chip"><component :is="labels.icon" :size="15"/>{{ labels.kind }}</span>
           <span>{{ selected.department }}</span>
+          <CorrectionForm v-if="!policies && !applied.asOf" :name="selected.key"
+            :target="{kind:mode==='standards'?'standard':'code',targetId:selected.key,departmentId:selected.departmentId}"/>
           <span v-if="policies">统计日 {{ applied.period }}</span>
           <span v-if="policies && applied.asOf" class="warning">截至 {{ new Date(applied.asOf).toLocaleString('zh-CN') }} · 历史回看</span>
         </div>
@@ -155,6 +157,7 @@
 </template>
 
 <script setup lang="ts">
+import CorrectionForm from '@/components/CorrectionForm.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ArrowUpRight, BookOpen, BookOpenCheck, ChevronRight, Database, ListTree, Search, ShieldCheck, TriangleAlert } from 'lucide-vue-next'
 import { assetReferences, type BindingPage, type DictionaryMode, type FieldBinding, type PolicyItem,

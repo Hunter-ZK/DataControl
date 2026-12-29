@@ -11,13 +11,12 @@
           <PanelLeft :size="18" />
         </button>
         <div v-if="currentAdmin.mustChangePassword" class="crumbs">账户安全</div>
-        <el-tabs v-else-if="dual" v-model="tab" class="management-tabs">
-          <el-tab-pane name="organization" label="组织与权限"/>
-          <el-tab-pane name="knowledge" label="业务知识"/>
+        <el-tabs v-else-if="areas.length>1" v-model="tab" class="management-tabs">
+          <el-tab-pane v-for="area in areas" :key="area.key" :name="area.key" :label="area.title"/>
         </el-tabs>
         <div v-else class="crumbs" aria-label="当前位置">
           <span>管理中心</span><ChevronRight :size="15" />
-          <b>{{ section || (knowledge ? '业务知识治理' : scoped ? '组织与权限' : '管理员工作台') }}</b>
+          <b>{{ tab==='corrections' ? '资产纠错' : section || areas[0]?.title || '管理员工作台' }}</b>
         </div>
         <div class="account">
           <span class="surface"><ShieldCheck :size="15"/>管理端</span>
@@ -32,8 +31,10 @@
     </header>
     <AccountPasswordForm v-if="currentAdmin.mustChangePassword" @changed="changed"/>
     <template v-else-if="scoped">
-      <ScopedKnowledgeView v-if="knowledge" @section="section=$event"/>
-      <OrganizationView v-else @section="section=$event"/>
+      <CorrectionsView v-if="tab==='corrections'" :key="currentAdmin.id"/>
+      <ScopedKnowledgeView v-else-if="tab==='knowledge'" @section="section=$event"/>
+      <OrganizationView v-else-if="tab==='organization'" @section="section=$event"/>
+      <p v-else role="status">当前账户没有可用的管理权限，请重新登录。</p>
     </template>
     <AdminWorkbenchView v-else/>
   </div>
@@ -43,6 +44,7 @@ import { computed, ref } from 'vue'
 import { Layers3, LogOut, ChevronRight, PanelLeft, ShieldCheck } from 'lucide-vue-next'
 import { ElMessage } from 'element-plus'
 import { authApi } from '@/api/client'
+import CorrectionsView from './CorrectionsView.vue'
 import ScopedKnowledgeView from './ScopedKnowledgeView.vue'
 import {useRouter} from 'vue-router'
 import {currentAdmin} from '../session'
@@ -51,15 +53,28 @@ import OrganizationView from './OrganizationView.vue'
 import AdminWorkbenchView from './AdminWorkbenchView.vue'
 import '../management.css'
 
-const router=useRouter(), tab=ref('organization'), section=ref(''), compact=ref(false)
+const router=useRouter(), chosen=ref(''), section=ref(''), compact=ref(false)
 const scoped=computed(()=>currentAdmin.value?.scopedPilot || currentAdmin.value?.role==='SCOPED')
-const dual=computed(()=>currentAdmin.value?.role==='SCOPED' && currentAdmin.value.orgManage && currentAdmin.value.knowledgeManage)
-const knowledge=computed(()=>currentAdmin.value?.role==='SCOPED' && currentAdmin.value.knowledgeManage && (!currentAdmin.value.orgManage || tab.value==='knowledge'))
+const areas=computed(()=>{
+  const user=currentAdmin.value
+  const options:{key:string;title:string}[]=[]
+  if(!user || !scoped.value)return options
+  if(user.role==='ADMIN' || (user.role==='SCOPED' && user.orgManage))
+    options.push({key:'organization',title:'组织与权限'})
+  if(user.role==='SCOPED' && user.knowledgeManage)options.push({key:'knowledge',title:'业务知识'})
+  if(user.role==='SCOPED' && user.correctionManage===true)options.push({key:'corrections',title:'资产纠错'})
+  return options
+})
+const tab=computed({
+  get:()=>areas.value.find(area=>area.key===chosen.value)?.key ?? areas.value[0]?.key ?? '',
+  set:(key:string)=>{chosen.value=key;section.value=''},
+})
 const name=computed(()=>currentAdmin.value?.displayName || currentAdmin.value?.username || '')
 const role=computed(()=>{
   const user=currentAdmin.value
   if(user?.role==='ADMIN')return '平台管理员'
-  if(knowledge.value)return '业务知识治理'
+  if(tab.value==='corrections')return '数据维护员'
+  if(tab.value==='knowledge')return '业务知识治理'
   if(user?.orgManage)return '单位管理员'
   return '管理账户'
 })

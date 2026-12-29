@@ -42,7 +42,7 @@ def main():
              "backend/tests/test_report_governance.py", "backend/tests/test_native_dictionary_changes.py",
              "backend/tests/test_scoped_reports.py", "backend/tests/test_report_ranking.py", "backend/tests/test_scoped_guidance.py",
              "backend/tests/test_scoped_work.py", "backend/tests/test_agent_admission.py",
-             "backend/tests/test_native_operations.py",
+             "backend/tests/test_native_operations.py", "backend/tests/test_metadata_corrections.py",
              "backend/tests/test_native_dictionary.py", "backend/tests/test_postgres_foundation.py"],
         ]:
             subprocess.run([sys.executable, "-m", *args], env=env, cwd=ROOT, check=True)

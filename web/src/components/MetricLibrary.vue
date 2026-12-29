@@ -43,6 +43,8 @@
               <h1 class="metric-name">{{ metric.name }}</h1>
               <span class="dc-chip">{{ metricKinds[metric.kind] }}</span>
               <code class="dc-tech">{{ metric.code }}</code>
+              <CorrectionForm :name="metric.name+' · v'+metric.version"
+                :target="{kind:'metric',targetId:metric.id,period:applied.period,versionId:metric.versionId}"/>
             </div>
             <div class="meta">
               <span>{{ [metric.systemName,metric.topic].filter(Boolean).join(' / ') }}</span>
@@ -216,6 +218,7 @@
 </template>
 
 <script setup lang="ts">
+import CorrectionForm from '@/components/CorrectionForm.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, ChevronRight, FileSpreadsheet, FunctionSquare, History, ListOrdered, Search, X } from 'lucide-vue-next'
 import AssetIcon from './AssetIcon.vue'

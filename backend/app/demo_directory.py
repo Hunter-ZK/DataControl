@@ -364,3 +364,21 @@ def ensure_policy_checker(db, password_hash):
                        department_id=None))
     db.flush()
     return True
+
+
+def add_demo_maintainer(db, password_hash):
+    """Give the isolated synthetic copy a dedicated responder, never upgrade an existing account."""
+    if access_policy.ENV not in {"test", "development"} or db.get_bind().dialect.name != "sqlite":
+        raise RuntimeError("Local synthetic account only")
+    if db.scalar(select(User).where(User.username == "maintainer")):
+        raise RuntimeError("演示维护员账号重名，旧样本保持原状。")
+    person = User(username="maintainer", role="SCOPED", display_name="甲单位数据维护员",
+                  status="ENABLED", password_hash=password_hash)
+    db.add(person)
+    db.flush()
+    db.add(Membership(user_id=person.id, tenant_id="a"))
+    db.flush()
+    db.add(RoleBinding(id="demo-maintainer", user_id=person.id, tenant_id="a",
+                       role_code="MAINTAINER", department_id="a1"))
+    db.flush()
+    return person

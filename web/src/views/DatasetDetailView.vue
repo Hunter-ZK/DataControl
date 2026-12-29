@@ -17,6 +17,7 @@
             <code class="dc-tech">{{data.tableName}}</code>
             <span v-if="data.catalogCode">{{data.catalogCode}}</span>
             <span>{{data.assetId}}</span>
+            <CorrectionForm v-if="scoped && !readOnly" :name="scoped.tableName" :target="{kind:'table',targetId:scoped.assetId}"/>
           </div>
         </div>
       </div>
@@ -36,7 +37,9 @@
             <span v-if="id==='columns' && scoped" class="field-count" aria-hidden="true">{{columns.length}}</span>
           </button>
         </nav>
-          <div id="asset-panel-overview" role="tabpanel" aria-labelledby="asset-tab-overview" v-show="tab==='overview'"><div class="section-block"><span class="dc-eyebrow">OVERVIEW</span><h2>资产定义</h2><p>{{data.bizDefinition||'暂无业务定义。'}}</p><div class="caliber"><b>统计口径</b><p>{{data.statCaliber||'暂无统计口径。'}}</p></div><div class="kv-grid"><div><span>数据粒度</span><b>{{data.grain||'—'}}</b></div><div><span>数据来源</span><b>{{data.dataSourceDesc||'—'}}</b></div><div><span>使用说明</span><b>{{data.usageNotes||'—'}}</b></div><div><span>所属目录</span><b>{{data.catalogCode||'—'}}</b></div></div></div></div>
+          <div id="asset-panel-overview" role="tabpanel" aria-labelledby="asset-tab-overview" v-show="tab==='overview'"><div class="section-block">
+            <p v-if="scoped && missing.length" class="dc-muted">待补登记 · {{ missing.join('、') }}</p>
+            <span class="dc-eyebrow">OVERVIEW</span><h2>资产定义</h2><p>{{data.bizDefinition||'暂无业务定义。'}}</p><div class="caliber"><b>统计口径</b><p>{{data.statCaliber||'暂无统计口径。'}}</p></div><div class="kv-grid"><div><span>数据粒度</span><b>{{data.grain||'—'}}</b></div><div><span>数据来源</span><b>{{data.dataSourceDesc||'—'}}</b></div><div><span>使用说明</span><b>{{data.usageNotes||'—'}}</b></div><div><span>所属目录</span><b>{{data.catalogCode||'—'}}</b></div></div></div></div>
           <div id="asset-panel-columns" role="tabpanel" aria-labelledby="asset-tab-columns" v-show="tab==='columns'">
             <div class="table-actions">
               <el-input v-model="columnKeyword" clearable placeholder="搜索字段名、中文名或标准号" aria-label="搜索字段" :prefix-icon="Search"/>
@@ -84,7 +87,8 @@
     <el-drawer v-if="scoped" v-model="columnOpen" @close="columnOpen=false" :size="'min(550px,96vw)'" append-to-body title="字段详情">
       <section v-if="column && columnOpen" class="field-profile">
         <span class="dc-eyebrow">{{scoped.tableName}}</span>
-        <h2>{{column.cnName||column.columnName}}</h2><code>{{column.columnName}}</code>
+        <h2>{{column.cnName||column.columnName}}</h2>
+        <CorrectionForm v-if="!readOnly" :name="scoped.tableName+'.'+column.columnName" :target="{kind:'field',targetId:column.assetId}"/><code>{{column.columnName}}</code>
         <p>{{column.bizDefinition||column.description||'暂无业务定义。'}}</p>
         <AssetOperationBar kind="COLUMN" :key="column.assetId" :asset="column" scoped :validate="validate" :read-only="readOnly" @operation="operation"/>
         <div class="kv-grid">
@@ -147,6 +151,7 @@
 </template>
 
 <script setup lang="ts">
+import CorrectionForm from '@/components/CorrectionForm.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, ArrowUpRight, CircleCheck, Clock3, Code2, KeyRound, GitFork, Maximize2, Minimize2, ListTree, PanelRightOpen, Search, TriangleAlert, X } from 'lucide-vue-next'
@@ -177,6 +182,14 @@ function moveTab(event:KeyboardEvent,index:number){
 }
 const consulting=ref(false),askField=ref<ScopedColumn>()
 const props=defineProps<{period?:string;scoped?:ScopedDatasetDetail;readOnly?:boolean;validate?:()=>Promise<boolean>;initialField?:string;initialTab?:string;backLabel?:string}>()
+const missing=computed(()=>{
+  const row=props.scoped
+  if(!row)return []
+  const absent=Object.entries({'业务定义':row.bizDefinition,'统计口径':row.statCaliber,'粒度':row.grain,
+    '数据来源':row.dataSourceDesc,'调度说明':row.scheduleDesc}).filter(([,value])=>!value?.trim()).map(([label])=>label)
+  const n=row.columns.filter(field=>!field.bizDefinition?.trim()&&!field.description?.trim()).length
+  return n?[...absent,n+' 个字段缺少业务定义']:absent
+})
 const emit=defineEmits<{navigate:[page:'agent'|'work',context:NavigationRequest];expandLineage:[];back:[];run:[id:string,period:string];find:[term:string];state:[tab:string,fieldId?:string]}>()
 const column=ref<ScopedColumn>(),columnOpen=ref(false),naming=ref(false)
 const columnEdges=computed(()=>(props.scoped?.fieldLinks||[]).filter(e=>e.source.id===column.value?.assetId||e.target.id===column.value?.assetId))

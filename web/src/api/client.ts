@@ -802,6 +802,7 @@ export interface ScopedDatasetDetail extends ScopedDataset {
   columns:ScopedColumn[];tags?:{code:string;name:string}[];changes?:Record<string,unknown>[];changesTruncated?:boolean
   fieldLinks?:ScopedFieldLink[];fieldLinksTruncated?:boolean
   favorited?:boolean; bizDefinition?:string; grain?:string
+  statCaliber?:string|null; dataSourceDesc?:string|null; scheduleDesc?:string|null
 }
 export interface ScopedLineage {source:string;sourceName:string;sourceTable:string;target:string;targetName:string;targetTable:string;evidence:string;fieldOnly?:boolean}
 export interface ScopedLineageNode {

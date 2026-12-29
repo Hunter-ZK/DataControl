@@ -143,3 +143,11 @@ def agent_sources(db, user_id, tenant_id, department_id):
     ).order_by(RoleBinding.id, RolePermission.permission)
     return [{"bindingId": key, "role": role, "permission": permission}
             for key, role, permission in db.execute(stmt)]
+
+
+def correction_departments(db, user_id):
+    if not access_policy.corrections_enabled():
+        return set()
+    entries = set(grants(db, user_id))
+    return {department for department, permission in entries
+            if department and permission == "asset:maintain" and (department, "asset:read") in entries}

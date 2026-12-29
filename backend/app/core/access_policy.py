@@ -90,3 +90,7 @@ def model_allowed(mode):
 
 def business_model_mode():
     return "deepseek" if official_deepseek_dev() else "local-deepseek"
+
+
+def corrections_enabled():
+    return scoped_pilot() and os.getenv("DATACONTROL_SCOPED_CORRECTIONS", "0") == "1"

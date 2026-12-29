@@ -10,6 +10,7 @@
     <template v-if="page==='home'">
       <ScopedHome :key="navId" :period="request.period" :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate"/>
       <div class="dc-container follow-up">
+        <MyCorrections v-if="user.correctionsEnabled" reminders/>
         <ReportWorkspace mode="home" :initial="request" @navigate="navigate"/>
       </div>
     </template>
@@ -31,7 +32,10 @@
       <div v-else class="dc-page dc-container"><p class="dc-empty">当前环境尚未开放智能问数。</p></div>
     </template>
     <OverviewView v-else-if="page==='overview'" scoped-portal @catalog="code=>navigate('assets',{catalog:code})"/>
-    <ScopedProfile @navigate="navigate" v-else-if="page==='profile'" @open="id=>navigate('assets',{assetId:id})" :user="user" :desktop="desktop"/>
+    <template v-else-if="page==='profile'">
+      <ScopedProfile @navigate="navigate" @open="id=>navigate('assets',{assetId:id})" :user="user" :desktop="desktop"/>
+      <div v-if="user.correctionsEnabled" class="dc-container"><MyCorrections/></div>
+    </template>
     <template v-else-if="page==='metrics'">
       <MetricLibrary v-if="user.metricsEnabled!==false" :key="navId" :initial="request"
         @period="rememberPeriod" @remember="rememberReport" @navigate="navigate" @unavailable="forget"/>
@@ -54,7 +58,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, watch, type Component } from 'vue'
+import { enabledKey } from '@/api/corrections'
+import MyCorrections from '@/components/MyCorrections.vue'
+import { provide, computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { provideCapabilities } from '@/api/portalCapabilities'
 import { authApi } from '@/api/client'
@@ -81,7 +87,8 @@ const activeSection=computed<Section>(()=>page.value==='agent'||page.value==='wo
   ? workTab.value?'work':'agent' : page.value)
 const notice=ref('')
 const router=useRouter(), route=useRoute()
-const user=ref<{id:number;metricsEnabled?:boolean;displayName?:string; username?:string;mustChangePassword:boolean}>()
+const user=ref<{id:number;metricsEnabled?:boolean;correctionsEnabled?:boolean;displayName?:string; username?:string;mustChangePassword:boolean}>()
+provide(enabledKey,computed(()=>user.value?.correctionsEnabled===true))
 const desktop = document.querySelector('meta[name="dc-desktop"]') !== null
 const page = computed<Section>(()=>{
   const key=String(route.params.section || '')
