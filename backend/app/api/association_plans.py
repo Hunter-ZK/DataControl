@@ -201,3 +201,47 @@ def repair(key: ID, body: Repair, actor: Actor, db: DB):
     answer = _deliver(db, actor, ticket, row, result, state)
     db.commit()
     return answer
+
+
+class Source(Receipt):
+    id: ID
+
+
+class Composition(Input):
+    sources: tuple[Source, Source]
+    # Must match the exact previously viewed composition before any copy.
+    previewReceipt: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
+
+
+@router.post("/compose")
+def compose_fields(body: Composition, actor: Actor, db: DB):
+    from backend.app.core.plan_composition import Incompatible, compose
+    if not agent_policy.composition_enabled():
+        raise HTTPException(404, "三表核对未开放")
+    ticket = agent_evidence.issue(db, actor, KIND)
+    if body.sources[0].id == body.sources[1].id:
+        raise HTTPException(409, "请选择两份不同的方案。")
+    compiled, states, rows = [], [], []
+    for source in body.sources:
+        row = _record(db, actor, ticket, source.id)
+        result, state = _rebuild(db, ticket, row)
+        _verify(row, source, result)
+        compiled.append(result)
+        states.append(state)
+        rows.append(row)
+    try:
+        result = compose(compiled, states)
+    except Incompatible as exc:
+        raise HTTPException(409, str(exc)) from None
+    until = min(row.expires_at for row in rows)
+    if until <= auth_sessions.now():
+        raise HTTPException(409, CHANGED)
+    receipt = digest([body.model_dump(mode="json")["sources"], result])
+    if body.previewReceipt and body.previewReceipt != receipt:
+        raise HTTPException(409, CHANGED)
+    for row in rows:
+        _audit(db, actor, row.id, "COMPOSE_COPY" if body.previewReceipt else "COMPOSE")
+    result.update(receipt=receipt, expiresAt=until.isoformat()+"Z")
+    answer = ticket.deliver(db, actor, {"code": "OK", "data": result})
+    db.commit()
+    return answer

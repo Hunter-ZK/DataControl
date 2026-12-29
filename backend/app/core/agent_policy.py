@@ -183,3 +183,7 @@ def seed_demo(db, ids):
                 db.add(AgentToolGrant(tenant_id=tenant, department_id=dept, user_id=uid,
                                       tools=",".join(TOOLS), revision=str(uuid4())))
     db.flush()
+
+
+def composition_enabled():
+    return contracts_enabled() and os.getenv("DATACONTROL_SCOPED_COMPOSE") == "1"

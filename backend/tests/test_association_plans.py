@@ -192,3 +192,63 @@ def test_all_32_approved_pairs_survive_compilation_and_normalization(pilot):
     extra = dict(link["pairs"][0], role="多余字段")
     assert "sql" not in compile_plan(request, data, link | {"pairs": [*link["pairs"], extra]})
     assert c.post(PLANS, json=body | {"fieldIds": body["fieldIds"] + ["overflow"]}).status_code == 422
+
+
+def test_compose_only_reviewed_plans_and_recheck_both_receipts(pilot, monkeypatch):
+    c, factory, actor = pilot
+    path = PLANS+"/compose"
+    actor[0] = "manager"
+    candidate = next(v for v in get(c.get(fixture.ADMIN))["candidates"] if v.get("templateId"))
+    submitted = get(c.post(fixture.ADMIN+"/joins", json=fixture.proposed(candidate)))
+    actor[0] = "policy_checker"
+    get(c.post(fixture.ADMIN+"/decisions", json={"ids": [submitted["id"]], "action": "approve"}))
+    actor[0] = "reader"
+    period = "2026-09-30"
+    view = get(c.get(READ+"/demo-green?period="+period))
+    sources = []
+    for rel in view["relations"]:
+        request = dict(period=period, datasetId="demo-green", contractId=view["contract"]["id"],
+                       relationId=rel["id"], profile="developer", fieldIds=view["contract"]["keys"],
+                       targetFieldIds=rel["targetContract"]["keys"])
+        result = get(c.post(PLANS, json=request))
+        sources.append({"id": result["id"], "receipt": result["receipt"]})
+    body = dict(sources=sources)
+    assert c.post(path, json=body).status_code == 404
+    monkeypatch.setenv("DATACONTROL_SCOPED_COMPOSE", "1")
+    assert c.post(path, json=body | {"sql": "untrusted"}).status_code == 422
+    assert c.post(path, json={"sources": [sources[0], sources[0]]}).status_code == 409
+    result = get(c.post(path, json=body))
+    assert result["topology"] == "shared_source" and not result["sqlExecuted"]
+    assert result["sql"].count("LEFT JOIN") == 2 and result["sql"].count(period) == 3
+    assert c.post(path, json=body | {"previewReceipt": "0"*64}).status_code == 409
+    copy = body | {"previewReceipt": result["receipt"]}
+    assert get(c.post(path, json=copy)) == result
+    with factory.begin() as db:
+        db.get(MetadataContract, submitted["id"]).status = "revoked"
+    denied = c.post(path, json=copy)
+    assert denied.status_code == 409 and "SELECT" not in denied.text
+
+
+def test_chain_keeps_middle_date_on_join_and_refuses_incompatible_sources():
+    import pytest
+    from backend.app.core.plan_composition import compose, Incompatible
+    def pair(a, b):
+        return {"sql": f"""SELECT l.id AS l_id, r.id AS r_id FROM {a} AS l
+        LEFT JOIN {b} AS r ON l.id = r.id AND l.dt = r.dt AND r.dt = CAST('2026-09-30' AS DATE)
+        WHERE l.dt = CAST('2026-09-30' AS DATE)""", "evidence":[]}
+
+    def state(a, b):
+        return {"request":{"mode":"fields", "period":"2026-09-30", "profile":"developer"},
+                "evidence":[{"id":key,"version":1} for key in (a,b)]}
+    source = [pair("aa","bb"),pair("bb","cc")]
+    states = [state("aa","bb"),state("bb","cc")]
+    result = compose(source, states)
+    assert result["topology"] == "chain" and result["sql"].split("WHERE")[1].count("CAST") == 1
+    for x, y in (("bb","aa"), ("zz","cc"), ("aa","bb")):
+        with pytest.raises(Incompatible):
+            compose(source, [states[0],state(x,y)])
+    for name, value in (("profile","business"), ("period",DAY), ("mode","distinct")):
+        other = deepcopy(states)
+        other[1]["request"][name] = value
+        with pytest.raises(Incompatible):
+            compose(source, other)

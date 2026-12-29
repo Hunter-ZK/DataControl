@@ -19,7 +19,13 @@ export interface ContractExplorer extends ContractDetails {
 export interface AssetList {data:AssetOption[]; total:number; nextOffset:number|null}
 const contracts='/scoped/agent/contracts', plans='/scoped/agent/plans'
 const url=(id:string)=>plans+'/'+encodeURIComponent(id)
+export interface JointPlan {
+  topology:'shared_source'|'chain'; sql:string; status:'ready'; sqlExecuted:false
+  receipt:string; period:string; evidence:string[]; summary:string; expiresAt:string
+}
 export const planApi={
+  compose:async(sources:{id:string;receipt:string}[],previewReceipt?:string)=>
+    (await http.post<{data:JointPlan}>(plans+'/compose',{sources,previewReceipt})).data.data,
   catalog:async(period:string,q='',offset=0)=>
     (await http.get<AssetList>(contracts,{params:{period,q,offset,limit:50}})).data,
   explore:async(id:string,period:string)=>

@@ -26,6 +26,7 @@
           <p class="gap" v-for="(gap,j) in rows[i].gaps" :key="'g'+j">待核对 · {{gap}}</p>
         </template>
       </article>
+      <ComposePlans v-if="canCompose && !busy && rows.length===refs.length" :day="day" :items="refs"/>
       <footer v-if="refs.length">
         <button :disabled="busy" @click="verify('preview')"><RefreshCw :size="14"/>重新核验</button>
         <button @click="clear()">清空需求单</button>
@@ -36,6 +37,7 @@
 </template>
 
 <script setup lang="ts">
+import ComposePlans from './ComposePlans.vue'
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ClipboardList, ChevronDown, Download, RefreshCw, X } from 'lucide-vue-next'
 import { type Reference, type ReportBinding, type SourceField, type Section, sources, resolveReference, specification } from '@/api/extractionSpec'
@@ -44,7 +46,7 @@ import { http } from '@/api/client'
 import { usePageRecheck } from '@/composables/usePageRecheck'
 import { containsSensitiveInput, metadataWarning } from '@/utils/metadataInput'
 
-const props=defineProps<{day:string;canInspect:boolean;canWork:boolean}>()
+const props=defineProps<{day:string;canInspect:boolean;canWork:boolean;canCompose?:boolean}>()
 const emit=defineEmits<{report:[item:ReportBinding];carry:[target:'work'|'contract', field:SourceField]}>()
 const toggleButton=ref<HTMLButtonElement>()
 const key=(entry:Reference)=>JSON.stringify([entry.kind,entry.id,entry.kind==='metric'?entry.key:null])

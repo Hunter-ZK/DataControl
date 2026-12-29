@@ -11,7 +11,7 @@
         </nav>
       </header>
       <ExtractionSheet v-if="!cutoff && status.v2 && (status.available || status.work)" ref="sheet"
-        :day="period" :can-inspect="canInspect && !examining && !busy" :can-work="!!(status.work && WorkPanel && !work && !busy)" @carry="carry" @report="askReport"/>
+        :day="period" :can-compose="status.composePlans && allowDrafts && canInspect" :can-inspect="canInspect && !examining && !busy" :can-work="!!(status.work && WorkPanel && !work && !busy)" @carry="carry" @report="askReport"/>
       <p v-if="warning" class="warning" role="alert">{{ warning }}</p>
       <div v-if="loading" role="status" class="dc-card empty">正在确认可用能力…</div>
       <div v-else-if="!status.available && !(status.work && WorkPanel && !cutoff) && !warning" class="dc-card empty">

@@ -48,6 +48,7 @@ def status(request: Request, actor: User = Depends(get_current_user), db: Sessio
                 work = False
         return ok({"available": bool(departments), "v2": True, "model": False, "work": work,
                    "capabilities": sorted(capabilities),
+                   "composePlans": agent_policy.composition_enabled() and getattr(departments, "can_plan", False),
                    "associationPlans": agent_policy.contracts_enabled() and getattr(departments, "can_plan", False),
                    "contracts": agent_policy.contracts_enabled() and "lineage" in getattr(departments, "tools", ()),
                    "profiles": agent_policy.profiles(db, member.tenant_id) if departments else [],

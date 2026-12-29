@@ -9,6 +9,7 @@ export interface GuidanceStatus {
   v2?: boolean
   contracts?: boolean
   associationPlans?: boolean
+  composePlans?: boolean
   capabilities?: string[]
   profiles?: Profile[]
 }
