@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, ref, type App } from 'vue'
 import type { ScopedDatasetDetail } from '@/api/client'
 import ScopedSqlTemplates from '@/components/ScopedSqlTemplates.vue'
-import { scopedSqlDraft } from '@/utils/scopedSqlDraft'
+import { scopedSqlDraft, type ScopedDraftOptions } from '@/utils/scopedSqlDraft'
 
 const row: ScopedDatasetDetail = {
   assetId: 't', tableName: 'dws.loan', bizName: '贷款', description: null, layerCode: 'DWS', status: 'ONLINE',
@@ -26,6 +26,47 @@ describe('scoped SQL templates', () => {
     expect(scopedSqlDraft(row,['b'],'duplicates')).toContain('GROUP BY "balance"\nHAVING COUNT(*) > 1')
   })
 
+  it('keeps one fail-closed predicate and uses type-safe date and partition expressions', () => {
+    const detail = { ...row, columns: [...row.columns,
+      { ...row.columns[1], assetId: 'p', columnName: 'dt', dataType: 'VARCHAR(8)', ordinalNo: 3 }] }
+    for (const kind of ['fields','missing','duplicates'] as const) {
+      const sql = scopedSqlDraft(detail, ['b'], kind, {
+        dialect: 'maxcompute', day: '2024-02-29',
+        businessDate: { fieldId: 't', format: 'DATE' },
+        partition: { fieldId: 'p', format: 'YYYYMMDD' },
+        condition: { fieldId: 'b', predicate: 'positive' },
+      })
+      expect(sql).toContain("FROM `dws`.`loan`\nWHERE 1 = 0\n  AND `stat_date` = CAST('2024-02-29' AS DATE)")
+      expect(sql).toContain("AND `dt` = '20240229'\n  AND `balance` > 0")
+      expect(sql.split(';')).toHaveLength(2)
+    }
+    detail.columns[2].dataType = 'BIGINT'
+    const pg = scopedSqlDraft(detail, ['t'], 'fields', {
+      day: '2026-12-31', dialect: 'postgres',
+      businessDate: { fieldId: 't', format: 'DATE' },
+      partition: { fieldId: 'p', format: 'YYYYMM' },
+      condition: { fieldId: 'b', predicate: 'isNull' },
+    })
+    expect(pg).toContain(`AND "stat_date" = DATE '2026-12-31'`)
+    expect(pg).toContain('AND "dt" = 202612\n  AND "balance" IS NULL')
+  })
+
+  it('rejects invalid calendar dates, condition fields, literals, formats and arbitrary syntax', () => {
+    const day = '2025-02-28'
+    const businessDate = { fieldId: 't', format: 'DATE' }
+    for (const options of [
+      { day: '2025-02-29', businessDate }, { day: '', businessDate },
+      { day: "2026-01-01' OR 'x'='x", businessDate },
+      { day, businessDate, partition: businessDate },
+      { day, businessDate: { fieldId: 'b', format: 'DATE' } },
+      { day, partition: { fieldId: 't', format: 'YYYYMM' } },
+      { dialect: '__proto__' }, { dialect: 'ANSI; SELECT' },
+      { condition: { fieldId: 'b', predicate: 'IS NULL OR 1=1' } },
+      { condition: { fieldId: 't', predicate: 'positive' } },
+      { condition: { fieldId: 'unknown', predicate: 'isNull' } },
+    ]) expect(() => scopedSqlDraft(row, ['b'], 'fields', options as ScopedDraftOptions)).toThrow()
+  })
+
   it('rejects invalid selections or metadata, even when the invalid column was deselected', () => {
     for (const ids of [[], ['b','b'], ['unknown']]) expect(() => scopedSqlDraft(row,ids,'fields')).toThrow()
     for (const columnName of ['amt; DELETE', 'STAT_DATE', 'other.amt', '']) {
@@ -44,12 +85,19 @@ describe('authorized draft delivery', () => {
     document.body.appendChild(target)
     const asset = ref(structuredClone(row))
     const readOnly = ref(false)
+    const period = ref('2026-10-31')
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { clipboard: { writeText } })
-    app = createApp({ render: () => h(ScopedSqlTemplates, {row:asset.value, readOnly:readOnly.value, validate}) })
+    app = createApp({ render: () => h(ScopedSqlTemplates, {row:asset.value, period: period.value, readOnly:readOnly.value, validate}) })
     app.mount(target)
     const button = (name: string) => Array.from(target.querySelectorAll('button')).find(b => b.textContent?.trim() === name)!
-    return { target, button, writeText, asset, readOnly }
+    const change = async (label: string, value: string) => {
+      const item = target.querySelector<HTMLSelectElement>('select[aria-label="' + label + '"]')!
+      item.value = value
+      item.dispatchEvent(new Event('change'))
+      await nextTick()
+    }
+    return { target, button, writeText, asset, readOnly, period, change }
   }
   afterEach(() => {
     app.unmount()
@@ -85,6 +133,45 @@ describe('authorized draft delivery', () => {
     await nextTick()
     expect(target.querySelector('pre')).toBeNull()
     expect(target.querySelector('button')).toBeNull()
+  })
+
+  it('requires explicit binding, applies the reporting day and resets every option on table changes', async () => {
+    const validate = vi.fn().mockResolvedValue(true)
+    const { target, change, button, writeText, asset } = mount(validate)
+    expect(target.querySelector('pre')!.textContent).not.toContain('2026-10-31')
+    asset.value.columns.push({ ...row.columns[1], assetId:'p', columnName:'dt', dataType:'CHAR(8)', ordinalNo:3 })
+    await nextTick()
+    await change('SQL 方言', 'hive')
+    await change('统计日期字段', 't')
+    await change('分区字段', 'p')
+    await change('附加筛选字段', 'b')
+    await change('筛选条件', 'nonzero')
+    const sql = target.querySelector('pre')!.textContent
+    expect(sql).toContain("AND `stat_date` = CAST('2026-10-31' AS DATE)")
+    expect(sql).toContain("AND `dt` = '20261031'")
+    expect(sql).toContain("AND `balance` <> 0")
+    button('复制 SQL').click()
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(sql))
+    expect(validate).toHaveBeenCalledOnce()
+    asset.value.assetId = 'other'
+    await nextTick()
+    expect(target.querySelector('pre')!.textContent).toContain('ANSI SQL')
+    expect(target.querySelector('pre')!.textContent).not.toContain('AND ')
+  })
+
+  it('revokes a pending copy when the reporting context changes and blocks an unbound date', async () => {
+    let resolve!: (result: boolean) => void
+    const {button, change, period, writeText, target} = mount(() => new Promise<boolean>(done => { resolve = done }))
+    await change('统计日期字段', 't')
+    button('复制 SQL').click()
+    period.value = ''
+    await nextTick()
+    resolve(true)
+    await nextTick()
+    expect(writeText).not.toHaveBeenCalled()
+    await change('统计日期字段', 't')
+    expect(target.querySelector('pre')).toBeNull()
+    expect(target.querySelector('[role="alert"]')!.textContent).toContain('请选择有效的统计日')
   })
 
   it('invalidates a pending permission check when fields change', async () => {

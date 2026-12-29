@@ -351,7 +351,8 @@ async function validate(){
   try{
     const latest=await scopedAssetApi.detail(prior.assetId)
     if(id!==detailVersion)return false
-    if(latest.tableName===prior.tableName && JSON.stringify(latest.columns)===JSON.stringify(prior.columns))return true
+    if(latest.assetId===prior.assetId && latest.status==='ONLINE' && prior.status==='ONLINE'
+      && latest.tableName===prior.tableName && JSON.stringify(latest.columns)===JSON.stringify(prior.columns))return true
     ElMessage.warning('字段有更新，请核对新版后再操作。')
     await openAsset(prior.assetId,false)
   }catch(cause){

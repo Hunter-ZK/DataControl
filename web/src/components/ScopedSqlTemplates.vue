@@ -28,6 +28,54 @@
         </div>
       </details>
 
+      <fieldset class="parameters" :disabled="busy">
+        <legend>单表查询条件</legend>
+        <div class="controls">
+          <label>SQL 方言
+            <select v-model="dialect" aria-label="SQL 方言">
+              <option v-for="(name, key) in dialects" :key="key" :value="key">{{ name }}</option>
+            </select>
+          </label>
+          <label>统计日
+            <input type="date" v-model="day" min="1000-01-01" max="9999-12-31" aria-label="统计日"/>
+          </label>
+          <template v-for="binding in dates" :key="binding.role">
+            <label>{{ binding.name }}字段
+              <select v-model="binding.fieldId" :aria-label="binding.name + '字段'" @change="setFormat(binding)">
+                <option value="">不限定</option>
+                <option v-for="col in dateColumns" :key="col.assetId" :value="col.assetId"
+                  :disabled="alreadyUsed(col.assetId, binding.fieldId)">{{ label(col) }}</option>
+              </select>
+            </label>
+            <label>{{ binding.name }}格式
+              <select v-model="binding.format" :aria-label="binding.name + '格式'"
+                :disabled="!binding.fieldId || formatsFor(column(binding.fieldId)).length === 1">
+                <option v-if="!binding.fieldId" value="DATE">选择字段后设置</option>
+                <option v-for="fmt in formatsFor(column(binding.fieldId))" :key="fmt" :value="fmt">{{ fmt }}</option>
+              </select>
+            </label>
+          </template>
+          <label>附加筛选字段
+            <select v-model="extra" aria-label="附加筛选字段" @change="predicate = 'notNull'">
+              <option value="">不限定</option>
+              <option v-for="col in row.columns" :key="col.assetId" :value="col.assetId"
+                :disabled="alreadyUsed(col.assetId, extra)">{{ label(col) }}</option>
+            </select>
+          </label>
+          <label>筛选条件
+            <select v-model="predicate" :disabled="!extra" aria-label="筛选条件">
+              <option v-if="!extra" value="notNull">选择字段后设置</option>
+              <template v-else>
+                <option v-for="item in conditionsFor(column(extra))" :key="item.id" :value="item.id">{{ item.name }}</option>
+              </template>
+            </select>
+          </label>
+        </div>
+        <p class="notice" v-if="!dateColumns.length">当前字段类型不支持按日或按月筛选。</p>
+        <p class="notice" v-else-if="!dates.some(item => item.fieldId)">选择统计日期或分区字段后，统计日才会写入草案。</p>
+        <p class="notice" v-else>统计日期和分区使用同一统计日。请根据表定义确认字段和存储格式，YYYYMM 只限定月份。</p>
+      </fieldset>
+
       <div class="draft" v-if="draft.text">
         <div class="actions">
           <b><FileCode2 :size="16"/>SQL 草案</b><span>未执行</span>
@@ -36,8 +84,8 @@
         </div>
         <pre tabindex="0" aria-label="SQL 草案预览">{{ draft.text }}</pre>
       </div>
-      <p v-else class="dc-empty">{{ draft.error }}</p>
-      <p v-if="draft.text" class="notice">保留 <code>1 = 0</code> 时不会取数。模板未绑定报送口径，需人工确认统计日期、过滤条件和目标 SQL 方言。</p>
+      <p v-else class="dc-empty" role="alert">{{ draft.error }}</p>
+      <p v-if="draft.text" class="notice">保留 <code>1 = 0</code> 时不会取数。本地仅检查字段、格式和条件。交付前仍需核对报送口径、必选过滤条件和目标引擎语法。</p>
       <p v-if="feedback" role="status" class="feedback">{{ feedback }}</p>
     </template>
   </section>
@@ -46,10 +94,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ChevronDown, Copy, Download, FileCode2, ListChecks } from 'lucide-vue-next'
-import type { ScopedDatasetDetail } from '@/api/client'
-import { scopedSqlDraft, type ScopedDraftKind } from '@/utils/scopedSqlDraft'
+import type { ScopedColumn, ScopedDatasetDetail } from '@/api/client'
+import {
+  conditionsFor, dialects, formatsFor, scopedSqlDraft, validDay,
+  type DateFormat, type Dialect, type Predicate, type ScopedDraftKind,
+} from '@/utils/scopedSqlDraft'
 
-const props = defineProps<{row: ScopedDatasetDetail; readOnly?: boolean; validate?: () => Promise<boolean>}>()
+const props = defineProps<{row: ScopedDatasetDetail; period?: string; readOnly?: boolean; validate?: () => Promise<boolean>}>()
 const picker = ref(false)
 const templates = [
   { kind: 'fields', name: '字段查询', hint: '按字段在表中的顺序生成查询草案。可选取本次核对所需的字段。' },
@@ -58,6 +109,28 @@ const templates = [
 ] as const
 const kind = ref<ScopedDraftKind>('fields')
 const active = computed(() => templates.find(t => t.kind === kind.value)!)
+const dialect = ref<Dialect>('ansi')
+const day = ref('')
+const dates = ref([
+  { role: 'businessDate', name: '统计日期', fieldId: '', format: 'DATE' as DateFormat },
+  { role: 'partition', name: '分区', fieldId: '', format: 'DATE' as DateFormat },
+])
+const extra = ref('')
+const predicate = ref<Predicate>('notNull')
+const dateColumns = computed(() => props.row.columns.filter(c => formatsFor(c).length))
+const column = (id: string) => props.row.columns.find(c => c.assetId === id)
+const label = (col: ScopedColumn) => [col.columnName, col.cnName, col.dataType].filter(Boolean).join(' · ')
+const used = computed(() => new Set([extra.value, ...dates.value.map(item => item.fieldId)]))
+function alreadyUsed(id: string, current: string) {
+  return id !== current && used.value.has(id)
+}
+function setFormat(item: { fieldId: string; format: DateFormat }) {
+  item.format = formatsFor(column(item.fieldId))[0] || 'DATE'
+}
+function dateOption(index: number) {
+  const item = dates.value[index]
+  return item.fieldId ? { fieldId: item.fieldId, format: item.format } : undefined
+}
 const filter = ref('')
 const selection = ref<string[]>([])
 const busy = ref(false)
@@ -69,13 +142,21 @@ function invalidate() {
   busy.value = false
 }
 watch([() => props.row.assetId, () => props.row.tableName, () => props.row.status,
-  () => props.row.columns, () => props.readOnly], () => {
+  () => props.row.columns, () => props.readOnly, () => props.period], () => {
   invalidate()
   selection.value = props.readOnly ? [] : props.row.columns.map(c => c.assetId)
   filter.value = ''
   kind.value = 'fields'
+  dialect.value = 'ansi'
+  day.value = !props.readOnly && props.period && validDay(props.period) ? props.period : ''
+  for (const item of dates.value) {
+    item.fieldId = ''
+    item.format = 'DATE'
+  }
+  extra.value = ''
+  predicate.value = 'notNull'
 }, { immediate: true, deep: true, flush: 'sync' })
-watch([kind, selection], invalidate, { flush: 'sync', deep: true })
+watch([kind, selection, dialect, day, dates, extra, predicate], invalidate, { flush: 'sync', deep: true })
 onBeforeUnmount(invalidate)
 
 const visible = computed(() => props.row.columns.filter(c =>
@@ -91,7 +172,11 @@ function pick(add: boolean) {
 const draft = computed(() => {
   if (props.readOnly) return { text: '', error: '' }
   try {
-    return { text: scopedSqlDraft(props.row, selection.value, kind.value), error: '' }
+    return { text: scopedSqlDraft(props.row, selection.value, kind.value, {
+      dialect: dialect.value, day: day.value,
+      businessDate: dateOption(0), partition: dateOption(1),
+      condition: extra.value ? { fieldId: extra.value, predicate: predicate.value } : undefined,
+    }), error: '' }
   } catch (error) {
     return { text: '', error: error instanceof Error ? error.message : '生成草案失败，请核对表结构。' }
   }
@@ -146,6 +231,12 @@ button:disabled{opacity:.5;cursor:default}
 .templates button{font-weight:650;color:var(--dc-text-2);border:1px solid var(--dc-border)}
 .templates button[aria-pressed=true]{background:var(--dc-primary-soft);color:var(--dc-primary-strong);border-color:#97bcff}
 p{margin:0;line-height:1.7}
+.parameters{margin:0;min-width:0;padding:10px 14px 12px;border:1px solid var(--dc-border);border-radius:10px}
+.parameters legend{padding:0 4px;font-weight:650;color:var(--dc-text)}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px 14px;margin-bottom:10px}
+.controls label{display:grid;gap:5px;min-width:0;font-size:12px}
+.controls input,.controls select{font:inherit;font-size:13px;color:var(--dc-text);border:1px solid var(--dc-border-strong);background:var(--dc-surface,#fff);box-sizing:border-box;min-width:0;width:100%;border-radius:7px;padding:6px;height:34px;text-overflow:ellipsis}
+.controls :disabled{color:var(--dc-text-2);background:var(--dc-surface-soft)}
 .picker,.draft{border:1px solid var(--dc-border);border-radius:10px;overflow:hidden}
 summary{padding:13px 15px;cursor:pointer;font-weight:650;color:var(--dc-text);list-style:none}
 summary::-webkit-details-marker{display:none}
