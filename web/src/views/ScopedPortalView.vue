@@ -26,12 +26,12 @@
           <el-button v-else-if="state==='ready'" link type="primary" @click="navigate('profile')">查看我的工作权限</el-button>
         </div>
       </div>
-      <AgentPanel v-else-if="AgentPanel" :key="navId" :initial-work="page==='work'" :initial-work-id="request.workId" @work="workTab=$event" :item-id="request.itemId" :initial-period="request.period" :as-of="request.asOf" :item-version-id="request.itemVersionId" @period="rememberPeriod"
+      <AgentPanel v-else-if="AgentPanel" :key="navId" :initial-contract="request.openContract" :initial-work="page==='work'" :initial-work-id="request.workId" @work="workTab=$event" :item-id="request.itemId" :initial-period="request.period" :as-of="request.asOf" :item-version-id="request.itemVersionId" @period="rememberPeriod"
         :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate" :run-id="request.runId" :dataset-id="request.datasetId" :initial-query="request.q"/>
       <div v-else class="dc-page dc-container"><p class="dc-empty">当前环境尚未开放智能问数。</p></div>
     </template>
     <OverviewView v-else-if="page==='overview'" scoped-portal @catalog="code=>navigate('assets',{catalog:code})"/>
-    <ScopedProfile v-else-if="page==='profile'" @open="id=>navigate('assets',{assetId:id})" :user="user" :desktop="desktop"/>
+    <ScopedProfile @navigate="navigate" v-else-if="page==='profile'" @open="id=>navigate('assets',{assetId:id})" :user="user" :desktop="desktop"/>
     <template v-else-if="page==='metrics'">
       <MetricLibrary v-if="user.metricsEnabled!==false" :key="navId" :initial="request"
         @period="rememberPeriod" @remember="rememberReport" @navigate="navigate" @unavailable="forget"/>

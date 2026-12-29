@@ -22,7 +22,7 @@ export interface GuidanceAnswer {
   hints?: {label: string; detail: string}[]
 }
 
-export function permits(status: GuidanceStatus, capability: string) {
+export function permits(status: Pick<GuidanceStatus, 'v2'|'capabilities'>, capability: string) {
   return status.v2 !== true || status.capabilities?.includes(capability) === true
 }
 export function sameEvidence(prior: GuidanceAnswer, next: GuidanceAnswer) {

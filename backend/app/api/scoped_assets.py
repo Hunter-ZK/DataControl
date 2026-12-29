@@ -248,3 +248,19 @@ def permissions(user: User = Depends(get_current_user), db: Session = Depends(ge
          (p == "agent:use" and d in agent) or (d in knowledge and p in policy.KNOWLEDGE_PERMISSIONS)}
         for d, p in sorted(grants, key=lambda x: (x[0] or "", x[1]))
     ]}}
+
+
+@router.get("/datasets/{asset_id}/lineage/paths")
+def lineage_paths(asset_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db),
+                  field_id: Annotated[str | None, Query(alias="fieldId", min_length=1, max_length=64)] = None,
+                  direction: Annotated[str, Query(pattern="^(upstream|downstream)$")] = "upstream",
+                  offset: Annotated[int, Query(ge=0, le=100000)] = 0,
+                  limit: Annotated[int, Query(ge=1, le=50)] = 20):
+    allowed = query(db, user).with_only_columns(Dataset.asset_id)
+    origin = allowed.where(Dataset.asset_id == asset_id)
+    if field_id:
+        origin = origin.where(select(Column.asset_id).where(
+            Column.asset_id == field_id, Column.dataset_id == Dataset.asset_id).exists())
+    if not db.scalar(origin):
+        raise HTTPException(404, "Asset not found")
+    return scoped_lineage.two_hop_paths(db, allowed, asset_id, field_id, direction, limit, offset)

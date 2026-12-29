@@ -50,6 +50,8 @@
           </div>
         </section>
 
+        <LineagePaths :asset-id="row.assetId" :field-id="pin" @open="open"/>
+        <slot name="contracts"/>
         <section class="field-section">
           <header>
             <h4>字段级血缘 <small aria-live="polite">{{ fields.length }} / {{ mappings.length }}</small></h4>
@@ -103,6 +105,7 @@
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import { ArrowRight, Maximize2, Minimize2, Search, X } from 'lucide-vue-next'
 import type { ScopedDatasetDetail, ScopedFieldEnd, ScopedLineagePage } from '@/api/client'
+import LineagePaths from './LineagePaths.vue'
 import ScopedLineageGraph, { type ScopedNeighbour } from './ScopedLineageGraph.vue'
 
 const props=defineProps<{row:ScopedDatasetDetail; edges:ScopedNeighbour[]; pages?:ScopedLineagePage[]; status:string; focusField?:string; more?:boolean}>()

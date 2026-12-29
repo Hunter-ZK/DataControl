@@ -38,6 +38,7 @@ export interface NavigationRequest extends WorkspaceRequest {
   listLayer?: string
   listCompact?: boolean
   listFocus?: string
+  openContract?: boolean
   workId?: string
   runId?: string
 }

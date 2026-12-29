@@ -63,7 +63,9 @@
           </tbody></table></div></div>
           <div id="asset-panel-relations" role="tabpanel" aria-labelledby="asset-tab-relations" v-show="tab==='relations'"><slot v-if="scoped" name="relations" :open-field="openField" :focus-field="focusField" :set-focus="setFocus"/><DatasetRelationPanel v-else :dataset-id="data.assetId" /></div>
           <div id="asset-panel-sql" role="tabpanel" aria-labelledby="asset-tab-sql" v-show="tab==='sql'">
-          <ScopedSqlTemplates v-if="scoped" :row="scoped" :read-only="readOnly" :validate="validate"/>
+          <AssetContracts v-if="scoped && !readOnly && tab==='sql'" :asset-id="scoped.assetId" :period="period"
+            @plan="day=>emit('navigate','agent',{openContract:true,datasetId:scoped?.assetId,period:day})"/>
+          <ScopedSqlTemplates v-if="scoped" :period="period" :row="scoped" :read-only="readOnly" :validate="validate"/>
           <div v-else-if="sqlRows.length" class="sql-list"><article v-for="x in sqlRows" :key="x.sqlCode"><div><span class="dc-chip">{{x.dialect}}</span><h3>{{x.title}}</h3><p>{{x.question}}</p></div><pre>{{x.sqlText}}</pre></article></div><div v-else class="dc-empty">暂无常用 SQL。</div></div>
           <div id="asset-panel-changes" role="tabpanel" aria-labelledby="asset-tab-changes" v-show="tab==='changes'"><p v-if="scoped?.changesTruncated" class="dc-muted">当前列出最近 50 条变更。</p><div class="timeline" v-if="changes.length"><article v-for="x in changes" :key="x.id"><span>{{formatTime(x.changeDate)}}</span><div><b>{{x.changeType}}</b><p>{{x.content}}</p><small>{{x.changedBy||'系统'}}</small></div></article></div><div v-else class="dc-empty">暂无变更记录。</div></div>
           <div id="asset-panel-schedule" role="tabpanel" aria-labelledby="asset-tab-schedule" v-show="tab==='schedule'"><div class="schedule-grid"><div><span>更新频率</span><b>{{data.updateFreq||'—'}}</b></div><div><span>调度计划</span><b>{{data.scheduleDesc||'—'}}</b></div><div><span>调度节点</span><code class="dc-tech">{{data.scheduleNode||'—'}}</code></div><div><span>最近数据更新时间</span><b>{{formatTime(data.dataUpdatedAt)}}</b></div></div></div>
@@ -78,7 +80,7 @@
       </aside>
     </div>
     <ScopedTableAssistant v-if="scoped && consulting && access.available && !readOnly" :row="scoped" :field="askField" :period="period"
-      @close="consulting=false" @run="(id,day)=>emit('run',id,day)" @unavailable="consulting=false;validate?.()"/>
+      @navigate="(page,context)=>emit('navigate',page,context)" @close="consulting=false" @run="(id,day)=>emit('run',id,day)" @unavailable="consulting=false;validate?.()"/>
     <el-drawer v-if="scoped" v-model="columnOpen" @close="columnOpen=false" :size="'min(550px,96vw)'" append-to-body title="字段详情">
       <section v-if="column && columnOpen" class="field-profile">
         <span class="dc-eyebrow">{{scoped.tableName}}</span>
@@ -156,6 +158,8 @@ import { makeCsv } from '@/utils/assetExport'
 import { activityApi, assetApi } from '@/api/client'
 import { useCapabilities } from '@/api/portalCapabilities'
 import ScopedTableAssistant from '@/components/ScopedTableAssistant.vue'
+import type { NavigationRequest } from '@/api/portalNavigation'
+import AssetContracts from '@/components/AssetContracts.vue'
 import ScopedSqlTemplates from '@/components/ScopedSqlTemplates.vue'
 import type { ScopedDatasetDetail,ScopedColumn } from '@/api/client'
 const {access,refresh}=useCapabilities()
@@ -173,7 +177,7 @@ function moveTab(event:KeyboardEvent,index:number){
 }
 const consulting=ref(false),askField=ref<ScopedColumn>()
 const props=defineProps<{period?:string;scoped?:ScopedDatasetDetail;readOnly?:boolean;validate?:()=>Promise<boolean>;initialField?:string;initialTab?:string;backLabel?:string}>()
-const emit=defineEmits<{expandLineage:[];back:[];run:[id:string,period:string];find:[term:string];state:[tab:string,fieldId?:string]}>()
+const emit=defineEmits<{navigate:[page:'agent'|'work',context:NavigationRequest];expandLineage:[];back:[];run:[id:string,period:string];find:[term:string];state:[tab:string,fieldId?:string]}>()
 const column=ref<ScopedColumn>(),columnOpen=ref(false),naming=ref(false)
 const columnEdges=computed(()=>(props.scoped?.fieldLinks||[]).filter(e=>e.source.id===column.value?.assetId||e.target.id===column.value?.assetId))
 const focusField=ref<string>()

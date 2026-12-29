@@ -1,7 +1,7 @@
 <template>
   <DatasetDetailView v-if="full && detail" :key="detail.assetId" :scoped="detail" :initial-field="initialField"
     :validate="validate" :read-only="!!context?.asOf" @back="emit('leaveDetail')" :initial-tab="context?.detailTab" :back-label="backLabel"
-    @expand-lineage="expandLineage" @state="detailState" @find="term=>emit('navigate','search',{q:term})"
+    @navigate="(page,context)=>emit('navigate',page,context)" @expand-lineage="expandLineage" @state="detailState" @find="term=>emit('navigate','search',{q:term})"
     :period="context?.period" @run="(runId,period)=>emit('navigate','agent',{runId,period})">
     <template #context>
       <div v-if="context?.period" class="source-context">
@@ -23,7 +23,12 @@
     <template #relations="{openField,focusField,setFocus}">
       <ScopedRelations v-if="sectionState.lineage!=='idle'" ref="relationsPanel" :row="detail" :edges="lineage" :pages="lineagePages" :status="sectionState.lineage" @retry="loadSection('lineage')"
         :more="more.lineage!==null" :focus-field="focusField" @update:focus-field="setFocus"
-        @more="loadSection('lineage',true)" @open="(id,field)=>id===activeId && field ? openField(field) : openAsset(id,true,true,field)"/>
+        @more="loadSection('lineage',true)" @open="(id,field)=>id===activeId && field ? openField(field) : openAsset(id,true,true,field)">
+        <template #contracts>
+          <AssetContracts v-if="!context?.asOf" :asset-id="detail.assetId" :period="context?.period"
+            @plan="day=>emit('navigate','agent',{openContract:true,datasetId:detail?.assetId,period:day})"/>
+        </template>
+      </ScopedRelations>
     </template>
     <template #rules>
       <section class="published">
@@ -272,6 +277,7 @@ import { isAxiosError } from 'axios'
 import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpenCheck, ChevronDown, ChevronRight, Eye, RefreshCw,
   Columns3, Database, Files, FolderClosed, FolderTree, Layers3, Network, RotateCcw, Search, X } from 'lucide-vue-next'
 import DatasetDetailView from '@/views/DatasetDetailView.vue'
+import AssetContracts from './AssetContracts.vue'
 import ScopedRelations from './ScopedRelations.vue'
 import { useCapabilities } from '@/api/portalCapabilities'
 import { ElMessage } from 'element-plus'
@@ -294,7 +300,7 @@ const props = defineProps<{
   context?:NavigationRequest
 }>()
 const emit = defineEmits<{
-  navigate:[page:'assets'|'search'|'reports'|'agent'|'metrics', request:NavigationRequest]
+  navigate:[page:'assets'|'search'|'reports'|'agent'|'work'|'metrics', request:NavigationRequest]
   remember:[context:NavigationRequest]
   detailState:[tab:string,field?:string]
   leaveDetail:[]

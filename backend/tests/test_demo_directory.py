@@ -276,3 +276,29 @@ def test_lineage_upgrade_keeps_history_and_existing_mappings(demo, monkeypatch):
     db.get(Column, "demo-green-0").column_name = "other_field"
     with pytest.raises(RuntimeError, match="样本结构"):
         seed_lineage(db)
+
+
+def test_authorized_paths_require_contiguous_edges_and_visible_middle(demo):
+    db, _, _ = demo
+    actor = db.get(User, 1)
+    a, b, c, d, hidden = "visible-001", "visible-002", "visible-003", "visible-004", "hidden-111"
+    for src, dst, start in [(a, b, 0), (b, c, 0), (b, d, 1), (a, hidden, 0), (hidden, d, 0), (b, a, 0)]:
+        db.add(TableLineage(src_asset_id=src, dst_asset_id=dst, task_name="secret"))
+        db.add(ColumnLineage(src_dataset_id=src, dst_dataset_id=dst, src_column_id=f"{src}-{start}",
+                             dst_column_id=dst+"-0", transformation="secret", evidence="INFERRED",
+                             relation_type="DERIVED"))
+    db.flush()
+    page = assets.lineage_paths(a, actor, db, direction="downstream", limit=1)
+    assert page["nextOffset"] == 1 and "secret" not in str(page)
+    tail = assets.lineage_paths(a, actor, db, direction="downstream", offset=1)
+    assert len(tail["data"]) == 1 and "hidden" not in str(tail)
+    paths = assets.lineage_paths(a, actor, db, a+"-0", "downstream")["data"]
+    assert paths == assets.lineage_paths(c, actor, db, c+"-0")["data"]
+    assert len(paths) == 1 and [n["datasetId"] for n in paths[0]["nodes"]] == [a, b, c]
+    assert paths[0]["evidence"] == ["INFERRED"] * 2 and "secret" not in str(paths)
+    with pytest.raises(HTTPException) as denied:
+        assets.lineage_paths(a, actor, db, b+"-0")
+    assert denied.value.status_code == 404
+    db.get(Dataset, b).status = "OFFLINE"
+    db.flush()
+    assert assets.lineage_paths(a, actor, db, direction="downstream")["data"] == []

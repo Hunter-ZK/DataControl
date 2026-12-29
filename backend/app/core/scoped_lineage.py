@@ -1,4 +1,4 @@
-"""Scoped direct lineage. No name-based matching, traversal or task/SQL payloads."""
+"""Scoped direct lineage and explicit two-hop paths. Never emit task/SQL payloads."""
 from sqlalchemy import and_, case, func, literal, or_, select, tuple_
 from sqlalchemy.orm import aliased
 
@@ -100,3 +100,51 @@ def direct_page(db, allowed, key, limit, offset, include_fields):
         result["fieldLinks"] = links[:GRAPH_LINK_LIMIT]
         result["fieldLinksTruncated"] = len(links) > GRAPH_LINK_LIMIT
     return result
+
+
+def two_hop_paths(db, allowed, key, field_id, direction, limit, offset):
+    """Two directed hops in one statement, with no traversal through hidden data.
+
+    A column path requires the exact same middle column, not a shared table or
+    similar names. Do not project task names, expressions or unscoped counts.
+    """
+    visible = allowed.cte("visible_assets")
+    table = TableLineage
+    c = ColumnLineage
+    if field_id:
+        src, dst = aliased(Column), aliased(Column)
+        edges = (select(c.src_dataset_id.label("a"), c.dst_dataset_id.label("b"),
+                        c.src_column_id.label("start"), c.dst_column_id.label("end"),
+                        src.column_name.label("x"), dst.column_name.label("y"),
+                        c.evidence, c.relation_type)
+                 .join(src, and_(src.asset_id == c.src_column_id, src.dataset_id == c.src_dataset_id))
+                 .join(dst, and_(dst.asset_id == c.dst_column_id, dst.dataset_id == c.dst_dataset_id)))
+    else:
+        edges = select(table.src_asset_id.label("a"), table.dst_asset_id.label("b"),
+                       table.src_asset_id.label("start"), table.dst_asset_id.label("end"),
+                       literal(None).label("x"), literal(None).label("y"), table.evidence,
+                       literal("TABLE").label("relation_type"))
+    left, right = edges.subquery(), edges.subquery()
+    first, second = left.c, right.c
+    a, b, d = aliased(Dataset), aliased(Dataset), aliased(Dataset)
+    downstream = direction == "downstream"
+    stmt = (select(first.a, first.b, second.b, first.start, first.end, second.end,
+                   a.table_name, b.table_name, d.table_name, first.x, first.y, second.y,
+                   first.evidence, second.evidence, first.relation_type, second.relation_type)
+            .select_from(left).join(right, and_(first.b == second.a, first.end == second.start))
+            .join(a, a.asset_id == first.a).join(b, b.asset_id == first.b).join(d, d.asset_id == second.b)
+            .where((first.a if downstream else second.b) == key,
+                   (first.start if downstream else second.end) == (field_id or key),
+                   first.a != first.b, first.a != second.b, first.b != second.b,
+                   *(point.in_(select(visible.c.asset_id)) for point in (first.a, first.b, second.b)))
+            .distinct().order_by(first.a, first.b, second.b, first.start, first.end, second.end,
+                                 first.evidence, second.evidence, first.relation_type, second.relation_type)
+            .offset(offset).limit(limit + 1))
+    rows = db.execute(stmt).all()
+    paths = []
+    for row in rows[:limit]:
+        nodes = [dict(datasetId=row[i], table=row[i+6],
+                      fieldId=row[i+3] if field_id else None, column=row[i+9]) for i in range(3)]
+        paths.append({"nodes": nodes, "evidence": [_evidence(x) for x in row[12:14]],
+                      "types": [x if x in {"DIRECT", "DERIVED", "TABLE"} else "UNKNOWN" for x in row[14:]]})
+    return {"code": "OK", "data": paths, "nextOffset": offset + limit if len(rows) > limit else None}
