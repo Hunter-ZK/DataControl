@@ -98,3 +98,69 @@ def test_embedding_failure_degrades_without_hiding_state(engine):
     assert status == "unavailable"
     assert any(row["asset_id"] == "T1" for row in hits)
     assert all("vector" not in row["match_reasons"] for row in hits)
+
+
+def test_vector_pages_match_exact_full_sort_with_ties_and_multiple_kinds(tmp_path):
+    from backend.app.search.vectors import SQLiteVectorStore, normalize
+
+    store = SQLiteVectorStore(tmp_path / "vectors.db")
+    provider = FakeEmbedding()
+    rows = [(kind, f"资产{i:04d}", [i % 5, 1.0]) for i in range(165, 0, -1)
+            for kind in ("TABLE", "COLUMN", "METRIC")]
+    store.replace("g", provider.identity, rows)
+    for k in (0, 1, 15, 32, 1000):
+        expected = []
+        for kind in ("TABLE", "COLUMN", "METRIC"):
+            hits = [((tag, key), normalize(normalize(vector))[0])
+                    for tag, key, vector in rows if tag == kind]
+            hits = [row for row in hits if row[1] >= 0.8]
+            expected.extend(sorted(hits, key=lambda x: (-x[1], x[0]))[:k])
+        ranked, status = store.search("g", provider, "无文字重合", per_type=k, min_similarity=0.8)
+        assert status == "ready"
+        assert ranked == sorted(expected, key=lambda x: (-x[1], x[0]))
+
+
+@pytest.mark.parametrize("size", [5, 65])
+def test_vector_search_does_not_pin_index_during_embedding_or_scoring(tmp_path, monkeypatch, size):
+    from backend.app.search import vectors
+
+    store = vectors.SQLiteVectorStore(tmp_path / "vectors.db")
+    provider = FakeEmbedding()
+    rows = [("TABLE", f"T{i:03d}", [1, 0]) for i in range(size)]
+
+    def rebuild():
+        store.replace("g", provider.identity, rows)
+
+    class Rebuilder(FakeEmbedding):
+        def embed(self, texts):
+            rebuild()
+            return super().embed(texts)
+
+    rebuild()
+    assert store.search("g", Rebuilder(), "无文字重合") == ([], "stale")
+    original = vectors.normalize
+    calls = 0
+
+    def changed(vector):
+        nonlocal calls
+        calls += 1
+        if calls == 5:
+            rebuild()
+        return original(vector)
+
+    monkeypatch.setattr(vectors, "normalize", changed)
+    assert store.search("g", provider, "无文字重合") == ([], "stale")
+
+
+def test_vector_last_page_corruption_never_returns_partial_hits(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from backend.app.search.vectors import SQLiteVectorStore
+
+    store = SQLiteVectorStore(tmp_path / "vectors.db")
+    provider = FakeEmbedding()
+    store.replace("g", provider.identity, [("TABLE", f"T{i:03d}", [1, 0]) for i in range(70)])
+    for raw, reason in (("[1.0]", "stale"), ("not json", "unavailable"), ("[0,0]", "unavailable")):
+        with closing(sqlite3.connect(store.path)) as db, db:
+            db.execute("UPDATE asset_vectors SET vector=? WHERE asset_id='T069'", (raw,))
+        assert store.search("g", provider, "无文字重合", per_type=1) == ([], reason)

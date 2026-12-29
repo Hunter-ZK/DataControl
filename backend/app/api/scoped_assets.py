@@ -41,20 +41,27 @@ def payload(row):
             "description": row.biz_definition, "layerCode": row.layer_code, "status": row.status}
 
 
-def _matches(stmt, term):
-    """One row per authorized dataset, even if multiple fields match."""
-    if not term:
+def _matches(stmt, terms):
+    """Require every term within one authorized dataset, allowing different fields."""
+    if not terms:
         return stmt.with_only_columns(Dataset.asset_id, literal(0).label("rank"),
                                       literal(False).label("by_table")).cte("hits")
-    by_table = or_(Dataset.table_name.icontains(term, autoescape=True),
-                   Dataset.biz_name.icontains(term, autoescape=True))
-    exact_table = or_(func.lower(Dataset.table_name) == func.lower(term),
-                      func.lower(Dataset.biz_name) == func.lower(term))
-    rank = func.min(case((exact_table, 0), (_exact_field(term), 1), (by_table, 2), else_=3))
-    return (stmt.outerjoin(Column, and_(Column.dataset_id == Dataset.asset_id, _field_match(term)))
+    tables = [or_(Dataset.table_name.icontains(term, autoescape=True),
+                  Dataset.biz_name.icontains(term, autoescape=True)) for term in terms]
+    fields = [_field_match(term) for term in terms]
+    by_table = or_(*tables)
+    exact_table = _exact_name(terms, Dataset.table_name, Dataset.biz_name)
+    exact_field = _exact_name(terms, Column.column_name, Column.cn_name)
+    rank = func.min(case((exact_table, 0), (exact_field, 1), (by_table, 2), else_=3))
+    hits = (stmt.outerjoin(Column, and_(Column.dataset_id == Dataset.asset_id, or_(*fields)))
             .where(or_(by_table, Column.asset_id.is_not(None)))
             .with_only_columns(Dataset.asset_id, rank.label("rank"), by_table.label("by_table"))
-            .group_by(Dataset.asset_id, Dataset.table_name, Dataset.biz_name).cte("hits"))
+            .group_by(Dataset.asset_id, Dataset.table_name, Dataset.biz_name))
+    if len(terms) > 1:
+        # One join avoids multiplying matching rows for each additional keyword.
+        for table_hit, field_hit in zip(tables, fields, strict=True):
+            hits = hits.having(or_(table_hit, func.max(case((field_hit, 1), else_=0)) == 1))
+    return hits.cte("hits")
 
 
 def _field_match(term):
@@ -62,14 +69,13 @@ def _field_match(term):
                Column.cn_name.icontains(term, autoescape=True))
 
 
-def _exact_field(term):
-    return or_(func.lower(Column.column_name) == func.lower(term),
-               func.lower(Column.cn_name) == func.lower(term))
+def _exact_name(terms, *names):
+    return or_(*(func.lower(name) == func.lower(term) for name in names for term in terms))
 
 
-def _page_query(authorized, term, offset, limit):
+def _page_query(authorized, terms, offset, limit):
     """Count, page and preview share one SQL snapshot, including beyond the last page."""
-    hits = _matches(authorized, term)
+    hits = _matches(authorized, terms)
     page = (select(hits).order_by(hits.c.rank, hits.c.asset_id)
             .offset(offset).limit(limit).cte("hit_page"))
     totals = select(func.count().label("total")).select_from(hits).subquery()
@@ -81,16 +87,17 @@ def _page_query(authorized, term, offset, limit):
                                Dataset.catalog_code, Dataset.workspace_code))
             .execution_options(populate_existing=True)
             .order_by(page.c.rank, page.c.asset_id))
-    if not term:
+    if not terms:
         return stmt
     # Limit previews *after* pagination. Large datasets cannot displace another result.
+    exact_field = _exact_name(terms, Column.column_name, Column.cn_name)
     position = func.row_number().over(
         partition_by=Column.dataset_id,
-        order_by=(case((_exact_field(term), 0), else_=1), Column.ordinal_no, Column.asset_id))
+        order_by=(case((exact_field, 0), else_=1), Column.ordinal_no, Column.asset_id))
     preview = (select(Column.dataset_id, Column.asset_id.label("field_id"),
                       Column.column_name, Column.cn_name, position.label("pos"))
                .join(page, page.c.asset_id == Column.dataset_id)
-               .where(_field_match(term)).subquery())
+               .where(or_(*(_field_match(term) for term in terms))).subquery())
     return (stmt.outerjoin(preview, and_(preview.c.dataset_id == page.c.asset_id, preview.c.pos <= 3))
             .add_columns(preview.c.field_id, preview.c.column_name, preview.c.cn_name)
             .order_by(preview.c.pos))
@@ -132,13 +139,15 @@ def datasets(q: str = Query("", max_length=128), limit: int = Query(50, ge=1, le
              offset: int = Query(0, ge=0), user: User = Depends(get_current_user), db: Session = Depends(get_db),
              catalog: Annotated[str | None, Query(max_length=64)] = None,
              layer: Annotated[str | None, Query(max_length=8)] = None):
-    term = q.strip()
     authorized = query(db, user)
+    terms = list({word.lower(): word for word in q.split()}.values())
+    if len(terms) > 8:
+        raise HTTPException(422, "一次最多组合 8 个关键词。")
     if catalog:
         authorized = authorized.where(Dataset.catalog_code == catalog)
     if layer:
         authorized = authorized.where(Dataset.layer_code == layer)
-    rows = db.execute(_page_query(authorized, term, offset, limit)).all()
+    rows = db.execute(_page_query(authorized, terms, offset, limit)).all()
     total = rows[0].total
     items = {}
     for row in rows:
@@ -148,7 +157,7 @@ def datasets(q: str = Query("", max_length=128), limit: int = Query(50, ge=1, le
         if key not in items:
             items[key] = {**payload(row.Dataset), "matchedFields": [],
                           "matchReason": "table" if row.by_table else None}
-        if term and row.field_id is not None:
+        if terms and row.field_id is not None:
             items[key]["matchReason"] = "both" if row.by_table else "column"
             items[key]["matchedFields"].append({"assetId": row.field_id,
                                                 "columnName": row.column_name,

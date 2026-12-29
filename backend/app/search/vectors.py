@@ -5,6 +5,7 @@ No external model API, model download, or production data access occurs here.
 """
 from __future__ import annotations
 
+import heapq
 import json
 import math
 import os
@@ -88,6 +89,8 @@ def configured_provider() -> LocalEmbedding | None:
 class SQLiteVectorStore:
     """Exact cosine search over a small metadata corpus. Index is never authoritative."""
 
+    _PAGE = 32
+
     def __init__(self, path: Path):
         self.path = path
 
@@ -101,7 +104,7 @@ class SQLiteVectorStore:
             db.execute("DELETE FROM vector_manifest")
             db.execute("DELETE FROM asset_vectors")
             db.executemany("INSERT INTO asset_vectors VALUES (?, ?, ?)",
-                           [(kind, key, json.dumps(normalize(v))) for kind, key, v in rows])
+                           ((kind, key, json.dumps(normalize(v))) for kind, key, v in rows))
             db.execute("INSERT INTO vector_manifest VALUES (?, ?)", (generation, provider_id))
 
     def search(self, generation: str, provider: EmbeddingProvider, query: str,
@@ -110,29 +113,50 @@ class SQLiteVectorStore:
         if not self.path.exists():
             return [], "not_indexed"
         try:
-            with closing(sqlite3.connect(self.path)) as db:
-                db.execute("BEGIN")
-                manifest = db.execute("SELECT generation, provider FROM vector_manifest").fetchone()
+            with closing(sqlite3.connect(self.path, autocommit=True)) as db:
+                # Autocommit reads: no cursor holds a snapshot during model I/O
+                # or cosine scoring. Reject concurrent replacement, even when
+                # the same provider rebuilds the same metadata generation.
+                revision = db.execute("PRAGMA data_version").fetchone()
+                manifest = db.execute("SELECT generation, provider FROM vector_manifest LIMIT 1").fetchone()
                 if manifest != (generation, provider.identity):
                     return [], "stale"
-                rows = db.execute("SELECT kind, asset_id, vector FROM asset_vectors").fetchall()
-                if not rows:
+                if not db.execute("SELECT 1 FROM asset_vectors LIMIT 1").fetchone():
                     return [], "not_indexed"
-        except sqlite3.Error:
-            return [], "unavailable"
-        try:
-            prefix = getattr(provider, "query_prefix", "")
-            q = normalize(provider.embed([prefix + query])[0])
-            buckets: dict[str, list[tuple[tuple[str, str], float]]] = {}
-            for kind, key, raw in rows:
-                vector = normalize(json.loads(raw))
-                if len(vector) != len(q):
-                    return [], "stale"
-                score = sum(a * b for a, b in zip(q, vector))
-                if score >= min_similarity:
-                    buckets.setdefault(kind, []).append(((kind, key), score))
-            ranked = [item for bucket in buckets.values()
-                      for item in sorted(bucket, key=lambda x: (-x[1], x[0]))[:per_type]]
+                prefix = getattr(provider, "query_prefix", "")
+                q = normalize(provider.embed([prefix + query])[0])
+                buckets: dict[str, list[tuple[float, int, tuple[str, str]]]] = {}
+                serial = 0
+                # Seek on the existing composite primary key rather than OFFSET.
+                after = ()
+                while True:
+                    where = " WHERE (kind, asset_id) > (?, ?)" if after else ""
+                    page = list(db.execute("SELECT kind, asset_id, vector FROM asset_vectors" + where +
+                                           " ORDER BY kind, asset_id LIMIT ?", (*after, self._PAGE)))
+                    for kind, key, raw in page:
+                        if not isinstance(kind, str) or not isinstance(key, str):
+                            return [], "unavailable"
+                        vector = normalize(json.loads(raw))
+                        if len(vector) != len(q):
+                            return [], "stale"
+                        score = sum(a * b for a, b in zip(q, vector))
+                        if score >= min_similarity and per_type > 0:
+                            # Earlier keys win ties, including across page boundaries.
+                            serial += 1
+                            item = (score, -serial, (kind, key))
+                            bucket = buckets.setdefault(kind, [])
+                            if len(bucket) < per_type:
+                                heapq.heappush(bucket, item)
+                            elif item > bucket[0]:
+                                heapq.heapreplace(bucket, item)
+                    if db.execute("PRAGMA data_version").fetchone() != revision:
+                        return [], "stale"
+                    if len(page) < self._PAGE:
+                        break
+                    after = page[-1][:2]
+                    page.clear()
+            ranked = [(key, score) for bucket in buckets.values() for score, _, key in bucket]
             return sorted(ranked, key=lambda x: (-x[1], x[0])), "ready"
-        except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError, OverflowError):
+        except (sqlite3.Error, httpx.HTTPError, ValueError, TypeError, KeyError, IndexError,
+                OverflowError, RecursionError):
             return [], "unavailable"

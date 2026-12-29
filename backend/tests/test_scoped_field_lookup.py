@@ -152,6 +152,56 @@ def test_exact_identifier_priority_and_literal_metacharacters(directory):
     assert all(x["matchReason"] is None and x["matchedFields"] == [] for x in blank["data"])
 
 
+def test_multi_word_lookup_requires_all_words_in_one_visible_table(directory):
+    client, factory = directory
+    with factory.begin() as db:
+        for key in ("visible-001", "visible-002", "visible-003", "hidden-100", "hidden-110"):
+            db.get(Dataset, key).biz_name = "绿色贷款"
+            if key != "visible-002":
+                db.get(Column, key + "-0").cn_name = "期末余额"
+        db.get(Dataset, "visible-003").status = "OFFLINE"
+        db.get(Column, "visible-004-0").cn_name = "余额"
+    filters = {"q": " 绿色贷款　余额  余额 ", "catalog": "test", "layer": "ODS"}
+    page = client.get(URL, params=filters).json()
+    assert page["total"] == 1 and page["nextOffset"] is None
+    assert page["data"][0]["assetId"] == "visible-001"
+    assert page["data"][0]["matchReason"] == "both"
+    assert page["data"][0]["matchedFields"] == [
+        {"assetId": "visible-001-0", "columnName": "org_region", "cnName": "期末余额"}]
+    for override in ({"catalog": "other"}, {"layer": "DWS"}, {"q": "绿色贷款 hidden-only"}):
+        assert client.get(URL, params={**filters, **override}).json()["total"] == 0
+    with factory.begin() as db:
+        db.delete(db.get(RoleBinding, "BASIC"))
+    assert client.get(URL, params=filters).json()["total"] == 0
+
+
+def test_multi_word_hits_precede_pagination_and_keep_exact_field_priority(directory):
+    client, _ = directory
+    ids = []
+    for offset, expected_next in ((0, 50), (50, None), (125, None)):
+        result = client.get(URL, params={"q": "地区贷款 REGION 代码", "limit": 50, "offset": offset}).json()
+        assert result["total"] == 100 and result["nextOffset"] == expected_next
+        assert len(result["data"]) == (50 if offset < 100 else 0)
+        for row in result["data"]:
+            ids.append(row["assetId"])
+            assert row["matchReason"] == "both"
+            assert [x["columnName"] for x in row["matchedFields"]] == [
+                "region", "org_region", "client_region"]
+    assert ids == ["visible-099", *[f"visible-{i:03}" for i in range(99)]]
+
+
+def test_multi_word_table_only_and_separate_fields_use_literal_terms(directory):
+    client, _ = directory
+    table = client.get(URL, params={"q": "source9 地区贷款"}).json()["data"][0]
+    assert table["assetId"] == "visible-009" and table["matchReason"] == "table"
+    assert table["matchedFields"] == []
+    page = client.get(URL, params={"q": "% ORG_REGION org_region"}).json()
+    assert page["total"] == 1 and page["data"][0]["matchReason"] == "column"
+    assert [x["columnName"] for x in page["data"][0]["matchedFields"]] == ["org_region", "rate%growth"]
+    assert client.get(URL, params={"q": "a b c d e f g h i"}).status_code == 422
+    assert client.get(URL, params={"q": "a b c d e f g h A"}).status_code == 200
+
+
 def test_recheck_binding_at_read_and_deny_split_permissions(directory):
     client, factory = directory
     with factory() as reader:

@@ -78,8 +78,8 @@
           </div>
         </form>
         <div class="search-actions">
-          <div class="query-meta"><span v-if="applied">关键词</span>
-            <b v-if="applied">{{applied}}</b><span v-else>支持中文名称、英文表名及字段名</span>
+          <div class="query-meta"><span v-if="applied">{{searchTerms.length>1 ? '同一张表需匹配全部关键词' : '关键词'}}</span>
+            <b v-if="applied">{{applied}}</b><span v-else>可组合检索中英文表名与字段名，用空格分隔，最多 8 个词，例如“绿色贷款 余额”</span>
           </div>
           <button @click="emit('navigate','reports',{q:q.trim()})"><Files :size="16"/>查报送口径<ArrowRight :size="16"/></button>
         </div>
@@ -151,7 +151,7 @@
                   <code v-if="row.bizName">{{row.tableName}}</code>
                   <small v-if="catalogLabel(row) && (searchView || applied)">{{catalogLabel(row)}}</small>
                   <span v-if="searchView && !compact && row.description" class="definition">{{row.description}}</span>
-                  <small v-if="applied && !row.matchedFields?.length && row.matchReason==='table'">匹配表名或业务名称</small>
+                  <small v-if="applied && row.matchReason">{{matchLabels[row.matchReason]}}</small>
                 </span>
                 <span v-if="row.layerCode" class="layer-badge" :data-layer="row.layerCode">{{row.layerCode}}</span>
                 <ChevronRight :size="19" class="row-arrow"/>
@@ -326,6 +326,8 @@ function catalogLabel(row:Row){
   return row.catalogCode ? catalogMap.value.get(row.catalogCode)?.name || row.catalogCode : ''
 }
 const q=ref(''), applied=ref(''), offset=ref(0), pageSize=50
+const searchTerms=computed(()=>[...new Set(applied.value.toLowerCase().split(/\s+/).filter(Boolean))])
+const matchLabels={table:'匹配表名或业务名称',column:'匹配字段名或字段中文名',both:'表名与字段名均有匹配'}
 const total=ref<number>(), nextOffset=ref<number|null>(null)
 const busy=ref(false), error=ref(''), rows=ref<Row[]>([])
 const currentPage=computed(()=>Math.floor(offset.value/pageSize)+1)
@@ -379,7 +381,7 @@ type Column = ScopedDatasetDetail['columns'][number]
 function includesField(column:Column, term:string){
   return [column.columnName,column.cnName].some(name=>name?.toLowerCase().includes(term.toLowerCase()))
 }
-function matched(column:Column){return !!applied.value && includesField(column,applied.value)}
+function matched(column:Column){return searchTerms.value.some(term=>includesField(column,term))}
 const filteredColumns=computed(()=>{
   const term=fieldTerm.value.trim()
   return (detail.value?.columns||[]).filter(column=>!term || includesField(column,term))
@@ -460,7 +462,8 @@ async function load(start:number,focus=false){
       else if(focus)focusResults()
     }
   }catch(cause){
-    if(id===pageVersion && !unavailable(cause))error.value='检索失败，请重新检索。'
+    if(id===pageVersion && !unavailable(cause))error.value=isAxiosError(cause) && cause.response?.status===422 && searchTerms.value.length>8
+      ? '一次最多组合 8 个关键词，请减少关键词后检索。' : '检索失败，请重新检索。'
   }finally{if(id===pageVersion)busy.value=false}
 }
 function search(){
