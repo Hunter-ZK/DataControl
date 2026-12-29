@@ -63,7 +63,7 @@ def test_public_cases_validate_and_duplicate_ids_rejected():
     import pytest
     from scripts.evaluate_v2_live import FIXTURE, load_cases
     raw = FIXTURE.read_bytes()
-    assert len(load_cases(raw, "all")) == 9
+    assert len(load_cases(raw, "all")) == 13
     payload = json.loads(raw)
     payload["cases"].append(payload["cases"][0])
     with pytest.raises(ValueError, match="duplicate"):

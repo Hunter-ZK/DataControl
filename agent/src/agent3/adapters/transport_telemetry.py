@@ -4,6 +4,7 @@ Never accept arbitrary log fields, payload text or credentials.
 """
 import json
 import logging
+import os
 from datetime import UTC, datetime
 from time import monotonic
 from uuid import UUID
@@ -15,6 +16,8 @@ _OUTCOMES = {"completed", "cancelled", "error"}
 
 
 def emit(component, event, run_id, *, elapsed_ms=None, outcome=None):
+    if os.getenv("DATACONTROL_RUN_TELEMETRY", "1") != "1":
+        return
     if event not in _EVENTS.get(component, set()) or (outcome is not None and outcome not in _OUTCOMES):
         return
     try:

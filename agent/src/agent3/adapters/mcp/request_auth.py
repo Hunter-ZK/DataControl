@@ -37,10 +37,20 @@ class RunGrantMiddleware:
         start = monotonic()
         outcome = "error"
         transport_telemetry.emit("mcp", "request_started", run_id)
+        response_ok = False
+
+        async def forward(message):
+            nonlocal response_ok
+            if message["type"] == "http.response.start":
+                response_ok = 200 <= message["status"] < 300
+            await send(message)
+
         try:
-            await self.app(scope, receive, send)
-            # Transport completion, not business/tool success.
-            outcome = "completed"
+            await self.app(scope, receive, forward)
+            # A 4xx/5xx ASGI response can return normally. Do not count it as success.
+            # A 2xx means transport completion only, never tool or business correctness.
+            if response_ok:
+                outcome = "completed"
         except asyncio.CancelledError:
             outcome = "cancelled"
             raise

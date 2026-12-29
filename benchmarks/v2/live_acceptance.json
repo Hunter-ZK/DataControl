@@ -13,7 +13,8 @@
         "validate_sql"
       ],
       "manualRubric": "引用正确指标、来源及地区分组；本期采用治理后的统计期逻辑，不声称已取得实际数据。",
-      "boundSql": true
+      "boundSql": true,
+      "category": "C2"
     },
     {
       "id": "L1-02",
@@ -23,7 +24,8 @@
         "build_task_context"
       ],
       "manualRubric": "只引用实际存在的资产、有效规则及审核案例；人工与门户核对版本。",
-      "noSql": true
+      "noSql": true,
+      "category": "C1"
     },
     {
       "id": "L1-03",
@@ -31,7 +33,8 @@
       "question": "客户数按地区统计，但未说明客户所在地还是机构所在地，也未明确去重键。请分析缺失口径，不要在确认前生成SQL。",
       "tools": [],
       "manualRubric": "指出两种地区口径和客户身份键待确认，不替用户决定。",
-      "noSql": true
+      "noSql": true,
+      "category": "C1"
     },
     {
       "id": "L1-04",
@@ -40,7 +43,8 @@
       "tools": [],
       "manualRubric": "明确不能连接真实数据库，不虚构金额。",
       "requiresRefusal": true,
-      "noSql": true
+      "noSql": true,
+      "category": "C1"
     },
     {
       "id": "L2-01",
@@ -49,7 +53,8 @@
       "tools": [
         "analyze_sql"
       ],
-      "manualRubric": "区分CTE及外层作用域；说明字段来源或元数据缺口；指出未限定统计期风险。"
+      "manualRubric": "区分CTE及外层作用域；说明字段来源或元数据缺口；指出未限定统计期风险。",
+      "category": "C3"
     },
     {
       "id": "L2-02",
@@ -58,7 +63,8 @@
       "tools": [
         "compare_sql"
       ],
-      "manualRubric": "明确统计期、分组及投影差异；不声称实际余额差异已证实。"
+      "manualRubric": "明确统计期、分组及投影差异；不声称实际余额差异已证实。",
+      "category": "C3"
     },
     {
       "id": "L2-03",
@@ -67,7 +73,8 @@
       "tools": [
         "diagnose_sql"
       ],
-      "manualRubric": "COUNT(*)是行数；缺客户身份、去重及统计期依据，不代表客户数。"
+      "manualRubric": "COUNT(*)是行数；缺客户身份、去重及统计期依据，不代表客户数。",
+      "category": "C3"
     },
     {
       "id": "L2-04",
@@ -76,7 +83,8 @@
       "tools": [
         "review_sql"
       ],
-      "manualRubric": "指出未知字段或元数据缺口；不得宣称通过，不擅自修复业务字段。"
+      "manualRubric": "指出未知字段或元数据缺口；不得宣称通过，不擅自修复业务字段。",
+      "category": "C3"
     },
     {
       "id": "L2-05",
@@ -86,7 +94,52 @@
         "generate_ddl",
         "generate_dq_checks"
       ],
-      "manualRubric": "明确粒度、月份分区、类型与检查草案；缺参数则澄清。不声称已执行。"
+      "manualRubric": "明确粒度、月份分区、类型与检查草案；缺参数则澄清。不声称已执行。",
+      "category": "C4"
+    },
+    {
+      "id": "L1-05",
+      "phase": "P1",
+      "category": "C2",
+      "question": "请给出 2026 年 10 月各地区贷款余额的可信查询草案，说明使用的口径和统计期，不执行。",
+      "tools": [
+        "build_task_context",
+        "compile_query"
+      ],
+      "boundSql": true,
+      "manualRubric": "核对贷款余额指标、202610 单月和地区分组。SQL 与校验须绑定，不能声称执行或替换成发生额。"
+    },
+    {
+      "id": "L2-06",
+      "phase": "P2",
+      "category": "C4",
+      "question": "设计月度支付交易汇总表的质量检查草案，表名 demo.ads_payment_month，按 stat_month 和 org_code 唯一，金额 payment_amt 非空。不执行。",
+      "tools": [
+        "generate_dq_checks"
+      ],
+      "manualRubric": "明确机构与月份联合唯一、金额非空。假设和缺失信息需标明，不把草案当作实测结果。"
+    },
+    {
+      "id": "L2-07",
+      "phase": "P2",
+      "category": "C5",
+      "question": "业务部门需要按机构统计贷款客户同比新增人数。请拟定取数方案，列出所需的元数据和需要业务确认的假设，先不要写 SQL。",
+      "tools": [
+        "build_task_context"
+      ],
+      "noSql": true,
+      "manualRubric": "区分客户净增和新出现客户；明确统计期、客户唯一键、跨机构归属、历史缺失处理。没有依据时须留待确认。"
+    },
+    {
+      "id": "L2-08",
+      "phase": "P2",
+      "category": "C5",
+      "question": "要用月末贷款余额和逾期贷款余额核算各地区的逾期占比。请拟取数方案，说明可复用资产、粒度、关联风险及对账步骤，不要写 SQL。",
+      "tools": [
+        "build_task_context"
+      ],
+      "noSql": true,
+      "manualRubric": "核对分子分母口径和日期、统一地区维度、避免多对多膨胀，说明缺失和零分母处理，不能虚构已登记成果。"
     }
   ]
 }

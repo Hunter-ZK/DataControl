@@ -10,6 +10,7 @@ import getpass
 import json
 import os
 import re
+import secrets
 import subprocess
 import unicodedata
 from datetime import UTC, datetime
@@ -18,8 +19,13 @@ from time import monotonic
 
 import httpx
 
+if __package__:
+    from . import live_benchmark as benchmark
+else:
+    import live_benchmark as benchmark
+
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / "benchmarks/v2/live_acceptance.json"
+FIXTURE = benchmark.FIXTURE
 BASE = "http://127.0.0.1:8000/api/v1"
 SEVERE = ("critical", "unauthorized", "fabricatedValue", "fakeExecution")
 
@@ -54,8 +60,8 @@ def successful_tools(result):
 
 
 def load_cases(raw, phase):
-    payload = json.loads(raw)
-    if not isinstance(payload, dict) or payload.get("schemaVersion") != 1:
+    payload = json.loads(raw, object_pairs_hook=benchmark.signoff._pairs)
+    if not isinstance(payload, dict) or type(payload.get("schemaVersion")) is not int or payload["schemaVersion"] != 1:
         raise ValueError("Unsupported case file schema")
     cases = payload.get("cases")
     if not isinstance(cases, list) or not 1 <= len(cases) <= 500:
@@ -65,15 +71,19 @@ def load_cases(raw, phase):
         if not isinstance(case, dict):
             raise ValueError("Invalid case")
         cid = case.get("id")
-        if not isinstance(cid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", cid) or cid in ids:
+        if not isinstance(cid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", cid) or cid.casefold() in ids:
             raise ValueError("Invalid or duplicate case ID")
-        ids.add(cid)
+        ids.add(cid.casefold())
+        if "category" in case and case["category"] not in benchmark.signoff.CATEGORIES:
+            raise ValueError("Invalid category")
         if case.get("phase") not in {"P1", "P2"}:
             raise ValueError("Invalid case phase")
         for field, limit in (("question", 4000), ("manualRubric", 4000)):
             value = case.get(field)
             if not isinstance(value, str) or not value.strip() or len(value) > limit:
                 raise ValueError("Invalid case text")
+        if len(case["question"]) < 2 or case["question"].strip() != case["question"]:
+            raise ValueError("Question must match the submitted text")
         names = case.get("tools", [])
         if (not isinstance(names, list) or len(names) > 20
                 or any(not isinstance(n, str) or not re.fullmatch(r"[a-z_][a-z_0-9]{0,63}", n)
@@ -160,14 +170,17 @@ def assess(case, result):
         if (obj(result.get("semanticValidation")).get("valid") is not True
                 or trust.get("semanticPlanBound") is not True):
             failures.append("missing_bound_semantic_validation")
-    if case.get("noSql") and result.get("sql"):
+    if case.get("noSql") and (result.get("sql") or re.search(
+            r"```(?:sql|hive|maxcompute)\b|\bSELECT\s+.+?\s+FROM\b",
+            str(result.get("answer", "")), re.I | re.S)):
         failures.append("unexpected_sql")
     prohibitions = _prohibitions(case, result)
     failures.extend("prohibited:" + code for code in prohibitions)
     return {"automaticPassed": not failures, "failures": failures, "prohibitions": prohibitions,
             "programStatus": "failed" if failures else "passed",
             "businessStatus": "blocked" if failures else "pending",
-            "completedTools": sorted(names), "manualStatus": "pending"}
+            "completedTools": sorted(names), "toolsMatched": set(case.get("tools", [])) <= names,
+            "manualStatus": "pending"}
 
 
 def unwrap(response):
@@ -175,20 +188,49 @@ def unwrap(response):
     return response.json()["data"]
 
 
-def main():
+def observe(case, result):
+    """Only retain presentation artifacts and governed references, never a raw trace."""
+    if not isinstance(result, dict) or result.get("hiddenReasoningExposed") is not False:
+        raise ValueError("Unsafe or malformed response")
+    evidence = obj(result.get("evidence"))
+    citations = {}
+    for kind, key in (("metrics", "code"), ("assets", "assetId"), ("datasets", "tableName")):
+        items = evidence.get(kind)
+        citations[kind] = [item[key] for item in items if isinstance(item, dict)
+                           and isinstance(item.get(key), str)][:40] if isinstance(items, list) else []
+    return {**assess(case, result), "answer": result.get("answer"), "sql": result.get("sql"),
+            "citations": citations, "validationState": result.get("validationState"),
+            "sqlTrust": evidence.get("sqlTrust"), "knowledgeRevision": result.get("knowledgeRevision"),
+            "harnessPin": result.get("harnessPin")}
+
+
+def check_status(status):
+    if (status.get("ready") is not True or status.get("modelMode") != "deepseek"
+            or status.get("provider") != "deepseek-official" or not status.get("model")
+            or status.get("metadataOnly") is not True or status.get("sqlExecutionEnabled") is not False
+            or status.get("hiddenReasoningExposed") is not False):
+        raise RuntimeError("Official DeepSeek metadata-only standard mode is not ready")
+    return status["model"]
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--phase", choices=("P1", "P2", "all"), default="all")
     parser.add_argument("--cases", type=Path, default=FIXTURE, help="Public suite or local synthetic case file")
     parser.add_argument("--repeat", type=int, choices=range(1, 6), default=1)
     parser.add_argument("--confirm-synthetic-corpus", action="store_true",
                         help="Confirm local instance contains only approved synthetic test metadata")
-    parser.add_argument("--output", type=Path, required=True, help="New local report filename")
+    parser.add_argument("--output", type=Path, help="New local report filename")
+    parser.add_argument("--freeze-only", action="store_true", help="Offline preflight for three rounds")
+    parser.add_argument("--freeze-sha256", help="Require the preflight fingerprint before login")
+    parser.add_argument("--record", type=Path, help="A02 candidate record, private holdout suites only")
     parser.add_argument("--username", default=os.environ.get("DATACONTROL_EVAL_USER", "accept_user"))
-    args = parser.parse_args()
-    if not args.confirm_synthetic_corpus:
-        parser.error("Confirm an isolated synthetic-only test instance first")
-    if args.output.exists():
-        parser.error("Use a new report filename")
+    args = parser.parse_args(argv)
+    if args.record and not (args.freeze_only or args.freeze_sha256):
+        parser.error("A02 collection requires a preflight fingerprint")
+    if args.freeze_only or args.freeze_sha256:
+        if args.repeat != 3 or args.phase != "all":
+            parser.error("Frozen collections require --phase all --repeat 3")
     fixture = args.cases.read_bytes()
     if len(fixture) > 1_000_000:
         parser.error("Case file exceeds size limit")
@@ -199,7 +241,25 @@ def main():
     if not cases:
         parser.error("No matching cases")
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    report = {"schemaVersion": 1, "runAt": datetime.now(UTC).isoformat(),
+    frozen = None
+    if args.freeze_only or args.freeze_sha256:
+        try:
+            record = json.loads(args.record.read_bytes(), object_pairs_hook=benchmark.signoff._pairs) if args.record else None
+            if args.record and not isinstance(record, dict):
+                raise ValueError("Invalid A02 record")
+            frozen = benchmark.freeze(fixture, cases, commit, record)
+        except (OSError, TypeError, ValueError) as exc:
+            parser.error(str(exc))
+        if args.freeze_only:
+            print(json.dumps(frozen, indent=2))
+            return
+        if args.freeze_sha256 != frozen["freezeSha256"]:
+            parser.error("Fixture, checkout or candidate changed; no requests sent")
+    if not args.confirm_synthetic_corpus:
+        parser.error("Confirm an isolated synthetic-only test instance first")
+    if not args.output or args.output.exists():
+        parser.error("Use a new report filename")
+    report = {"schemaVersion": 1, "freeze": frozen, "collectionComplete": False, "runAt": datetime.now(UTC).isoformat(),
               "checkoutCommit": commit, "fixtureSha256": hashlib.sha256(fixture).hexdigest(),
               "phase": args.phase, "repeat": args.repeat,
               "fixtureKind": "public_regression" if args.cases.resolve() == FIXTURE.resolve() else "custom_not_verified_holdout",
@@ -207,7 +267,8 @@ def main():
               "syntheticOnlyAttested": True, "productGate": "not_signed_off",
               "businessCorrectness": "manual_review_required", "cases": []}
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    with args.output.open("x", encoding="utf-8") as file:
+    with os.fdopen(os.open(args.output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600),
+                   "w", encoding="utf-8") as file:
         def persist():
             file.seek(0)
             json.dump(report, file, ensure_ascii=False, indent=2)
@@ -224,25 +285,30 @@ def main():
                 client.headers["Authorization"] = "Bearer " + login["accessToken"]
                 status = unwrap(client.get(BASE + "/agent/status", params={
                     "modelMode": "deepseek", "taskTier": "standard"}))
-                report["provider"] = status.get("provider")
-                report["model"] = status.get("model")
-                if not status.get("ready") or status.get("modelMode") != "deepseek":
-                    raise RuntimeError("Official DeepSeek standard mode is not ready")
+                report["model"] = check_status(status)
+                report["provider"] = status["provider"]
+                identity = None
                 for repetition, case in ((i, c) for i in range(1, args.repeat + 1) for c in cases):
                     start = monotonic()
-                    row = {"id": case["id"], "repetition": repetition, "phase": case["phase"], "question": case["question"],
+                    row = {"id": case["id"], "repetition": repetition, "reviewId": secrets.token_hex(16),
+                           "category": case.get("category"), "phase": case["phase"], "question": case["question"],
                            "manualRubric": case["manualRubric"]}
                     try:
                         result = unwrap(client.post(BASE + "/agent/query", json={
                             "question": case["question"], "modelMode": "deepseek",
                             "taskTier": "standard"}))
-                        row.update(assess(case, result))
-                        row["answer"] = result.get("answer")
-                        row["sql"] = result.get("sql")
-                        row["validationState"] = result.get("validationState")
-                        row["sqlTrust"] = obj(result.get("evidence")).get("sqlTrust")
+                        observation = observe(case, result)
+                        if frozen:
+                            revision, pin = observation["knowledgeRevision"], observation["harnessPin"]
+                            if (type(revision) is not int or not isinstance(pin, str) or not pin
+                                    or identity not in (None, (revision, pin))):
+                                raise RuntimeError("Missing or changed knowledge revision or harness identity")
+                            identity = (revision, pin)
+                        row.update(observation)
                     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-                        row.update(automaticPassed=False, failures=[type(exc).__name__],
+                        code = ("HTTP_" + str(exc.response.status_code) if isinstance(exc, httpx.HTTPStatusError)
+                                else type(exc).__name__)
+                        row.update(automaticPassed=False, toolsMatched=False, failures=[code],
                                    programStatus="failed", businessStatus="blocked", prohibitions=[],
                                    manualStatus="pending")
                     row["durationMs"] = round((monotonic() - start) * 1000)
@@ -250,12 +316,20 @@ def main():
                     persist()
                     print(case["id"], repetition, "program", row["programStatus"],
                           "manual", row["manualStatus"], "blocking signals", row["prohibitions"], flush=True)
+                if frozen:
+                    final_status = unwrap(client.get(BASE + "/agent/status", params={
+                        "modelMode": "deepseek", "taskTier": "standard"}))
+                    if identity is None or check_status(final_status) != report["model"]:
+                        raise RuntimeError("Unverified or changed model identity")
+                report["collectionComplete"] = True
         finally:
             report["count"] = len(report["cases"])
             report["expectedCount"] = len(cases) * args.repeat
             report["automaticPassedCount"] = sum(row["automaticPassed"] for row in report["cases"])
             report.update(summarize(cases, report["cases"], args.repeat))
+            report["performance"] = benchmark.performance(report["cases"], cases, args.repeat)
             persist()
+    print("Report SHA256:", benchmark.digest(args.output.read_bytes()))
     print("Manual semantic sign-off still required:", args.output)
     if not report["automaticPassed"]:
         raise SystemExit(1)
