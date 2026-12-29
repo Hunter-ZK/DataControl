@@ -51,10 +51,6 @@ argon2-cffi-bindings==25.1.0 \
     # via
     #   -c ../demo-pins.txt
     #   argon2-cffi
-bracex==3.4 \
-    --hash=sha256:75f1957b8ce1f673f3d39adcf2706436a8e8a380b631fdf3f4485fe25623f86f \
-    --hash=sha256:97b698bd66691da354db9b8886070376ca7d42b104de2b520c67d251eeffbff8
-    # via wcmatch
 certifi==2026.11.20 \
     --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f \
     --hash=sha256:af1cb240a8133f105aa52684a3a3258339d7f2fd0bd4e2812698ff5cf5588c4e
@@ -360,10 +356,6 @@ opentelemetry-api==1.46.2 \
     --hash=sha256:8d740299afccbd592fce4e3b37cb48f5f4719ed1ace5415b6e5db9654725ad16 \
     --hash=sha256:fabde235081afc2c5a5203d5df75e15297720295c423a6258ac729b60d6ac15e
     # via fastapi
-pycasbin==2.8.0 \
-    --hash=sha256:1a9e370de553c677c4dff75a5d6f3b0eb354b73b20d7df77ff4ee61a71267a3a \
-    --hash=sha256:2615c8940d58caf03c9206246d9499209fd520448c682d2f2ca101c41d9b0aee
-    # via datacontrol (pyproject.toml)
 pycparser==3.12 ; implementation_name != 'PyPy' \
     --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e \
     --hash=sha256:f03387877eab82ce01bbdfd0ba7252ee55a90b1c708d5129e2ce915475cf1db6
@@ -520,10 +512,6 @@ python-multipart==0.0.37 \
     --hash=sha256:d5b93904aa435d764f9fe8136daf870671aeaba51655be8c1112131bfe8369cd \
     --hash=sha256:fb853e2f2e160cd6139a296c638bb656ab78c5fd37ae07b73e50801b7d936808
     # via datacontrol (pyproject.toml)
-simpleeval==1.0.8 \
-    --hash=sha256:b417f869c11f2de034eb919820a825f35d12ce99f63a43971947ce73679eb9ba \
-    --hash=sha256:c9c4ff42879ebf0c05f6562cb81031869948916be343bcc950b81fcc081fe9ce
-    # via pycasbin
 sqlalchemy==2.1.10 \
     --hash=sha256:00be316a58033765b73b1a863275a973c14c21e0ea0800cca0c7e82f5ef4132c \
     --hash=sha256:00e8ad332db1bee2f77141aade7a216355359e78707cbfec50b57de0235a35ea \
@@ -630,7 +618,3 @@ uvicorn==0.58.0 \
     --hash=sha256:438461e63406d4d7688c70cfe5b83ac9bbb3dae0554e653fe4d154c64665603e \
     --hash=sha256:fa388b2da85283ab6fe2d656cff2c5e067c510b10db907ef71b5903deca4c62f
     # via datacontrol (pyproject.toml)
-wcmatch==13.0.2 \
-    --hash=sha256:d11f6f1990fdd1e789228af4149ad7967ba9cd8a1c94a2aba9fa7d68afdb12c2 \
-    --hash=sha256:e1ec0c2dd63ac766fdc8cedcc20786cb76593bdb7f6051665e756a07ef6d5cf9
-    # via pycasbin

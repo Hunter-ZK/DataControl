@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / ".local" / "p3-question-bank.json"
+OUT = Path(os.getenv("DATACONTROL_STATE_DIR", ROOT / ".local")) / "p3-question-bank.json"
 
 METRICS = [
     ("metric_loan_balance", "贷款余额"),

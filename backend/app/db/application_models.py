@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from backend.app.core.clock import utc_now
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -14,7 +15,7 @@ class NamingRun(Base):
     title: Mapped[str] = mapped_column(String(160), nullable=False)
     item_count: Mapped[int] = mapped_column(Integer, nullable=False)
     result_json: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False, index=True)
 
 
 class SearchHistory(Base):
@@ -22,7 +23,7 @@ class SearchHistory(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("sys_user.id"), nullable=True, index=True)
     keyword: Mapped[str] = mapped_column(String(300), index=True)
-    searched_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    searched_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, index=True)
 
 
 class AuditLog(Base):
@@ -33,7 +34,7 @@ class AuditLog(Base):
     target_type: Mapped[str | None] = mapped_column(String(32))
     target_id: Mapped[str | None] = mapped_column(String(64))
     detail: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, index=True)
 
 
 class AgentConversation(Base):
@@ -47,8 +48,8 @@ class AgentConversation(Base):
     session_id: Mapped[str | None] = mapped_column(String(200))
     legacy_messages_json: Mapped[str | None] = mapped_column(Text)
     context_asset_json: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 
 
 class AgentTurn(Base):
@@ -61,7 +62,7 @@ class AgentTurn(Base):
     status: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
     result_json: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(String(240))
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
@@ -74,7 +75,7 @@ class AgentToolEvent(Base):
     call_id: Mapped[str | None] = mapped_column(String(128))
     tool: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str | None] = mapped_column(String(16))
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 
 class AgentDebugEvent(Base):
     __tablename__ = "sys_agent_debug_event"
@@ -84,7 +85,7 @@ class AgentDebugEvent(Base):
     event_type: Mapped[str] = mapped_column(String(64), nullable=False)
     source: Mapped[str | None] = mapped_column(String(32))
     payload_json: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 
 
 class AgentBusinessTask(Base):

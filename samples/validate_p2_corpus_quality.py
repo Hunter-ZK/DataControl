@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import os
 from pathlib import Path
 
 from sqlalchemy import select
@@ -22,7 +23,7 @@ from backend.app.db.models import (
 )
 from backend.app.db.session import SessionLocal
 
-QUESTION_BANK = ROOT / ".local" / "p2-question-bank.json"
+QUESTION_BANK = Path(os.getenv("DATACONTROL_STATE_DIR", ROOT / ".local")) / "p2-question-bank.json"
 PLACEHOLDER = re.compile(r"scenario|合成测试|测试指标|P3\s*验收|测试码值|测试制度", re.IGNORECASE)
 NUMBERED_FILLER = re.compile(r"(?:原始明细|标准明细|主题汇总|应用报表|参考维度)\d{3}$")
 REQUIRED_CATALOGS = {

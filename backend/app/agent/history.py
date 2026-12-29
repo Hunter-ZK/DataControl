@@ -11,6 +11,7 @@ from pathlib import Path
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from backend.app.core.clock import utc_now
 from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -65,7 +66,7 @@ def create(db: Session, user_id: int, title: str, mode: str, *,
         model_mode=mode, task_tier=task_tier, pinned=pinned, session_id=session_id,
         legacy_messages_json=_json(legacy_messages[:80]) if legacy_messages is not None else None,
         context_asset_json=_json(context_asset) if context_asset else None,
-        created_at=datetime.utcnow(), updated_at=datetime.utcnow(),
+        created_at=utc_now(), updated_at=utc_now(),
     )
     db.add(conv)
     db.commit()
@@ -183,7 +184,7 @@ def reserve(db: Session, user_id: int, conversation_id: str, run_id: str,
     turn = AgentTurn(
         id=run_id, conversation_id=conversation_id, model_mode=mode,
         question=question, display_question=display_question or question,
-        status="queued", created_at=datetime.utcnow()
+        status="queued", created_at=utc_now()
     )
     db.add(turn)
     try:
@@ -214,7 +215,7 @@ def transition(run_id: str, status: str, *, result=None, error=None):
         values = {"status": status}
         safe = None
         if status in TERMINAL:
-            values["finished_at"] = datetime.utcnow()
+            values["finished_at"] = utc_now()
             if result is not None and status == "completed":
                 if result.get("sqlExecuted") is True or result.get("hiddenReasoningExposed") is True:
                     values["status"] = "failed"
@@ -240,7 +241,7 @@ def transition(run_id: str, status: str, *, result=None, error=None):
             conv = db.get(AgentConversation, turn.conversation_id)
             if conv:
                 conv.session_id = safe.get("sessionId") if safe is not None else None
-                conv.updated_at = datetime.utcnow()
+                conv.updated_at = utc_now()
         db.commit()
         return values["status"] == status
 
@@ -267,7 +268,7 @@ def append_activity(run_id: str, activity: dict):
         db.add(AgentToolEvent(
             turn_id=run_id, sequence=sequence, event_type=e["type"],
             call_id=call_id, tool=e["tool"], status=status,
-            created_at=datetime.utcnow(),
+            created_at=utc_now(),
         ))
         db.commit()
 
@@ -336,7 +337,7 @@ def append_debug_event(run_id: str, event: dict):
             event_type=event_type,
             source=source,
             payload_json=serialized,
-            created_at=datetime.utcnow(),
+            created_at=utc_now(),
         ))
         db.commit()
 
@@ -352,9 +353,9 @@ def reconcile_startup():
         for turn in turns:
             turn.status = "interrupted"
             turn.error = "Portal restarted before observing a terminal event"
-            turn.finished_at = datetime.utcnow()
+            turn.finished_at = utc_now()
             conv = db.get(AgentConversation, turn.conversation_id)
             if conv:
                 conv.session_id = None
-                conv.updated_at = datetime.utcnow()
+                conv.updated_at = utc_now()
         db.commit()

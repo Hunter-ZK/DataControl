@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
+from backend.app.core.clock import utc_now
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, func, or_, select
@@ -149,7 +150,7 @@ def create_business_rule(
     )
     if existing is not None:
         raise HTTPException(409, "Business rule code already exists")
-    now = datetime.utcnow()
+    now = utc_now()
     row = BusinessRule(
         **body.model_dump(exclude={"rule_code", "links"}),
         asset_links=_validated_links(db, body.links),
@@ -249,7 +250,7 @@ def create_business_rule_draft(
     latest = _latest(db, rule_code)
     if latest.status not in NEW_DRAFT_ALLOWED_FROM:
         raise HTTPException(409, "A draft or review decision is already pending for this rule")
-    now = datetime.utcnow()
+    now = utc_now()
     row = BusinessRule(
         rule_code=latest.rule_code,
         version=latest.version + 1,
@@ -289,7 +290,7 @@ def update_business_rule_draft(
         row.asset_links = [existing.get((x.asset_type, x.asset_id), x) for x in validated]
     for key, value in body.model_dump(exclude={"expected_version", "expected_row_revision", "links"}).items():
         setattr(row, key, value)
-    row.updated_at = datetime.utcnow()
+    row.updated_at = utc_now()
     _commit(db)
     db.refresh(row)
     return {"code": "OK", "data": _serialize(row)}
@@ -309,8 +310,8 @@ def submit_business_rule_for_review(
     _validated_links(db, [RuleAssetInput(asset_type=x.asset_type, asset_id=x.asset_id) for x in row.asset_links])
     row.status = "PENDING_REVIEW"
     row.submitted_by = admin.id
-    row.submitted_at = datetime.utcnow()
-    row.updated_at = datetime.utcnow()
+    row.submitted_at = utc_now()
+    row.updated_at = utc_now()
     _commit(db)
     db.refresh(row)
     return {"code": "OK", "data": _serialize(row)}
@@ -329,9 +330,9 @@ def review_business_rule(
         raise HTTPException(409, "Only a submitted rule can be reviewed")
     row.status = "APPROVED" if body.decision == "APPROVE" else "REJECTED"
     row.reviewed_by = admin.id
-    row.reviewed_at = datetime.utcnow()
+    row.reviewed_at = utc_now()
     row.review_note = body.review_note
-    row.updated_at = datetime.utcnow()
+    row.updated_at = utc_now()
     _commit(db)
     db.refresh(row)
     return {"code": "OK", "data": _serialize(row)}
@@ -349,7 +350,7 @@ def publish_business_rule(
     if row.status != "APPROVED":
         raise HTTPException(409, "Only an approved rule version can be published")
     _validated_links(db, [RuleAssetInput(asset_type=x.asset_type, asset_id=x.asset_id) for x in row.asset_links])
-    now = datetime.utcnow()
+    now = utc_now()
     previous = db.execute(
         select(BusinessRule).where(
             BusinessRule.rule_code == rule_code,

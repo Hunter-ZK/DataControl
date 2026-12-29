@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, Literal
 from uuid import UUID
 
+from backend.app.core.clock import utc_now
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -121,8 +122,7 @@ def edit_conversation(conversation_id: UUID, body: ConversationEdit,
             conv.title = body.title.strip() or conv.title
         if body.pinned is not None:
             conv.pinned = body.pinned
-        from datetime import datetime
-        conv.updated_at = datetime.utcnow()
+        conv.updated_at = utc_now()
         db.commit()
         return {"code": "OK", "data": history.serialize(db, conv)}
 

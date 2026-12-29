@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from backend.app.core.clock import utc_now
 from sqlalchemy import BigInteger, Index, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -49,7 +50,7 @@ class Dataset(Base):
     storage_bytes: Mapped[int | None] = mapped_column(BigInteger().with_variant(Integer, 'sqlite'))
     row_count: Mapped[int | None] = mapped_column(BigInteger().with_variant(Integer, 'sqlite'))
     data_updated_at: Mapped[datetime | None] = mapped_column(DateTime)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     columns: Mapped[list["Column"]] = relationship(back_populates="dataset", cascade="all, delete-orphan")
 
 
@@ -88,7 +89,7 @@ class ChangeLog(Base):
     __tablename__ = "ast_change_log"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     dataset_id: Mapped[str] = mapped_column(ForeignKey("ast_dataset.asset_id"), index=True)
-    change_date: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    change_date: Mapped[datetime] = mapped_column(DateTime, default=utc_now, index=True)
     change_type: Mapped[str] = mapped_column(String(32))
     content: Mapped[str] = mapped_column(Text)
     changed_by: Mapped[str | None] = mapped_column(String(64))
@@ -240,7 +241,7 @@ class Favorite(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("sys_user.id"), primary_key=True)
     asset_type: Mapped[str] = mapped_column(String(24), primary_key=True)
     asset_id: Mapped[str] = mapped_column(String(40), primary_key=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
 class ViewLog(Base):
@@ -249,7 +250,7 @@ class ViewLog(Base):
     user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     asset_type: Mapped[str] = mapped_column(String(24))
     asset_id: Mapped[str] = mapped_column(String(40), index=True)
-    viewed_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    viewed_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, index=True)
 
 
 class BusinessRule(Base):
@@ -277,9 +278,9 @@ class BusinessRule(Base):
     review_note: Mapped[str | None] = mapped_column(Text)
     published_by: Mapped[int | None] = mapped_column(ForeignKey("sys_user.id"))
     published_at: Mapped[datetime | None] = mapped_column(DateTime)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
+        DateTime, default=utc_now, onupdate=utc_now, nullable=False
     )
 
     asset_links: Mapped[list["BusinessRuleAsset"]] = relationship(

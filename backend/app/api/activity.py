@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from datetime import datetime
 
+from backend.app.core.clock import utc_now
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import delete, select
@@ -63,7 +63,7 @@ def remove_favorite(asset_type: str, asset_id: str, user: User = Depends(get_cur
 @router.post("/views")
 def record_view(body: AssetRef, user: User | None = Depends(get_optional_user), db: Session = Depends(get_db)):
     user_id = user.id if user else None
-    db.add(ViewLog(user_id=user_id, asset_type=body.assetType, asset_id=body.assetId, viewed_at=datetime.utcnow()))
+    db.add(ViewLog(user_id=user_id, asset_type=body.assetType, asset_id=body.assetId, viewed_at=utc_now()))
     db.add(AuditLog(user_id=user_id, action="VIEW_ASSET", target_type=body.assetType, target_id=body.assetId))
     db.commit()
     return {"code": "OK", "data": {"recorded": True}}

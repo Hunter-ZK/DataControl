@@ -4,9 +4,9 @@ from __future__ import annotations
 import csv
 import io
 import json
-from datetime import datetime
 from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
+from backend.app.core.clock import utc_now
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -129,7 +129,7 @@ def save_run(body: SaveRunRequest, user: User = Depends(get_current_user),
         raise HTTPException(413, "Naming result exceeds 4 MiB history limit")
     record = NamingRun(id=str(uuid4()), user_id=user.id, title=body.title.strip(),
                        item_count=len(body.payload.entries), result_json=contents,
-                       created_at=datetime.utcnow())
+                       created_at=utc_now())
     db.add(record)
     db.commit()
     return {"code": "OK", "data": {"id": record.id, "title": record.title,

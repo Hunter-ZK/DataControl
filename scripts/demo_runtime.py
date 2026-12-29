@@ -36,7 +36,7 @@ def prepare(runtime: Path, uv: Path) -> Path:
         subprocess.run([uv, "pip", "sync", "--no-config", "--system-certs", "--strict",
                         "--python", python, "--require-hashes", "--no-build", LOCK], check=True)
         subprocess.run([python, "-I", "-c",
-                        "import alembic, argon2, casbin, fastapi, httpx, openpyxl, "
+                        "import alembic, argon2, fastapi, httpx, openpyxl, "
                         "sqlalchemy, sqlglot, uvicorn"], check=True)
         ready.touch()
     return python

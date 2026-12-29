@@ -5,6 +5,7 @@ These events are not an OpenTelemetry exporter or an immutable audit log.
 """
 import json
 import logging
+import os
 from datetime import UTC, datetime
 from time import monotonic
 from uuid import UUID
@@ -24,6 +25,8 @@ def elapsed(start):
 
 
 def emit(event, claim, *, stage=None, run_id=None, outcome=None, elapsed_ms=None):
+    if os.getenv("DATACONTROL_RUN_TELEMETRY", "1") != "1":
+        return
     if event not in _EVENTS or (stage is not None and stage not in _STAGES):
         return
     if outcome is not None and outcome not in _OUTCOMES:

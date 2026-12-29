@@ -6,6 +6,7 @@ from typing import Literal
 from uuid import UUID
 
 import httpx
+from backend.app.core.clock import utc_now
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -47,7 +48,7 @@ def _iso(value: datetime | None):
 def _duration_ms(start: datetime | None, end: datetime | None):
     if not start:
         return None
-    return max(0, int(((end or datetime.utcnow()) - start).total_seconds() * 1000))
+    return max(0, int(((end or utc_now()) - start).total_seconds() * 1000))
 
 
 @router.get("/metadata/overview")

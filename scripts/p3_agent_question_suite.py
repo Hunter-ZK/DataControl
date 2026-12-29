@@ -11,8 +11,8 @@ from typing import Any
 import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
-BANK = ROOT / ".local" / "p3-question-bank.json"
-REPORT = ROOT / ".local" / "p3-question-suite-report.json"
+BANK = Path(os.getenv("DATACONTROL_STATE_DIR", ROOT / ".local")) / "p3-question-bank.json"
+REPORT = Path(os.getenv("DATACONTROL_STATE_DIR", ROOT / ".local")) / "p3-question-suite-report.json"
 BASE_URL = "http://127.0.0.1:8000/api/v1"
 
 

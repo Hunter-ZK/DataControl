@@ -190,3 +190,10 @@ or:
 ```
 
 A passing run writes local real-model evidence to `.local/p3-agent-acceptance.json`. The evidence is machine-local and is not a substitute for CI or user visual/functional acceptance.
+
+### 隔离运行后端回归
+
+在仓库根目录，使用已安装开发依赖的 Python 3.13 或 3.14 环境运行
+`python scripts/test_portal.py`。脚本新建临时 SQLite 库和检索索引，依次运行 Alembic 迁移、
+合成语料初始化和后端测试，结束后回收临时目录。直接运行 pytest 仅适用于已准备好语料的独立测试库。
+PostgreSQL 专项测试另走 `scripts/check_postgres.py`。

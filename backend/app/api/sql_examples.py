@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime
 from typing import Literal
 
+from backend.app.core.clock import utc_now
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import case, delete, func, or_, select
@@ -241,7 +241,7 @@ def review_example(code: str, body: ReviewInput, admin: User = Depends(require_a
         if row.review_status != "APPROVED":
             raise HTTPException(409, "Only approved SQL examples can be invalidated")
         row.review_status, row.status = "INVALIDATED", "INVALID"
-    row.reviewed_at, row.reviewed_by, row.review_note = datetime.utcnow(), admin.id, body.review_note
+    row.reviewed_at, row.reviewed_by, row.review_note = utc_now(), admin.id, body.review_note
     _commit(db)
     return {"code": "OK", "data": _serialize(db, row)}
 
