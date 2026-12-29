@@ -98,10 +98,28 @@ describe('授权字典关联核对',()=>{
       document.body.append(host)
       active=createApp(ScopedAgentPanel,{initialPeriod:input.period})
       active.mount(host)
-      await vi.waitFor(()=>expect(host.textContent).toContain('今天，想探索什么数据'))
+      // Wait for the actual permission-dependent UI, independent of welcome copy.
+      await vi.waitFor(()=>expect(host.querySelector('form[aria-label="核对报送依据"]')).not.toBeNull())
       expect(!!button('关联核对')).toBe(canSee)
       active.unmount()
       vi.restoreAllMocks()
+    }
+  })
+  it.each([true,false])('从资产页进入时复核原表、日期和关联权限 %s',async contracts=>{
+    const capabilities=['guidance','lineage','technical']
+    vi.spyOn(http,'get').mockImplementation(async path=>({data:{code:'OK',data:path.endsWith('status')
+      ?{profiles,v2:true,available:true,work:false,model:false,contracts,capabilities}:[]}}))
+    vi.spyOn(planApi,'catalog').mockResolvedValue({data:[asset('other')],total:1,nextOffset:null})
+    const get=vi.spyOn(planApi,'explore').mockResolvedValue(explorer)
+    document.body.append(host)
+    active=createApp(ScopedAgentPanel,{datasetId:'left',initialContract:true,initialPeriod:input.period})
+    active.mount(host)
+    if(contracts){
+      await vi.waitFor(()=>expect(host.textContent).toContain('机构月末'))
+      expect(get).toHaveBeenCalledWith('left',input.period)
+    }else{
+      await vi.waitFor(()=>expect(host.textContent).toContain('当前账号无法核对该表的关联'))
+      expect(get).not.toHaveBeenCalled()
     }
   })
   it('分散在不同部门的权限不能拼接成生成权限',async()=>{

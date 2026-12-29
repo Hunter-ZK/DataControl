@@ -15,6 +15,7 @@ export interface WorkSummary {
   version: number
   attempt: number
 }
+export type WorkReminder = Pick<WorkSummary,'id'|'kind'|'status'|'revision'|'updatedAt'>
 export interface WorkDetail extends WorkSummary {
   fields: string[]
   sqlBefore: string | null
@@ -49,6 +50,8 @@ type Decision = { action: WorkAction; version: number; requestKey: string; note?
 type Envelope<T> = { code: string; data: T }
 const base = '/scoped/work'
 export const workApi = {
+  reminders: async (offset:number) =>
+    (await http.get<Envelope<WorkReminder[]>>(base, { params: { offset, limit: 21, reminders:true } })).data.data,
   list: async (offset = 0) =>
     (await http.get<Envelope<WorkSummary[]>>(base, { params: { offset, limit: 11 } })).data.data,
   detail: async (id: string) =>

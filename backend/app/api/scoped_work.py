@@ -63,8 +63,8 @@ def envelope(data):
 
 @router.get("")
 def list_owned(limit: int = Query(30, ge=1, le=50), offset: int = Query(0, ge=0, le=100_000),
-               user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return envelope(work_queue.list_tasks(db, user, limit, offset))
+               user: User = Depends(get_current_user), db: Session = Depends(get_db), reminders: bool = False):
+    return envelope(work_queue.list_tasks(db, user, limit, offset, reminders=reminders))
 
 
 @router.post("", status_code=201)

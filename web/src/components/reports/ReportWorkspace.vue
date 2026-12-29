@@ -92,11 +92,15 @@
         </footer>
       </section>
       <section class="dc-card tickets" v-if="mode === 'home'">
-        <header><h2>我的纠错工单</h2><el-button link type="primary" @click="loadIssues(0)">刷新</el-button></header>
+        <header><h2>{{focused?'当前纠错工单':'我的纠错工单'}}</h2>
+          <el-button v-if="focused" link type="primary" @click="focused=undefined;loadIssues(0)">全部工单</el-button>
+          <el-button link type="primary" @click="loadIssues(0)">刷新</el-button>
+        </header>
         <p v-if="ticketError" role="alert">{{ ticketError }}</p>
         <p v-else-if="!tickets" role="status">正在读取工单…</p>
+        <p v-else-if="focused && !tickets.data.length" class="dc-empty">工单不可见或授权已变化，请刷新。</p>
         <p v-else-if="!tickets.data.length" class="dc-empty">暂无工单。发现差异时，可在表项详情中提交纠错。</p>
-        <article v-for="ticket in tickets?.data" :key="ticket.id">
+        <article v-for="ticket in tickets?.data" :key="ticket.id" :class="{target:focused===ticket.id}" tabindex="-1" ref="ticketRows">
           <header><strong>{{ ticket.name }} · {{ ticket.period }}</strong>
             <el-tag :type="ticket.status === 'OPEN' ? 'warning' : 'success'">{{ ticket.stage ? stages[ticket.stage] : ticket.status==='OPEN'?'待处理':'已解决' }}</el-tag>
           </header>
@@ -145,6 +149,11 @@
         <p v-if="notice" role="status" class="notice">{{ notice }}</p>
         <textarea v-if="copyText" aria-label="已核验引用" readonly :value="copyText" @focus="selectText"></textarea>
         <form v-if="feedback" @submit.prevent="sendFeedback">
+          <label>争议项<select v-model="disputed">
+            <option value="">其他或暂不分类</option>
+            <option v-for="kind in ['指标定义','适用期','单位与粒度','来源字段','过滤条件','制度依据','勾稽关系']" :key="kind">{{kind}}</option>
+          </select></label>
+          <label>建议修改为<input type="text" v-model.trim="proposal" maxlength="300" placeholder="选填，仅描述元数据或制度依据"/></label>
           <label>纠错说明<textarea v-model.trim="reason" required minlength="5" maxlength="2000" placeholder="说明口径分歧及依据，勿填业务明细或个人信息"></textarea></label>
           <el-button native-type="submit" type="primary" :disabled="reason.length < 5 || acting">提交工单</el-button>
           <el-button @click="feedback=false">取消</el-button>
@@ -159,7 +168,8 @@
 <script setup lang="ts">
 import {usePageRecheck} from '@/composables/usePageRecheck'
 import {FileSpreadsheet} from 'lucide-vue-next'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { containsSensitiveInput, metadataWarning } from '@/utils/metadataInput'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { reportApi as api, isUnavailable, isConflict, reportError, today,
   type FormIdentity, type Lookup, type Report, type Comparison, type Issue, type ReportPage, type WorkspaceRequest } from '@/api/scopedReports'
 import LinkedMetrics from '../LinkedMetrics.vue'
@@ -190,6 +200,8 @@ async function recheck(){
 }
 async function object(ticket:Issue){
   if(sending.value)return
+  if(containsSensitiveInput(objections.value[ticket.id])){ticketError.value=metadataWarning;return}
+  ticketError.value=''
   sending.value=true
   try{
     await api.object(ticket.id,ticket.revision,objections.value[ticket.id].trim())
@@ -229,7 +241,8 @@ function visitSource(row: Report) {
 }
 const page = ref<ReportPage<Report>>(), offset = ref(0)
 const loading = ref(false), acting = ref(false), error = ref(''), notice = ref(''), copyText = ref('')
-const feedback = ref(false), reason = ref('')
+const feedback = ref(false), reason = ref(''), disputed=ref(''), proposal=ref('')
+const focused=ref(props.initial.issueId),ticketRows=ref<HTMLElement[]>([])
 const selected = ref<Report | null>(null)
 const switchingCell = ref(false)
 const comparison = ref<Comparison | null>(null)
@@ -249,7 +262,7 @@ function clearDetail() {
   selected.value = null
   comparison.value = null
   acting.value = feedback.value = false
-  copyText.value = reason.value = notice.value = ''
+  copyText.value = reason.value = disputed.value = proposal.value = notice.value = ''
 }
 function failed(cause: unknown) {
   if (isConflict(cause)) {
@@ -270,15 +283,20 @@ function failed(cause: unknown) {
   }
   error.value = reportError(cause)
 }
-async function loadIssues(start: number) {
+async function loadIssues(start: number, focus=false) {
   const id = ++ticketsEpoch
   ticketError.value = ''
   tickets.value = undefined
   try {
-    const response = await api.issues(start)
+    const response = await api.issues(start,focused.value)
     if (id === ticketsEpoch) {
+      if(focused.value && response.data.some(x=>x.id!==focused.value))throw Error('Unexpected issue')
       tickets.value = response
       ticketOffset.value = start
+      if(focus && focused.value){
+        await nextTick()
+        if(id===ticketsEpoch)ticketRows.value[0]?.focus()
+      }
     }
   } catch (cause) {
     if (id !== ticketsEpoch) return
@@ -493,19 +511,28 @@ async function sendFeedback() {
   acting.value = true
   error.value = notice.value = ''
   try {
-    const issue = await api.feedback(selected.value.versionId, reason.value, applied.value.period)
+    if(containsSensitiveInput(reason.value,proposal.value)){error.value=metadataWarning;return}
+    const statement=[disputed.value && '争议项　'+disputed.value,reason.value,
+      proposal.value && '修改建议　'+proposal.value].filter(Boolean).join('\n')
+    if(statement.length>2000){error.value='争议项、说明与建议合计不能超过 2000 字。';return}
+    const issue = await api.feedback(selected.value.versionId, statement, applied.value.period)
     if (id !== epoch) return
     notice.value = '已登记纠错工单 ' + issue.id + '。可在首页跟进。'
     feedback.value = false
-    reason.value = ''
+    reason.value = disputed.value = proposal.value = ''
   } catch (cause) {
     if (id === epoch) failed(cause)
   } finally {
     if (id === epoch) acting.value = false
   }
 }
+watch(()=>props.initial,context=>{
+  if(props.mode!=='home')return
+  focused.value=context.issueId
+  void loadIssues(0,true)
+})
 onMounted(() => {
-  if (props.mode === 'home') void loadIssues(0)
+  if (props.mode === 'home') void loadIssues(0,true)
   else void load(props.initial.resumeOffset || 0, props.initial.itemId)
 })
 usePageRecheck(()=>{if(props.mode==='home')void loadIssues(ticketOffset.value)})
@@ -521,7 +548,8 @@ onBeforeUnmount(() => { ++epoch; ++ticketsEpoch })
 .criteria { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px }
 .criteria label { display: grid; gap: 6px; color: var(--dc-text-2); font-size: 13px; font-weight: 650 }
 .query { flex: 1 1 230px }
-.criteria input, .options input[type=datetime-local], textarea { color: var(--dc-text); font: inherit; font-weight: 400; font-size: 14px; border: 1px solid var(--dc-border-strong); border-radius: 7px; padding: 8px 12px; min-width: 0; background: white }
+.preview form label{display:grid;gap:5px;font-size:13px;color:var(--dc-text-2);margin:9px 0}
+.preview form input,.preview form select,.criteria input, .options input[type=datetime-local], textarea { color: var(--dc-text); font: inherit; font-weight: 400; font-size: 14px; border: 1px solid var(--dc-border-strong); border-radius: 7px; padding: 8px 12px; min-width: 0; background: white }
 .criteria input { width: 100%; height: 38px }
 .criteria .el-button { height: 38px }
 .el-button + .el-button { margin-left: 0 }
@@ -556,6 +584,7 @@ tr.chosen, tbody tr:hover { background: #f3f8ff }
 .baseline .el-button { margin-left: auto }
 .tickets article, .preview > header { padding: 12px 0; border-bottom: 1px solid var(--dc-border) }
 .preview > header { padding-top: 0; margin-bottom: 16px }
+.tickets article.target{outline:2px solid #9dbefd;outline-offset:5px;border-radius:6px;scroll-margin:90px}
 .tickets p { white-space: pre-wrap; font-size: 14px }
 .preview .dc-toolbar { gap: 8px 12px; margin: 12px 0 }
 textarea { display: block; min-height: 88px; width: 100%; margin: 8px 0 }

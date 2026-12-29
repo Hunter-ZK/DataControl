@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { ArrowRight, CalendarDays, CheckCircle2, FileCheck2, History, LockKeyhole, Search, ShieldCheck, Waypoints } from 'lucide-vue-next'
+import type { Reference } from '@/api/extractionSpec'
 import { type Profile, type ProfileKey } from '@/api/guidance'
 import { cardinalities, contractFields, cycles, fieldLabel, partitions, tableTypes, term, type AssetOption, type ContractAsset } from '@/api/metadataContracts'
 import { deliverable, modes, planApi, sameBinding, type ContractExplorer, type Plan, type PlanInput, type SavedPlan } from '@/api/contractPlans'
@@ -9,7 +10,7 @@ import { usePageRecheck } from '@/composables/usePageRecheck'
 import { containsSensitiveInput, metadataWarning } from '@/utils/metadataInput'
 
 const props=defineProps<{initialPeriod:string;initialProfile:ProfileKey;initialAsset?:string;profiles:Profile[];allowDrafts:boolean}>()
-const emit=defineEmits<{period:[day:string]}>()
+const emit=defineEmits<{collect:[entry:Reference];period:[day:string]}>()
 const day=ref(props.initialPeriod), profile=ref(props.initialProfile), mode=ref<PlanInput['mode']>('fields')
 const search=ref(''), queried=ref(''), assets=ref<AssetOption[]>([]), next=ref<number|null>(null)
 const details=ref<ContractExplorer>(), relationId=ref(''), selected=ref('')
@@ -215,6 +216,11 @@ function restore(id:string){
     await listHistory(stamp)
   })
 }
+function collect(){
+  const row=plan.value
+  if(!row || busy.value || !props.allowDrafts || !deliverable(row) || !sameBinding(row.request,request()))return
+  emit('collect',{kind:'plan',id:row.id,period:row.period,input:row.request,receipt:row.receipt!})
+}
 function checkAgain(action:'copy'|'repair'){
   const prior=plan.value
   if(!prior||!deliverable(prior)||!props.allowDrafts||busy.value||(action==='repair'&&repaired.value))return
@@ -413,6 +419,7 @@ onBeforeUnmount(()=>{++generation;clearTimeout(timer)})
               <pre><code>{{plan.sql}}</code></pre>
               <div class="actions">
                 <button class="primary" :disabled="!!busy" @click="checkAgain('copy')">重新核验并复制</button>
+                <button :disabled="!!busy" @click="collect">加入需求单</button>
                 <button :disabled="!!busy||repaired" @click="checkAgain('repair')">规范化并重验</button>
                 <small>每个检查点限一次规范化</small>
               </div>

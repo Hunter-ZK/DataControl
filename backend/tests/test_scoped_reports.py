@@ -249,6 +249,14 @@ def test_workflow_correction_snapshot_and_withdrawal(directory):
     assert _get(reader, PORTAL + "/issues")["total"] == 1
     assert _get(clients["author"], PORTAL + "/issues")["total"] == 0
     assert _get(review, ADMIN + "/issues", departmentId="a1")["total"] == 1
+    inbox = PORTAL + "/issues"
+    assert _get(reader, inbox, issueId=case["id"])["data"][0]["reason"] == issue["reason"]
+    assert _get(clients["author"], inbox, issueId=case["id"])["total"] == 0
+    assert _get(clients["other"], inbox, issueId=case["id"], reminders="OPEN")["data"] == []
+    pending = _get(reader, inbox, reminders="OPEN")["data"][0]
+    assert set(pending) == {"id", "name", "stage", "status", "period", "updatedAt"}
+    assert pending["id"] == case["id"] and pending["stage"] == "OPEN"
+    assert _get(reader, inbox, reminders="RESOLVED")["total"] == 0
     close = ADMIN + "/issues/" + case["id"] + "/resolve"
     resolution = {"resolution": "归属字段已更正", "revision": 1, "versionId": old["versionId"]}
     _post(publish, close, resolution, 409)
@@ -285,6 +293,11 @@ def test_workflow_correction_snapshot_and_withdrawal(directory):
     assert _get(reader, path, period=SEP)["data"]["version"] == 1
     closed = _post(publish, close, {**resolution, "versionId": published["versionId"]})
     assert closed["status"] == "RESOLVED" and closed["revision"] == 2
+    assert _get(reader, inbox, reminders="OPEN")["total"] == 0
+    resolved = _get(reader, inbox, reminders="RESOLVED")["data"][0]
+    assert resolved["id"] == case["id"] and resolved["stage"] == "CORRECTED"
+    assert resolved["updatedAt"] == closed["events"][-1]["recordedAt"]
+    assert _get(reader, inbox, issueId=case["id"])["data"][0]["resolution"] == resolution["resolution"]
     assert _get(reader, PORTAL + "/issues")["data"][0]["resolvedVersionId"] == published["versionId"]
     _act(publish, published, "withdraw")
     assert reader.get(path, params={"period": NOV}).status_code == 404

@@ -73,6 +73,8 @@ export interface Issue {
   createdAt: string
 }
 
+export type IssueReminder = Pick<Issue,'id'|'name'|'period'|'status'|'stage'> & {updatedAt:string}
+
 export interface Comparison {
   left: Report
   right: Report
@@ -117,7 +119,10 @@ export const reportApi = {
     (await http.post<Envelope<Comparison>>(portal + '/comparisons', { leftId, rightId, period, rightPeriod, asOf, rightAsOf })).data.data,
   feedback: async (versionId: string, reason: string, period: string) =>
     (await http.post<Envelope<Issue>>(portal + '/issues', { versionId, reason, period })).data.data,
-  issues: async (offset = 0) => (await http.get<ReportPage<Issue>>(portal + '/issues', { params: { offset, limit: 30 } })).data,
+  issues: async (offset = 0, issueId?:string) =>
+    (await http.get<ReportPage<Issue>>(portal + '/issues', { params: { offset, limit: 30, issueId } })).data,
+  reminders: async (reminders:Issue['status'], offset:number) =>
+    (await http.get<ReportPage<IssueReminder>>(portal + '/issues', { params: { reminders, offset, limit: 20 } })).data,
 }
 
 export interface Decision { revision: number; actorId: number; action: string; note: string | null; recordedAt: string }
@@ -166,6 +171,7 @@ export function reportError(cause: unknown) {
 }
 
 export interface WorkspaceRequest {
+  issueId?: string
   itemVersionId?: string
   topic?: string
   resumeOffset?: number

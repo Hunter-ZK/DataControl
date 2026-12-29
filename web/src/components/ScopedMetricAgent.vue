@@ -43,7 +43,7 @@
         请确认下方条件。未指定的频度、单位和归属按候选口径预填。地区筛选、业务范围和实际数据仍需人工核实。
       </p>
       <MetricResults :key="selected.versionId" :agent-scope="agentScope" :technical="technical" :metric="selected" :period="period" :goal="goal"
-        @stale="stale" @locate="locate"/>
+        @stale="stale" @locate="locate" @collect="entry=>emit('collect',entry)"/>
     </div>
     <div v-else-if="page" class="dc-card candidates">
       <header>
@@ -75,10 +75,11 @@ import {usePageRecheck} from '@/composables/usePageRecheck'
 import {metricApi, agentMetricApi, frequencies, type Metric, type MetricPage, type MetricResult} from '@/api/metricLibrary'
 import type {NavigationRequest, Section} from '@/api/portalNavigation'
 import {metricIntent} from '@/utils/metricIntent'
+import type { Reference } from '@/api/extractionSpec'
 import MetricResults from './MetricResults.vue'
 
 const props = defineProps<{initialQuery:string; initialPeriod?:string; agentScope?:boolean; technical?:boolean}>()
-const emit = defineEmits<{period:[day:string];navigate:[section:Section, context:NavigationRequest]}>()
+const emit = defineEmits<{collect:[entry:Reference];period:[day:string];navigate:[section:Section, context:NavigationRequest]}>()
 const question = ref(props.initialQuery)
 const intent = computed(()=>metricIntent(question.value))
 const goal = computed(()=>intent.value.goal)

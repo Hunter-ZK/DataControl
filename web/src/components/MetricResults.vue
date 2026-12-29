@@ -57,6 +57,9 @@
           <div class="address"><FileSpreadsheet :size="18"/><b>{{ row.formCode }}</b> <span>表样 {{ row.formVersion }}</span>
             <span>表项 {{ row.itemCode }}</span></div>
           <strong class="cell">单元格 {{ row.position }}</strong>
+          <button v-if="agentScope && verdict && !metric.underReview" type="button" class="locate" @click="collect(verdict)">
+            加入需求单
+          </button>
           <button v-if="reference" type="button" class="locate" @click="emit('report', reference)">
             <LocateFixed :size="16"/>定位表项
           </button>
@@ -113,10 +116,12 @@ import { ArrowRight, ArrowUpRight, Check, CircleCheck, FileSpreadsheet, ListChec
 import { frequencies, metricApi, agentMetricApi, resultKey, type Metric, type MetricDecision, type MetricRef, type MetricResult, type ReuseRequest } from '@/api/metricLibrary'
 import { isConflict, isUnavailable } from '@/api/scopedReports'
 
+import type { Reference } from '@/api/extractionSpec'
+import { containsSensitiveInput, metadataWarning } from '@/utils/metadataInput'
 import type { ReuseGoal } from '@/utils/metricIntent'
 
 const props = defineProps<{ metric: Metric; period: string; goal?: ReuseGoal; agentScope?: boolean; technical?: boolean }>()
-const emit = defineEmits<{ locate: [row: MetricResult, field?: boolean]; report: [reference: MetricRef]; stale: [] }>()
+const emit = defineEmits<{ collect:[entry:Reference]; locate: [row: MetricResult, field?: boolean]; report: [reference: MetricRef]; stale: [] }>()
 const labels: Record<MetricDecision['decision'], string> = {
   DIRECT: '可直接复用', AGGREGATE: '需要汇总', REVIEW: '需要复核', REJECT: '不可复用',
 }
@@ -180,6 +185,7 @@ function invalidate() {
   active?.abort()
   active = undefined
   decisions.value.clear()
+  assessed.value=undefined
   error.value = ''
   busy.value = false
 }
@@ -196,10 +202,20 @@ watch(target, ()=>{confirmedTotal.value = false}, {flush: 'sync'})
 watch([request, extra, confirmedTotal], invalidate, {deep: true, flush: 'sync'})
 onBeforeUnmount(invalidate)
 
+const assessed=ref<ReuseRequest>()
+function collect(row:MetricDecision) {
+  if(!props.agentScope || !assessed.value || props.metric.underReview)return
+  emit('collect',{kind:'metric',id:props.metric.id,period:props.period,request:assessed.value,
+    key:resultKey(row),decision:row.decision})
+}
 async function assess() {
   const frequency = request.value.frequency
   if (busy.value || props.metric.underReview || !frequency || needsConfirmation.value) return
   invalidate()
+  if (containsSensitiveInput(request.value.unit,request.value.geography,...target.value)){
+    error.value=metadataWarning
+    return
+  }
   if (target.value.length > 32 || target.value.some(d => d.length > 64)) {
     error.value = '最多选择 32 个维度，每个维度不超过 64 个字符。'
     return
@@ -218,6 +234,7 @@ async function assess() {
       emit('stale')
       return
     }
+    assessed.value = body
     decisions.value = map
   } catch (cause) {
     if (signal.aborted) return

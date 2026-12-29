@@ -2,7 +2,7 @@
   <section class="dc-page agent-screen" :class="{'metric-screen': checkingMetric || examining}" aria-label="报送指引">
     <div class="dc-container agent-page">
       <header class="agent-head">
-        <h1>Data Agent <span>智能工作台</span></h1>
+        <h1>Data Agent <span>元数据核对与取数指引</span></h1>
         <nav v-if="!cutoff && ((status.work && WorkPanel) || canCheck || canInspect)" aria-label="工作区">
           <button v-if="status.available" :disabled="busy" :aria-pressed="!work && !checkingMetric && !examining" @click="examining=checkingMetric=work=false"><MessagesSquare :size="16"/>口径问答</button>
           <button v-if="canCheck" :disabled="busy" :aria-pressed="checkingMetric" @click="examining=work=false;checkingMetric=true"><ListChecks :size="16"/>指标复用</button>
@@ -10,6 +10,8 @@
           <button v-if="status.work && WorkPanel" :disabled="busy" :aria-pressed="work && !checkingMetric" @click="examining=checkingMetric=false;work=true"><PanelsTopLeft :size="16"/>任务与成果</button>
         </nav>
       </header>
+      <ExtractionSheet v-if="!cutoff && status.v2 && (status.available || status.work)" ref="sheet"
+        :day="period" :can-inspect="canInspect && !examining && !busy" :can-work="!!(status.work && WorkPanel && !work && !busy)" @carry="carry" @report="askReport"/>
       <p v-if="warning" class="warning" role="alert">{{ warning }}</p>
       <div v-if="loading" role="status" class="dc-card empty">正在确认可用能力…</div>
       <div v-else-if="!status.available && !(status.work && WorkPanel && !cutoff) && !warning" class="dc-card empty">
@@ -17,14 +19,14 @@
         <p>当前账号或环境未开放智能指引。可到报送专题查询已发布口径。</p>
       </div>
       <ContractPanel v-else-if="canInspect && examining" :initial-period="period" :initial-profile="profile"
-        :profiles="profiles" :allow-drafts="allowDrafts" :initial-asset="binding?.datasetId || props.datasetId"
+        :profiles="profiles" :allow-drafts="allowDrafts" :initial-asset="contractSource || binding?.datasetId || props.datasetId" @collect="collect"
         @period="setMetricDay" />
       <MetricAgent v-else-if="canCheck && checkingMetric" :initial-query="question"
-        :initial-period="period" :agent-scope="status.v2" :technical="technical" @period="setMetricDay"
+        :initial-period="period" :agent-scope="status.v2" :technical="technical" @period="setMetricDay" @collect="collect"
         @navigate="(section, context)=>emit('navigate',section,context)"/>
       <component :is="WorkPanel" v-else-if="work && status.work && WorkPanel"
         :initial-work-id="pendingWorkId" :dataset-id="workBinding?.datasetId || props.datasetId" :column-name="workBinding?.columnName" :column-id="workBinding?.columnId"
-        :item-id="workBinding?.itemId" :period="period" :agent-scope="status.v2" />
+        :item-id="workBinding?.itemId" :period="period" :agent-scope="status.v2" @collect="collect" />
       <div v-else-if="status.available" class="agent-workspace dc-card" :class="{ expanded: historyOpen }">
         <aside class="history-pane">
           <div class="history-head">
@@ -59,8 +61,8 @@
               </label>
               <span>切换视角只调整回答重点，权限不变</span>
             </div>
-            <span class="mode"><i/>{{status.model?'已开放模型协助':'已发布口径检索'}}</span>
-            <button class="clear" :disabled="busy" aria-label="清空当前页面" @click="reset"><Eraser :size="15"/>清空当前页面</button>
+            <span class="mode"><i/>{{status.model?'模型仅可标出核对重点':'已发布口径检索 · 按规则匹配'}}</span>
+            <button class="clear" :disabled="busy" aria-label="清空本次问答" @click="reset"><Eraser :size="15"/>清空本次问答</button>
           </header>
           <div v-if="cutoff" class="cutoff" role="note"><History :size="15"/>历史依据 · 截至 {{new Date(cutoff).toLocaleString('zh-CN')}} 的资料，仅供复核</div>
           <div class="conversation" :class="{start:landing}">
@@ -114,6 +116,9 @@
                       <small>{{e.citation}}</small>
                       <div class="actions">
                         <button :disabled="busy" @click="bind(e,i)"><MessageSquarePlus :size="15"/>继续核对这一项</button>
+                        <button v-if="!cutoff && status.v2 && answer.state==='ready' && binding && !e.underReview" :disabled="busy" @click="addReport(answer,e)">
+                          <Plus :size="15"/>加入需求单
+                        </button>
                         <button v-if="!cutoff && status.work && WorkPanel && binding && technical && e.datasetId && e.columnName" class="primary" :disabled="busy" @click="work=true">
                           <PanelsTopLeft :size="15"/>起草字段定位草案
                         </button>
@@ -187,6 +192,8 @@ import type { NavigationRequest, Section } from '@/api/portalNavigation'
 import { reportApi, reportError, today, type Report, type ReportPage } from '@/api/scopedReports'
 import { guidanceText, permits, profileExamples, sameEvidence, type GuidanceAnswer as Answer, type GuidanceStatus, type ProfileKey } from '@/api/guidance'
 import { usePageRecheck } from '@/composables/usePageRecheck'
+import ExtractionSheet from './agent/ExtractionSheet.vue'
+import type { Reference, ReportBinding, SourceField } from '@/api/extractionSpec'
 import GuidanceBrief from './agent/GuidanceBrief.vue'
 import GuidanceLookup from './agent/GuidanceLookup.vue'
 import {containsSensitiveInput,metadataWarning} from '@/utils/metadataInput'
@@ -196,7 +203,7 @@ const MetricAgent = defineAsyncComponent(()=>import('./ScopedMetricAgent.vue'))
 const module = Object.values(import.meta.glob<{default: Component}>('./ScopedWorkPanel.vue'))[0]
 const WorkPanel = module ? defineAsyncComponent(module) : undefined
 type Recent = Pick<Answer,'id'|'label'|'period'> & {createdAt:string}
-const props=defineProps<{itemId?:string;itemVersionId?:string;initialPeriod?:string;asOf?:string;initialQuery?:string;runId?:string;datasetId?:string;metricsEnabled?:boolean;initialWork?:boolean;initialWorkId?:string}>()
+const props=defineProps<{itemId?:string;itemVersionId?:string;initialPeriod?:string;asOf?:string;initialQuery?:string;runId?:string;datasetId?:string;metricsEnabled?:boolean;initialContract?:boolean;initialWork?:boolean;initialWorkId?:string}>()
 const emit=defineEmits<{work:[open:boolean];period:[day:string];navigate:[section:Section, context:NavigationRequest]}>()
 const root='/scoped/guidance'
 const loading=ref(true), busy=ref(false), warning=ref(''), work=ref(false)
@@ -233,7 +240,40 @@ const availableChoices=computed(()=>choices.filter(([key])=>
   (!['mapping','join'].includes(key) || technical.value) && (key!=='impact' || permits(status.value,'lineage')) &&
   (key!=='gaps' || permits(status.value,'governance'))))
 const binding=computed(()=>answer.value?.evidence.length===1 ? answer.value.evidence[0] : undefined)
-const workBinding=ref<Pick<Report,'datasetId'|'columnId'|'columnName'|'itemId'>>()
+const workBinding=ref<SourceField>()
+const sheet=ref<InstanceType<typeof ExtractionSheet>>()
+const contractSource=ref<string>()
+function collect(entry:Reference){
+  if(!cutoff.value && status.value.v2)sheet.value?.add(entry)
+}
+function addReport(row:Answer,item:Report){
+  if(!row.perspective || row.state!=='ready' || row.evidence.length!==1 || row.rightPeriod!==row.period)return
+  collect({kind:'report',id:row.id,period:row.period,revision:row.revision,itemId:item.itemId,
+    versionId:item.versionId,profile:row.perspective.key,profileVersion:row.perspective.version})
+}
+function askReport(item:ReportBinding){
+  if(busy.value || !status.value.available || cutoff.value || !status.value.v2)return
+  work.value=checkingMetric.value=examining.value=false
+  reset()
+  selected.value=item.itemId
+  versionId.value=item.versionId
+  intent.value='source'
+  void ask()
+}
+function carry(target:'work'|'contract',field:SourceField){
+  if(busy.value || !technical.value || cutoff.value)return
+  if(target==='work' && status.value.work && WorkPanel && !work.value){
+    checkingMetric.value=examining.value=false
+    work.value=true
+    // Override the ordinary single-report suggestion only for this explicit hand-off.
+    workBinding.value=field
+  }else if(target==='contract' && canInspect.value && !examining.value){
+    contractSource.value=field.datasetId
+    checkingMetric.value=work.value=false
+    examining.value=true
+  }
+}
+watch(examining,open=>{if(!open)contractSource.value=undefined})
 const pendingWorkId=ref(props.initialWork?props.initialWorkId:undefined)
 watch(()=>props.initialWork,requested=>{
   pendingWorkId.value=requested?props.initialWorkId:undefined
@@ -533,11 +573,14 @@ onMounted(async()=>{
   try {
     applyStatus(await readStatus())
     if(props.asOf && !status.value.v2){revoke();warning.value='此环境不支持历史依据核对。';return}
-    work.value=!cutoff.value && status.value.work && !!WorkPanel && (!status.value.available || !!props.initialWork || !!props.datasetId && !props.itemId)
+    const requestContract=props.initialContract && !!props.datasetId && !props.initialWork && !props.itemId && !cutoff.value
+    if(requestContract && canInspect.value)examining.value=true
+    else if(requestContract)warning.value='当前账号无法核对该表的关联，请检查技术资料与血缘权限。'
+    work.value=!cutoff.value && status.value.work && !!WorkPanel && (!status.value.available || !!props.initialWork || !requestContract && !!props.datasetId && !props.itemId)
     if(status.value.available){
       if(!work.value && props.runId && /^[a-f0-9-]{36}$/i.test(props.runId))await replay(props.runId)
       else if(!work.value && selected.value)await ask()
-      else await update(async()=>null)
+      else if(!warning.value)await update(async()=>null)
     }
   }catch(e){warning.value=reportError(e)}finally{loading.value=false}
 })
@@ -558,7 +601,7 @@ button svg{flex:none}
 nav{display:flex;flex-wrap:wrap;background:#e6edf8;border:1px solid #d8e4f5;border-radius:11px;padding:4px;gap:2px}
 nav button{border:1px solid transparent;padding:8px 14px;font-size:14px}
 nav [aria-pressed=true]{background:white;border-color:#c4d6f3;color:var(--dc-primary);box-shadow:0 3px 9px #2157a71c}
-.agent-workspace{flex:1;min-height:0;display:grid;grid-template-columns:clamp(225px,18vw,280px) minmax(0,1fr);border:1px solid var(--dc-border);border-radius:16px;box-shadow:var(--dc-shadow-sm);overflow:hidden;position:relative}
+.agent-workspace{flex:1;min-height:460px;display:grid;grid-template-columns:clamp(225px,18vw,280px) minmax(0,1fr);border:1px solid var(--dc-border);border-radius:16px;box-shadow:var(--dc-shadow-sm);overflow:hidden;position:relative}
 .history-pane,.chat-shell{min-height:0;min-width:0;display:flex;flex-direction:column}
 .history-pane{background:#f8faff;border-right:1px solid var(--dc-border)}
 .history-head{padding:17px 14px 14px;border-bottom:1px solid #d9e5f6}

@@ -54,6 +54,8 @@
           <template v-if="task.result && !editing">
             <header>
               <h4><FileCheck2 :size="17"/>核对结论</h4>
+              <el-button v-if="agentScope && task.kind==='extraction' && task.status==='completed' && task.result.reviewScope==='fields_only' && task.result.sqlExecuted===false && period && (!task.period || task.period===period)"
+                link type="primary" :disabled="busy" @click="emit('collect',{kind:'work',id:task.id,period,version:task.version})">加入需求单</el-button>
               <el-button link type="primary" :disabled="busy" @click="copyResult">复制核对结果</el-button>
             </header>
             <small v-if="copyNotice" role="status">{{copyNotice}}</small>
@@ -191,6 +193,9 @@ import { today } from '@/api/scopedReports'
 import { http, scopedAssetApi, type ScopedDatasetDetail, type ScopedDataset } from '@/api/client'
 import { workApi, type WorkAction, type WorkDetail, type WorkSummary, type WorkKind, type WorkState } from '@/api/scopedWork'
 
+import type { Reference } from '@/api/extractionSpec'
+
+const emit=defineEmits<{collect:[entry:Reference]}>()
 const props = defineProps<{ initialWorkId?:string; agentScope?:boolean; datasetId?: string; columnName?: string; itemId?: string; columnId?: string; period?: string }>()
 const kinds: Record<WorkKind, string> = { extraction: '字段定位', sql_diff: 'SQL 差异诊断' }
 const states: Record<WorkState, string> = {
@@ -410,7 +415,16 @@ function createView() {
     await loadAsset(props.datasetId,ticket)
     if (ticket!==generation) return
     linked.value = !!(props.itemId && props.period)
-    if (props.columnName) fields.value = [props.columnName]
+    if (props.columnName) {
+      const mapped=asset.value?.columns.some(c=>c.columnName===props.columnName && (!props.columnId||c.assetId===props.columnId))
+      if(!mapped){
+        reset()
+        error.value='所带入的字段已变化或不可见，请重新核对。'
+        return
+      }
+      fields.value = [props.columnName]
+      question.value=(props.period||today())+' '+(asset.value?.bizName||'来源表')+'字段定位'
+    }
     if (linked.value) question.value = props.period + ' ' + (asset.value?.bizName || '表项') + '字段定位'
   })
 }

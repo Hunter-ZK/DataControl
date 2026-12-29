@@ -340,18 +340,25 @@ def _view(db, row, identity, *, detail=True, after=0, cache=None):
     return data
 
 
-def list_tasks(db, user, limit=30, offset=0):
+def list_tasks(db, user, limit=30, offset=0, *, reminders=False):
     require_enabled()
     identity = _identity(db, user.id, lock=True, actor=user)
-    rows = db.scalars(select(Work).join(AssetScope, AssetScope.dataset_id == Work.dataset_id)
+    stmt = (select(Work).join(AssetScope, AssetScope.dataset_id == Work.dataset_id)
                       .join(Dataset, Dataset.asset_id == Work.dataset_id)
                       .where(_visible(db, user.id, identity), Work.user_id == user.id, Work.tenant_id == identity[0],
                              Work.department_id.in_(identity[1]), AssetScope.tenant_id == Work.tenant_id,
                              AssetScope.department_id == Work.department_id, Dataset.status == "ONLINE",
                              Dataset.owner_tenant_id == Work.tenant_id)
-                      .order_by(Work.updated_at.desc(), Work.id).limit(limit).offset(offset))
+                      .order_by(Work.updated_at.desc(), Work.id))
+    if reminders:
+        # Filter before pagination, so recent completed runs cannot crowd
+        # out pending ones. Still revalidate each visible task in _view.
+        stmt = stmt.where(Work.status.in_(("awaiting_input", "awaiting_review", "failed", "stale")))
     cache = {}
-    return [_view(db, row, identity, detail=False, cache=cache) for row in rows]
+    items = [_view(db, row, identity, detail=False, cache=cache) for row in db.scalars(stmt.limit(limit).offset(offset))]
+    if reminders:
+        return [{key: item[key] for key in ("id", "kind", "status", "revision", "updatedAt")} for item in items]
+    return items
 
 
 def get(db, user, task_id, after=0):

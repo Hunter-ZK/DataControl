@@ -20,7 +20,11 @@
           <el-button :disabled="busy||next==null" @click="load(next!)">下一页</el-button>
         </div>
       </div>
-      <p v-else-if="!busy&&!warning">该日期没有可见的直接报送引用。可以查看字段定义与血缘，暂无法据此判断报送口径。</p>
+      <div v-else-if="day && !busy && !warning">
+        <p>该日期没有可见的直接报送引用。可继续核对字段定义与血缘，暂无法据此判断报送口径。</p>
+        <el-button v-if="canCheck" link type="primary" @click="open('agent')">核对来源表关联</el-button>
+        <el-button v-if="canWork" link type="primary" @click="open('work')">起草字段定位任务</el-button>
+      </div>
       <section v-if="selected">
         <p v-if="selected.underReview">该期依据正在核定，暂缓引用。</p>
         <template v-else>
@@ -41,16 +45,26 @@
   </el-drawer>
 </template>
 <script setup lang="ts">
-import {onBeforeUnmount, onMounted, ref} from 'vue'
+import {computed, onBeforeUnmount, onMounted, ref} from 'vue'
 import {Sparkles} from 'lucide-vue-next'
 import {http,type ScopedColumn,type ScopedDatasetDetail} from '@/api/client'
+import type { NavigationRequest } from '@/api/portalNavigation'
 import {useCapabilities} from '@/api/portalCapabilities'
 import {containsSensitiveInput,metadataWarning} from '@/utils/metadataInput'
 import {usePageRecheck} from '@/composables/usePageRecheck'
 import {reportApi,today,type ReportPage,type Report,reportError,isUnavailable} from '@/api/scopedReports'
 const props=defineProps<{row:ScopedDatasetDetail;field?:ScopedColumn;period?:string}>()
-const emit=defineEmits<{close:[];run:[id:string,period:string];unavailable:[]}>()
+const emit=defineEmits<{navigate:[page:'agent'|'work',context:NavigationRequest];close:[];run:[id:string,period:string];unavailable:[]}>()
 const {access}=useCapabilities()
+const technical=computed(()=>access.value.v2 && access.value.capabilities?.includes('technical'))
+const canCheck=computed(()=>technical.value && access.value.contracts && access.value.capabilities?.includes('lineage'))
+const canWork=computed(()=>technical.value && access.value.work && access.value.capabilities?.includes('task'))
+function open(page:'agent'|'work'){
+  if(!day.value || busy.value || !(page==='agent'?canCheck.value:canWork.value))return
+  const context={datasetId:props.row.assetId,period:day.value,openContract:page==='agent'}
+  emit('close')
+  emit('navigate',page,context)
+}
 const day=ref(props.period||today()),items=ref<Report[]>([]),selected=ref<Report>()
 const question=ref(''),warning=ref(''),busy=ref(false),next=ref<number|null>(),offset=ref(0)
 type Answer={id:string;summary:string;notes:string[];evidence:Report[]}

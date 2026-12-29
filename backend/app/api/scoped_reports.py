@@ -539,10 +539,29 @@ def feedback(body: Feedback, actor: Actor, db: DB):
     return envelope(_issue(item, row, case))
 
 
-def _issue_list(db, actor, department, offset, limit):
+def _issue_list(db, actor, department, offset, limit, *, issue_id=None, reminders=None):
     stmt = _versions(db, actor).add_columns(Issue).join(Issue, Issue.version_id == Version.id)
     if department is None:
         stmt = stmt.where(Issue.reporter_id == actor.id)
+        if issue_id:
+            stmt = stmt.where(Issue.id == issue_id)
+        if reminders:
+            # Select the current event only. Activity pages never need the
+            # reporter's reason, reviewer notes or other ticket content.
+            stmt = stmt.outerjoin(Notice, and_(Notice.issue_id == Issue.id,
+                                               Notice.revision == Issue.revision))
+            updated = func.coalesce(Notice.recorded_at, Issue.resolved_at, Issue.created_at)
+            stmt = (stmt.where(Issue.status == reminders)
+                    .with_only_columns(Issue.id, Version.name, Issue.period, Issue.status, Notice.action, updated)
+                    .order_by(updated.desc(), Issue.id))
+
+            def summaries(rows):
+                return [dict(id=key, name=name, period=period.isoformat(), status=state,
+                             stage=action or ("CORRECTED" if state == "RESOLVED" else "OPEN"),
+                             updatedAt=service.stamp(stamp))
+                        for key, name, period, state, action, stamp, _ in rows]
+
+            return _page(db, stmt, offset, limit, summaries)
     else:
         _department(db, actor, department)
         stmt = stmt.where(Item.department_id == department)
@@ -555,8 +574,9 @@ def _issue_list(db, actor, department, offset, limit):
 
 
 @router.get("/issues")
-def mine(actor: Actor, db: DB, offset: Offset = 0, limit: Limit = 50):
-    return _issue_list(db, actor, None, offset, limit)
+def mine(actor: Actor, db: DB, offset: Offset = 0, limit: Limit = 50,
+         issueId: ID | None = None, reminders: Literal["OPEN", "RESOLVED"] | None = None):
+    return _issue_list(db, actor, None, offset, limit, issue_id=issueId, reminders=reminders)
 
 
 @admin_router.get("/issues")

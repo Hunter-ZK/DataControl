@@ -152,6 +152,19 @@ def test_scope_confirmation_and_replay(setup, monkeypatch):
     assert err.value.status_code == 404
 
 
+def test_private_reminders_page_before_slicing(setup):
+    client, peer, split, _ = setup
+    ids = {ok(client.post(URL, json=body(fields=[])))["id"] for _ in range(2)}
+    # The most recent task is queued and must not hide earlier actionable ones.
+    ok(client.post(URL, json=body()))
+    query = {"reminders": "true", "limit": 1}
+    pages = [ok(client.get(URL, params={**query, "offset": start})) for start in range(3)]
+    assert pages[-1] == [] and {page[0]["id"] for page in pages[:2]} == ids
+    assert set(pages[0][0]) == {"id", "kind", "status", "revision", "updatedAt"}
+    assert ok(peer.get(URL, params=query)) == []
+    assert split.get(URL, params=query).status_code == 403
+
+
 def test_two_workers_crash_recovery_and_cancel(setup):
     client, _, _, factory = setup
     ids = {ok(client.post(URL, json=body()))["id"] for _ in range(2)}

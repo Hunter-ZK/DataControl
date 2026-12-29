@@ -23,24 +23,32 @@
         </template>
       </section>
     </div>
-    <section class="dc-card grants saved"><h2>我的收藏</h2>
-      <p v-if="saveError">收藏暂时不可用。</p><p v-else-if="!saved.length">暂未收藏可见数据集。</p>
-      <article v-for="item in saved" :key="item.assetId"><el-button link type="primary" @click="emit('open',item.assetId)">{{item.bizName}} · {{item.tableName}}</el-button></article>
-    </section>
+    <div class="follow">
+      <PortalAttention class="dc-card" @navigate="(page,context)=>emit('navigate',page,context)"/>
+      <section class="dc-card grants saved">
+        <h2>我的收藏 <el-button link type="primary" @click="emit('navigate','favorites')">查看全部收藏</el-button></h2>
+        <p v-if="saveError">收藏暂时不可用。</p><p v-else-if="!saved">正在核验收藏…</p>
+        <p v-else-if="!saved.length">暂未收藏可见数据集。</p>
+        <article v-for="item in saved" :key="item.assetId"><el-button link type="primary" @click="emit('open',item.assetId)">{{item.bizName}} · {{item.tableName}}</el-button></article>
+      </section>
+    </div>
   </section>
 </template>
 <script setup lang="ts">
-import {computed,onMounted,ref} from 'vue'
+import {computed,onMounted,onBeforeUnmount,ref} from 'vue'
 import type {ScopedDataset} from '@/api/client'
-const emit=defineEmits<{open:[id:string]}>()
-const saved=ref<ScopedDataset[]>([]), saveError=ref(false)
-onMounted(async()=>{try{saved.value=await scopedAssetApi.favorites()}catch{saveError.value=true}})
+import type {NavigationRequest,Section} from '@/api/portalNavigation'
+import {usePageRecheck} from '@/composables/usePageRecheck'
+import PortalAttention from './PortalAttention.vue'
 import {Building2,UserRound,Users} from 'lucide-vue-next'
 import {authApi,scopedAssetApi} from '@/api/client'
 defineProps<{user:{displayName?:string;username?:string};desktop:boolean}>()
+const emit=defineEmits<{open:[id:string];navigate:[page:Section,context?:NavigationRequest]}>()
+const saved=ref<ScopedDataset[]>(), saveError=ref(false)
 const scope=ref<Awaited<ReturnType<typeof scopedAssetApi.permissions>>>()
 const error=ref(false)
-const labels:Record<string,string>={'asset:read':'查看资产','agent:use':'智能指引','knowledge:author':'知识编制','knowledge:review':'审核知识','knowledge:publish':'发布知识'}
+const labels:Record<string,string>={'asset:read':'查看资产','agent:use':'智能指引','knowledge:author':'知识编制','knowledge:review':'审核知识','knowledge:publish':'发布知识',
+  'sql:test':'合成数据测试','asset:maintain':'维护资产','audit:read':'查看审计记录','org:manage':'管理组织','user:manage':'管理用户','role:manage':'管理角色'}
 const groups=computed(()=>{
   const result:Record<string,string[]>=Object.create(null)
   for(const grant of scope.value?.grants||[]){
@@ -50,7 +58,21 @@ const groups=computed(()=>{
   }
   return result
 })
-onMounted(async()=>{try{scope.value=await scopedAssetApi.permissions()}catch{error.value=true}})
+let revision=0
+async function refresh(){
+  const current=++revision
+  scope.value=saved.value=undefined
+  error.value=saveError.value=false
+  const [grants,favorites]=await Promise.allSettled([scopedAssetApi.permissions(),scopedAssetApi.favorites()])
+  if(current!==revision)return
+  if(grants.status==='fulfilled')scope.value=grants.value
+  else error.value=true
+  if(favorites.status==='fulfilled')saved.value=favorites.value.slice(0,3)
+  else saveError.value=true
+}
+onMounted(refresh)
+usePageRecheck(refresh)
+onBeforeUnmount(()=>{++revision})
 async function logout(){
   try{await authApi.logout()}catch{window.alert('退出未确认，请重试。');return}
   localStorage.removeItem('datacontrol_token')
@@ -59,7 +81,10 @@ async function logout(){
 }
 </script>
 <style scoped>
-.saved{margin-top:18px;overflow-wrap:anywhere}
+.follow{display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),1fr));margin-top:18px}
+.saved{overflow-wrap:anywhere;min-width:0}
+.saved h2{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.saved :deep(button){white-space:normal;text-align:left}
 .profile-grid{display:grid;grid-template-columns:minmax(240px,1fr) 3fr;gap:20px}
 .identity,.grants{padding:30px;border-radius:18px}
 .identity{text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px}
