@@ -2,6 +2,12 @@
 
 DataControl is a self-contained data-asset service portal and DataAgent product. The repository owns the Vue product UI, FastAPI Portal, unified search, relationship analysis and the embedded DataAgent subsystem under `agent/`.
 
+## 2026-12-29 · 组织门户与 Data Agent 验收
+
+[本轮改动、桌面操作与验收边界](docs/v2/review-remediation-20261229.md) · [Agent 任务并发与恢复](docs/v2/agent-admission.md) · [真实模型评测](docs/v2/P1-P2-live-acceptance.md)
+
+启动后先搜 `绿色贷款 余额`，在 `DWS_GREEN_MONTHLY` 查看两级字段血缘。三表草案请先完成季度关联复核，再用 `2026-09-30` 生成两份字段映射。旧样本用 Start 保留审批进度。
+
 ## Native deployment track · 2026-12-25
 
 [字段血缘、业务指标检索与排名、ADS 复用验收](docs/v2/metric-library.md) · [本轮表详情与 F01–F16、R01–R04 复验清单](docs/v2/native-recovery.md) · [Mac 与 Windows 双击启动及样本验收](docs/v2/native-desktop.md) · [原生版全阶段验收清单与操作指引](docs/v2/native-phases-acceptance.md) · [统一开发计划](docs/v2/native-implementation.md) · [Linux 预发布](deploy/linux/portal-staging.md) · [现场签收](docs/v2/native-signoff.md)
