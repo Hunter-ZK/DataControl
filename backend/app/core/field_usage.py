@@ -31,7 +31,7 @@ def _fixture_type(c):
     # Exact, explicitly scoped demo dictionary. Numeric codes are not measures.
     if c.column_name == "loan_term_band":
         return "code"
-    if c.column_name in {"org_id", "currency", "green_class", "loan_term_band", "loan_type", "client_region",
+    if c.column_name in {"org_id", "currency", "green_class", "loan_type", "client_region",
                          "org_region", "old_region", "region", "taxonomy_version", "deposit_type", "size_class",
                          "risk_level", "country", "direction", "bill_type", "bond_type", "horizon_days"}:
         return "dimension"
@@ -113,8 +113,11 @@ def _sample_info(row, names, c):
         if name == "customer_id":
             return dict(aggregation="distinct", collection="取统一客户编号。", validation="缺失编号不参与去重计数。",
                         notes="按组内不同客户编号统计客户数，各组人数不能直接相加。")
-    if name in {"loan_balance", "balance", "balance_cny", "green_balance"} and row.layer_code in {"DWS", "DWD"}:
-        return dict(aggregation="sum", groupBy=names["currency"] if name == "balance" else None,
+    if (name in {"balance", "balance_cny"} or name.endswith("_balance")) and row.layer_code in {"DWS", "DWD"}:
+        if not c.data_type.startswith("DECIMAL"):
+            return {}
+        return dict(collection="取统计日有效记录的期末余额。", validation="核对计量单位、统计日和币种，排除重复记录。",
+                    aggregation="sum", groupBy=names["currency"] if name == "balance" else None,
                     additive="半可加", formula=f"同一统计日、同币种内汇总{c.cn_name}",
                     pseudocode=f"限定统计日，按所选维度对 {name} 求和，禁止跨期累加。")
     return {}
@@ -142,7 +145,7 @@ def field_usage(db, row, cols, demo):
         business = spec.get("businessDate") == key
         position = partition.index(key) + 1 if key in partition else None
         role = spec.get("fieldKinds", {}).get(key)
-        if business or position:
+        if business or position or role == "time":
             role = "technical"
         if not role and key in spec.get("snapshotMeasures", []):
             role = "measure"
@@ -154,7 +157,8 @@ def field_usage(db, row, cols, demo):
         info = spec.get("fieldInfo", {}).get(key, {})
         if demo and spec["state"] in {"demo", "approved"} and not info:
             info = _sample_info(row, by_name, c)
-        result[key] = dict(fieldInfo=info, dimensions=dimensions.get(key, []), fieldKind=role or "unknown", businessRole=spec.get("roles", {}).get(key),
+        result[key] = dict(fieldInfo=info, dimensions=dimensions.get(key, []), fieldKind=role or "unknown",
+                           businessRole=spec.get("roles", {}).get(key),
                            businessKey=key in spec.get("keys", []), isBusinessDate=business,
                            partitionOrder=position, dateFormat=fmt, snapshotMeasure=key in spec.get("snapshotMeasures", []))
     policy = {k: spec.get(k) for k in ("state", "version", "validFrom", "validTo", "partitionState",

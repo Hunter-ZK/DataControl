@@ -48,7 +48,10 @@ def project(db, actor, row, allowed):
         history.sort(key=lambda item: item["changeDate"], reverse=True)
     from backend.app.db.models import Catalog
     category = db.get(Catalog, row.catalog_code)
-    return {"catalogName": category.catalog_name if category else None, "techOwner": row.tech_owner, "bizOwner": row.biz_owner, "updateFreq": row.update_freq,
+    name = category.catalog_name if category else None
+    if demo and name == "地区贷款兼容样例":
+        name = "地区贷款"
+    return {"catalogName": name, "techOwner": row.tech_owner, "bizOwner": row.biz_owner, "updateFreq": row.update_freq,
             "dataUpdatedAt": row.data_updated_at, "scheduleDesc": row.schedule_desc, "scheduleNode": row.schedule_node,
             "bizDefinition": row.biz_definition, "dataSourceDesc": row.data_source_desc, "grain": row.grain,
             "statCaliber": row.stat_caliber, "usageNotes": row.usage_notes,

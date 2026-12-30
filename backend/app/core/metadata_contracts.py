@@ -127,7 +127,13 @@ class DatasetSpec(Spec):
             raise ValueError("统计日期应归为技术字段。")
         if any(self.fieldKinds.get(k, "measure") != "measure" for k in self.snapshotMeasures):
             raise ValueError("已登记的时点度量应归为指标字段。")
+        if set(self.snapshotMeasures) & (set(self.partitionKeys) | {self.businessDate}):
+            raise ValueError("技术分区或统计日期不能同时登记为时点指标。")
         for key, info in self.fieldInfo.items():
+            if info.aggregation and (key in self.partitionKeys or key == self.businessDate):
+                raise ValueError("分区或统计日期不能同时登记为聚合指标。")
+            if info.groupBy and not info.aggregation:
+                raise ValueError("请先指定聚合方式。")
             if bool(info.weight) != (info.aggregation == "weighted") or key in {info.weight, info.groupBy}:
                 raise ValueError("加权指标须指定独立权重字段。")
             if info.aggregation == "sum" and info.additive == "不可加":

@@ -50,6 +50,7 @@ async function directory(page: Page) {
 test('停用标准入口后码表反查到字段详情，返回后保留条件，撤权后不保留旧值',async({page})=>{
   const { seen, withdraw } = await directory(page)
   await page.goto('/scoped/standards')
+  await expect(page).toHaveURL(/\/scoped\/assets$/)
   await expect(page.getByRole('navigation',{name:'主导航'})).not.toContainText('数据标准')
   expect(seen.some(u=>u.pathname.endsWith('/standards'))).toBe(false)
   await page.goto('/scoped/codes')

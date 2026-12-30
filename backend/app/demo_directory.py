@@ -23,6 +23,12 @@ class Field(NamedTuple):
     unit: str | None = None
 
 
+LOAN_MEASURES = (
+    Field("customer_id", "客户统一编号", "同一客户多笔贷款共用同一个编号。"),
+    Field("loan_rate", "贷款年利率", "统计日合同执行年利率，按折人民币余额加权。", "DECIMAL(9,4)", "%"),
+)
+
+
 def amount(name, title, meaning):
     return Field(name, title, meaning + "。金额以人民币元计。", "DECIMAL(24,2)", "元")
 
@@ -314,8 +320,7 @@ def seed_directory(db, password_hash: str) -> dict:
             if layer == "DWS" or variant == "quarterly":
                 grain += " × " + topic.detail
             if key == "demo-loan-clean":
-                extra += (Field("customer_id", "客户统一编号", "同一客户多笔贷款共用同一个编号。"),
-                          Field("loan_rate", "贷款年利率", "统计日合同执行年利率，按折人民币余额加权。", "DECIMAL(9,4)", "%"))
+                extra += LOAN_MEASURES
             if key == "demo-loan":
                 grain += " × 合同期限档次"
                 extra += (Field("loan_term_band", "合同期限档次", "按原始合同期限划分短期、中长期等类别，区别于剩余期限。"),

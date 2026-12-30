@@ -145,7 +145,7 @@ async function updateSuggestions() {
   if (!key) {suggestions.value=[];return}
   try {
     const next = await assetApi.suggest(key, 6)
-    if (request===suggestionEpoch) suggestions.value=next
+    if (request===suggestionEpoch) suggestions.value=next.filter(x=>x.assetType!=='STANDARD')
   } catch {if (request===suggestionEpoch) suggestions.value=[]}
 }
 async function submitSearch() {

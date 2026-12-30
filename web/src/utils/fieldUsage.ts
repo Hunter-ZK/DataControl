@@ -5,7 +5,8 @@ export const kindLabels = {
   dimension:'维度', measure:'指标', code:'码值', technical:'技术', business:'业务', unknown:'待归类',
 }
 export function displayKind(kind?:FieldKind) {
-  if(kind==='time'||kind==='identifier'||kind==='attribute')return 'business'
+  if(kind==='time')return 'technical'
+  if(kind==='identifier'||kind==='attribute')return 'business'
   return kind||'unknown'
 }
 export function fieldKind(c:Pick<ScopedColumn,'fieldKind'|'isBusinessDate'|'partitionOrder'>&{codeTableNo?:string|null}) {

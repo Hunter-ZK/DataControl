@@ -52,6 +52,8 @@ const router = createRouter({
 })
 
 router.beforeEach((to) => {
+  if(to.name==='scoped'&&to.params.section==='standards')return {name:'scoped',params:{section:'assets'}}
+  if(/^\/standards(?:\/|$)/.test(to.path))return '/catalog'
   try {
     const identity=JSON.parse(localStorage.getItem('datacontrol_user')||'{}')
     if ((identity.role==='SCOPED'||identity.scopedPilot) && to.name!=='login' && to.name!=='scoped') return {name:'scoped'}

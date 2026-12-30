@@ -41,8 +41,9 @@ def seed_previous(home):
     from alembic.config import Config
     config = Config()
     config.set_main_option("script_location", "migrations")
-    review = home.name == "review"
-    command.upgrade(config, "20261229_0033" if review else "20261227_0032")
+    business = home.name == "business"
+    review = home.name in {"review", "business"}
+    command.upgrade(config, "20261230_0036" if business else "20261229_0033" if review else "20261227_0032")
     from backend.app.core import agent_policy, metadata_contracts
     from backend.app.core.security import hash_password
     from backend.app.db.session import SessionLocal, engine
@@ -52,6 +53,15 @@ def seed_previous(home):
     encoded = hash_password(password)
     with SessionLocal.begin() as db:
         totals = seed_directory(db, encoded)
+        if business:
+            from backend.app.db.models import Dataset
+            clean = db.get(Dataset, "demo-loan-clean")
+            clean.columns = [c for c in clean.columns if c.column_name not in ("customer_id", "loan_rate")]
+            totals["fields"] -= 2
+            for c in db.get(Dataset, "demo-loan").columns:
+                if c.column_name == "loan_term_band":
+                    c.code_table_no = None
+            db.flush()
         agent_policy.seed_demo(db, list(_tables(db)))
         totals["users"] += int(ensure_policy_checker(db, encoded))
         metadata_contracts.seed_demo(db)
@@ -73,7 +83,8 @@ def seed_previous(home):
         ):
             assert db.execute(sql).rowcount == 1
     demo.save(folder / "sample.json", {"password": password, "initial": totals})
-    demo.save(home / "active.json", {"name": folder.name, "edition": "2026.12.29-review1" if review else "2026.12.27-agent2"})
+    edition = "2026.12.30-business" if business else "2026.12.29-review1" if review else "2026.12.27-agent2"
+    demo.save(home / "active.json", {"name": folder.name, "edition": edition})
 
 
 def fingerprint(path):
@@ -94,7 +105,12 @@ def verify_upgrade(old, new):
         for table in ("ast_column", "rel_column_lineage", "sys_user", "sys_membership",
                       "sys_role_binding", "sys_agent_tool_grant", "sys_agent_classification",
                       "sys_metadata_contract", "sys_scoped_role_permission"):
-            added = int(old.parent.parent.name != "review" and table in ("sys_user", "sys_membership", "sys_role_binding"))
+            if old.parent.parent.name == "business" and table == "ast_column":
+                assert db.execute("SELECT count(*) FROM ast_column WHERE dataset_id='demo-loan-clean' "
+                                  "AND column_name IN ('customer_id','loan_rate')").fetchone() == (2,)
+                assert db.execute("SELECT code_table_no FROM ast_column WHERE column_name='loan_term_band'").fetchone() == ("DC-TERM",)
+                continue
+            added = int(old.parent.parent.name == "previous" and table in ("sys_user", "sys_membership", "sys_role_binding"))
             assert not db.execute(f"SELECT * FROM prior.{table} EXCEPT SELECT * FROM main.{table}").fetchall(), table
             counts = f"SELECT (SELECT count(*) FROM main.{table}) - (SELECT count(*) FROM prior.{table})"
             assert db.execute(counts).fetchone() == (added,), table
@@ -308,8 +324,10 @@ def main():
         previous.mkdir()
         review = Path(folder) / "review"
         review.mkdir()
+        business = Path(folder) / "business"
+        business.mkdir()
         for function, home in ((seed_previous, previous), (check, previous), (seed_previous, review),
-                               (check, review), (check, fresh)):
+                               (check, review), (seed_previous, business), (check, business), (check, fresh)):
             process = ctx.Process(target=function, args=(home,))
             process.start()
             process.join()

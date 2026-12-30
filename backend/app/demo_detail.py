@@ -85,6 +85,33 @@ def _tables(db):
     return tables
 
 
+def upgrade_loan_examples(db):
+    """Only extend verified synthetic tables in a staged copy. Keep grants and custom definitions intact."""
+    from backend.app.core.inventory_history import record
+    from backend.app.db.models import Column
+    from backend.app.demo_directory import LOAN_MEASURES
+
+    tables = _tables(db)
+    clean = tables["demo-loan-clean"]
+    added = 0
+    changed = set()
+    if not any(c.column_name == "loan_rate" for c in clean.columns):
+        for field in LOAN_MEASURES:
+            index = len(clean.columns)
+            clean.columns.append(Column(asset_id=f"{clean.asset_id}-{index}", ordinal_no=index + 1,
+                                        column_name=field.name, cn_name=field.title, data_type=field.dtype,
+                                        unit=field.unit, biz_definition=field.meaning))
+            added += 1
+        changed.add(clean.asset_id)
+    for c in tables["demo-loan"].columns:
+        if c.column_name == "loan_term_band" and not c.code_table_no:
+            c.code_table_no = "DC-TERM"
+            changed.add(c.dataset_id)
+    if changed:
+        record(db, changed, "change")
+    return added
+
+
 def seed_lineage(db):
     """Upgrade a private desktop copy without rewriting change history or existing facts."""
     tables = _tables(db)

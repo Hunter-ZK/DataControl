@@ -24,12 +24,13 @@
           <template v-if="kind==='aggregate'">
             <p>按勾选的维度和码值分组。必需分组（如原币的币种）自动保留。仅展示已登记的聚合口径。</p>
             <p v-if="!stats.length" class="warn">此表尚未登记聚合口径。</p>
-            <p v-for="c in stats" :key="c.assetId">
+            <p v-else-if="stats.length>8">已登记 {{stats.length}} 项聚合，展开字段选择可按名称查找。</p>
+            <p v-for="c in stats.length>8?[]:stats" :key="c.assetId">
               <code>{{c.columnName}}</code> · {{aggregation[c.fieldInfo!.aggregation!]}}
               <span v-if="c.fieldInfo?.weight"> · 权重 {{columns.find(w=>w.assetId===c.fieldInfo?.weight)?.columnName}}</span>
             </p>
           </template>
-          <SqlFieldPicker :key="row.assetId+(kind==='aggregate'?'_stats':'')" v-model="chosen" :columns="kind==='aggregate'?candidates:columns" :disabled="busy"/>
+          <SqlFieldPicker :key="row.assetId+(kind==='aggregate'?'_stats':'')" v-model="chosen" :aggregate="kind==='aggregate'" :columns="kind==='aggregate'?candidates:columns" :disabled="busy"/>
           <p v-if="excluded.length" class="warn">列名暂不支持，已排除 {{excluded.length}} 列 · {{excluded.map(c=>c.columnName).join('、')}}</p>
           <div class="controls">
             <label v-if="filterable.length>40">查找附加筛选字段

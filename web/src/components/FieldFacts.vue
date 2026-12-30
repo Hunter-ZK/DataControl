@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import type { ScopedColumn,ScopedDatasetDetail } from '@/api/client'
 import { fieldKind } from '@/utils/fieldUsage'
 import { makeCsv } from '@/utils/assetExport'
@@ -10,7 +10,10 @@ const term=ref(''),page=ref(1),size=15
 const codes=computed(()=>props.column.codeValues||[])
 const partitions=computed(()=>info.value.partitionValues||[])
 const period=computed(()=>props.column.dateFormat&&props.column.dateFormat!=='manual')
-const values=computed(()=>codes.value.length?codes.value:partitions.value.map(value=>({value,name:''})))
+const showPartitions=ref(false)
+const browsingCodes=computed(()=>codes.value.length>0&&!showPartitions.value)
+const values=computed(()=>browsingCodes.value?codes.value:partitions.value.map(value=>({value,name:''})))
+watch(showPartitions,()=>{page.value=1;term.value=''})
 const matches=computed(()=>{
   const q=term.value.toLowerCase().trim()
   return q?values.value.filter(x=>(x.value+' '+x.name).toLowerCase().includes(q)):values.value
@@ -18,7 +21,7 @@ const matches=computed(()=>{
 watch(term,()=>{page.value=1})
 const exporting=ref(false)
 async function download(){
-  if(exporting.value||props.readOnly||!codes.value.length)return
+  if(exporting.value||props.readOnly||!browsingCodes.value)return
   const rows=matches.value
   exporting.value=true
   try{
@@ -30,7 +33,6 @@ async function download(){
     try{a.click()}finally{setTimeout(()=>URL.revokeObjectURL(a.href),0)}
   }finally{exporting.value=false}
 }
-import {onBeforeUnmount} from 'vue'
 let live=true
 onBeforeUnmount(()=>{live=false})
 const fieldName=(id?:string|null)=>props.row.columns.find(c=>c.assetId===id)?.columnName
@@ -61,20 +63,25 @@ const labels={weighted:'加权平均（仅正权重）',sum:'求和',count:'非�
         <span v-if="info.groupBy"> · 按 {{fieldName(info.groupBy)}} 分组</span></dd></template>
       <template v-if="column.isBusinessDate"><dt>统计日期</dt><dd>数据所属业务日 · {{column.dateFormat||'格式待补充'}}</dd></template>
       <template v-if="column.partitionOrder">
-        <dt>分区 {{column.partitionOrder}}</dt><dd>{{period?column.dateFormat:'非日期分区'}} · {{row.queryProfile?.requiredPartition?'必填':'选填'}}
+        <dt>分区 {{column.partitionOrder}}</dt><dd>{{period?column.dateFormat:column.dateFormat==='manual'?'非日期分区':'格式待确认'}} · {{row.queryProfile?.requiredPartition?'必填':'选填'}}
           <span v-if="period && row.queryProfile?.partitionDayOffset"> · 统计日偏移 {{row.queryProfile.partitionDayOffset}} 天</span></dd>
         <dt>已登记分区</dt><dd>{{partitions.length?partitions.length+(period?' 期':' 个'):'暂无分区清单，数量未知'}}
           <span v-if="row.queryProfile?.inventory?.asOf"> · 截至 {{row.queryProfile.inventory.asOf}}</span></dd>
       </template>
     </dl>
     <slot/>
-    <h3 v-if="column.codeTableNo||kind==='code'">码值 · {{column.codeTableNo||'未绑定码表'}}</h3>
+    <div v-if="codes.length&&partitions.length" class="bar">
+      <el-button :aria-pressed="!showPartitions" @click="showPartitions=false">查看码值</el-button>
+      <el-button :aria-pressed="showPartitions" @click="showPartitions=true">查看分区</el-button>
+    </div>
+    <h3 v-if="!showPartitions && (column.codeTableNo||kind==='code')">码值 · {{column.codeTableNo||'未绑定码表'}}</h3>
     <p v-if="column.codeTableNo && !codes.length">暂无当前可见的码值</p>
+    <h3 v-if="partitions.length&&!browsingCodes">分区清单</h3>
     <section v-if="values.length" class="preview-values">
       <div class="bar">
-        <input v-model="term" type="search" :aria-label="codes.length?'搜索码值或名称':'搜索分区'" :placeholder="codes.length?'搜索码值或名称':'搜索分区'">
+        <input v-model="term" type="search" :aria-label="browsingCodes?'搜索码值或名称':'搜索分区'" :placeholder="browsingCodes?'搜索码值或名称':'搜索分区'">
         <span>{{matches.length}} / {{values.length}}</span>
-        <el-button v-if="codes.length&&!readOnly" link type="primary" :disabled="exporting||!matches.length" @click="download">导出匹配码值</el-button>
+        <el-button v-if="browsingCodes&&!readOnly" link type="primary" :disabled="exporting||!matches.length" @click="download">导出匹配码值</el-button>
       </div>
       <ul><li v-for="v in matches.slice((page-1)*size,page*size)" :key="v.value"><code>{{v.value}}</code>{{v.name}}</li></ul>
       <el-pagination v-if="matches.length>size" v-model:current-page="page" :page-size="size" :total="matches.length" :pager-count="5" small layout="prev, pager, next"/>

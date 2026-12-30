@@ -25,8 +25,9 @@ sys.path.insert(0, str(ROOT))
 HOST = "127.0.0.1"
 PORTS = (5173, 5174)
 ORIGIN = f"http://{HOST}:{PORTS[0]}"
-EDITION = "2026.12.30-business"
-UPGRADES = {"2026.12.24-1": "20261224_0027", "2026.12.24-2": "20261224_0028",
+EDITION = "2026.12.30-catalog"
+UPGRADES = {"2026.12.30-business": "20261230_0036",
+            "2026.12.24-1": "20261224_0027", "2026.12.24-2": "20261224_0028",
             "2026.12.25-3": "20261225_0029", "2026.12.25-4": "20261225_0030",
             "2026.12.27-agent1": "20261227_0031", "2026.12.27-agent2": "20261227_0032",
             "2026.12.29-review1": "20261229_0033"}
@@ -149,11 +150,11 @@ def prepare(home, refresh=False):
                 enrich(db)
                 upgrade_accounts(db, hash_password(sample["password"]))
                 sample["initial"]["users"] += 2
-        elif previous["edition"] not in {"2026.12.25-4", "2026.12.27-agent1", "2026.12.27-agent2", "2026.12.29-review1"}:
+        elif previous["edition"] not in {"2026.12.25-4", "2026.12.27-agent1", "2026.12.27-agent2", "2026.12.29-review1", "2026.12.30-business"}:
             from backend.app.demo_detail import seed_lineage
             with SessionLocal.begin() as db:
                 seed_lineage(db)
-        if previous["edition"] not in {"2026.12.25-4", "2026.12.27-agent1", "2026.12.27-agent2", "2026.12.29-review1"}:
+        if previous["edition"] not in {"2026.12.25-4", "2026.12.27-agent1", "2026.12.27-agent2", "2026.12.29-review1", "2026.12.30-business"}:
             from backend.app.demo_metrics import extend_library, seed_metrics
             with SessionLocal() as db:
                 seed = extend_library if previous["edition"] == "2026.12.25-3" else seed_metrics
@@ -203,7 +204,7 @@ def prepare(home, refresh=False):
         sample = read(folder / "sample.json")
         with SessionLocal.begin() as db:
             ids = list(_tables(db))
-            if not upgrade or previous["edition"] not in {"2026.12.27-agent1", "2026.12.27-agent2", "2026.12.29-review1"}:
+            if not upgrade or previous["edition"] not in {"2026.12.27-agent1", "2026.12.27-agent2", "2026.12.29-review1", "2026.12.30-business"}:
                 if ensure_policy_checker(db, hash_password(sample["password"])):
                     sample["initial"]["users"] += 1
                 if upgrade:
@@ -211,12 +212,15 @@ def prepare(home, refresh=False):
             # No second pass over V1 grants. In particular, never restore revoked rights.
             from backend.app.core import metadata_contracts
             os.environ["DATACONTROL_AGENT_V2"] = "1"
-            if not upgrade or previous["edition"] not in {"2026.12.27-agent2", "2026.12.29-review1"}:
+            if not upgrade or previous["edition"] not in {"2026.12.27-agent2", "2026.12.29-review1", "2026.12.30-business"}:
                 metadata_contracts.seed_demo(db)
             from backend.app.demo_directory import add_demo_maintainer
-            if not upgrade or previous["edition"] != "2026.12.29-review1":
+            if not upgrade or previous["edition"] not in {"2026.12.29-review1", "2026.12.30-business"}:
                 add_demo_maintainer(db, hash_password(sample["password"]))
                 sample["initial"]["users"] += 1
+            if upgrade and previous["edition"] == "2026.12.30-business":
+                from backend.app.demo_detail import upgrade_loan_examples
+                sample["initial"]["fields"] += upgrade_loan_examples(db)
         if not upgrade:
             # Fixture roles use real login, review and publication transactions.
             with SessionLocal() as db:

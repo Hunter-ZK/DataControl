@@ -265,7 +265,7 @@ async function runSearch(reset = false) {
 async function loadSuggestions() {
   const value = q.value.trim(); const seq = ++suggestionSeq
   if (!value) { suggestions.value = []; return }
-  try { const data = await assetApi.suggest(value, 8); if (seq === suggestionSeq) suggestions.value = data } catch { if (seq === suggestionSeq) suggestions.value = [] }
+  try { const data = await assetApi.suggest(value, 8); if (seq === suggestionSeq) suggestions.value = data.filter(x=>x.assetType!=='STANDARD') } catch { if (seq === suggestionSeq) suggestions.value = [] }
 }
 function selectType(value: string) { type.value = type.value === value ? '' : value; runSearch(true) }
 function selectLayer(value: string) { layer.value = layer.value === value ? '' : value; runSearch(true) }

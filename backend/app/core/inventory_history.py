@@ -46,7 +46,7 @@ def _snapshot(row, catalog, declaration):
     partitions = spec.get("partitionKeys", [])
     names, formats = spec.get("fieldKinds", {}), spec.get("dateFormats", {})
     roles = {"dimension": "维度字段", "measure": "指标字段", "time": "时间字段", "attribute": "属性字段",
-             "identifier": "标识字段", "technical": "技术字段"}
+             "identifier": "标识字段", "technical": "技术字段", "code": "码值字段", "business": "业务字段"}
     fields = {}
     for col in row.columns:
         key = col.asset_id

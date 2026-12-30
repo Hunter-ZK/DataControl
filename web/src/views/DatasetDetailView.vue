@@ -45,7 +45,8 @@
             <div class="inventory-grid">
               <div v-for="(value,key) in facts" :key="key"><span>{{key}}</span><b>{{value||'待补充'}}</b></div>
             </div>
-            <p v-if="scoped && missing.length" class="dc-muted">待补登记 · {{ missing.join('、') }}</p>
+            <details v-if="scoped && missing.length" class="pending"><summary>盘点待补充 · {{missing.length}} 项</summary>
+              <p>{{missing.join('、')}}</p></details>
             <slot v-if="tab==='overview'" name="actions"/>
           </div></div>
           <div id="asset-panel-columns" role="tabpanel" aria-labelledby="asset-tab-columns" v-show="tab==='columns'">
@@ -103,7 +104,7 @@
         <span class="dc-eyebrow">{{scoped.tableName}}</span>
         <h2>{{column.columnName}} · {{column.cnName}}</h2>
         <CorrectionForm v-if="!readOnly" :name="scoped.tableName+'.'+column.columnName" :target="{kind:'field',targetId:column.assetId}"/>
-        <div class="usage-labels"><small :data-kind="column.fieldKind">{{kindLabel(column)}}</small>
+        <div class="usage-labels"><small :data-kind="fieldKind(column)">{{kindLabel(column)}}</small>
           <small v-for="tag in usageLabels(column)" :key="String(tag)">{{tag}}</small>
         </div>
         <FieldFacts :key="column.assetId" :row="scoped" :column="column" :validate="validate" :read-only="readOnly">
@@ -164,10 +165,12 @@ const facts=computed(()=>{
   const describe=(c:ScopedColumn)=>c.columnName+(c.dateFormat&&c.dateFormat!=='manual'?' · '+c.dateFormat:'')
   const day=columns.value.find(c=>c.isBusinessDate)
   return {
-    主业务名称:i.business,是否公共表:(i.shared??d.isCommon)==null?'待确认':(i.shared??d.isCommon)?'是':'否',工作空间:d.workspaceCode,表类型:i.objectType,
+    ...(i.business?{主业务名称:i.business}:{}),是否公共表:(i.shared??d.isCommon)==null?'待确认':(i.shared??d.isCommon)?'是':'否',工作空间:d.workspaceCode,表类型:i.objectType,
     数据粒度:d.grain,数据来源:d.dataSourceDesc,更新方式:i.updateMode,字段数量:String(columns.value.length),
-    统计日期:day?describe(day):'未登记',分区字段:parts.map(describe).join('、')||(props.scoped?.queryProfile?.partitionState==='none'?'无分区':'未登记'),
-    盘点状态:i.status,盘点批次:i.batch,基准日期:i.asOf,...(d.usageNotes?{使用说明:d.usageNotes}:{}),
+    ...(day?{统计日期:describe(day)}:{}),
+    ...(parts.length?{分区字段:parts.map(describe).join('、')}:props.scoped?.queryProfile?.partitionState==='none'?{分区字段:'无分区'}:{}),
+    盘点状态:i.status||'未登记',...(i.batch?{盘点批次:i.batch}:{}),...(i.asOf?{基准日期:i.asOf}:{}),
+    ...(d.usageNotes?{使用说明:d.usageNotes}:{}),
   }
 })
 const missing=computed(()=>{
@@ -176,6 +179,7 @@ const missing=computed(()=>{
   const absent=Object.entries({'指导处室':inventory.value.office,'主业务名称':inventory.value.business,
     '数据集定义':row.bizDefinition,'更新频率':data.value?.updateFreq,'盘点批次':inventory.value.batch,
     '基准日期':inventory.value.asOf,'盘点状态':inventory.value.status}).filter(([,v])=>!v).map(([label])=>label)
+  if(inventory.value.shared==null)absent.push('是否公共表')
   const n=row.columns.filter(field=>!field.cnName?.trim()||!field.bizDefinition?.trim()&&!field.description?.trim()).length
   return n?[...absent,n+' 个字段缺中文名或定义']:absent
 })
@@ -344,6 +348,7 @@ button.field-link:hover{text-decoration:underline}
 .detail-head .heading-copy h1{font:700 clamp(18px,2vw,25px)/1.3 ui-monospace,monospace;overflow-wrap:anywhere}
 .head-main .tech-row{font-size:15px}
 .inventory-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:20px 26px;margin:22px 0}
+.pending{font-size:13px;color:var(--dc-text-2);margin-bottom:18px}.pending summary{cursor:pointer}
 .inventory-grid span{display:block;color:var(--dc-text-2);font-size:13px;margin-bottom:5px}
 .inventory-grid b{font-weight:500;line-height:1.6;overflow-wrap:anywhere}
 .usage-labels small[data-kind=technical]{background:#e9edfa;color:#475884}
@@ -460,6 +465,7 @@ button.field-link:hover{text-decoration:underline}
 .detail-head .heading-copy h1{font:700 clamp(18px,2vw,25px)/1.3 ui-monospace,monospace;overflow-wrap:anywhere}
 .head-main .tech-row{font-size:15px}
 .inventory-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:20px 26px;margin:22px 0}
+.pending{font-size:13px;color:var(--dc-text-2);margin-bottom:18px}.pending summary{cursor:pointer}
 .inventory-grid span{display:block;color:var(--dc-text-2);font-size:13px;margin-bottom:5px}
 .inventory-grid b{font-weight:500;line-height:1.6;overflow-wrap:anywhere}
 .usage-labels small[data-kind=technical]{background:#e9edfa;color:#475884}

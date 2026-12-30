@@ -36,7 +36,7 @@ const rules={collection:'采集规则',validation:'校验规则',notes:'业务�
       <label v-for="(label,key) in rules" :key="key">{{label}}<input v-model.trim="info[key]" maxlength="160"></label>
       <label>字段信息状态<select v-model="info.status"><option :value="undefined">未登记</option><option>待补充</option><option>待确认</option><option>已确认</option></select></label>
       <label>可加性<select v-model="info.additive"><option :value="undefined">未登记</option><option>可加</option><option>半可加</option><option>不可加</option></select></label>
-      <label>聚合口径<select v-model="info.aggregation" @change="info.weight=null">
+      <label>聚合口径<select v-model="info.aggregation" @change="info.weight=null;info.groupBy=null">
         <option :value="null">不聚合</option><option value="sum">求和</option><option value="weighted">正权重加权平均</option><option value="distinct">去重计数</option><option value="count">非空计数</option>
       </select></label>
       <label v-if="info.aggregation==='weighted'">权重字段<select v-model="info.weight" required>

@@ -262,7 +262,7 @@ async function loadCommandSuggestions(){
     if(q.length<=128)lookupTimer=setTimeout(()=>void scopedSuggestions(q,epoch),180)
     return
   }
-  try{const rows=await assetApi.suggest(q,7);if(epoch===commandEpoch)commandSuggestions.value=rows}
+  try{const rows=await assetApi.suggest(q,7);if(epoch===commandEpoch)commandSuggestions.value=rows.filter(x=>x.assetType!=='STANDARD')}
   catch{if(epoch===commandEpoch)commandSuggestions.value=[]}
 }
 function chooseCommand(item:SearchSuggestion){

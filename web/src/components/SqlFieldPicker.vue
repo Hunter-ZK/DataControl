@@ -4,11 +4,12 @@ import { computed, ref, watch } from 'vue'
 import { ChevronDown, ListChecks } from 'lucide-vue-next'
 import type { ScopedColumn } from '@/api/client'
 import { kindLabels, fieldGroups } from '@/utils/fieldUsage'
-const props=defineProps<{columns:ScopedColumn[];modelValue:string[];disabled:boolean}>()
+const props=defineProps<{columns:ScopedColumn[];modelValue:string[];disabled:boolean;aggregate?:boolean}>()
 const emit=defineEmits<{'update:modelValue':[ids:string[]]}>()
 const query=ref(''),group=ref(''),onlyChosen=ref(false),page=ref(1),open=ref(false)
 const pageSize=12
 const selected=computed(()=>new Set(props.modelValue))
+const aggregation={sum:'求和',weighted:'加权平均',distinct:'去重计数',count:'非空计数'}
 const groups=computed(()=>fieldGroups(props.columns))
 function pasteColumns(event:ClipboardEvent){
   const text=event.clipboardData?.getData('text/plain')
@@ -86,7 +87,7 @@ function pick(cols:ScopedColumn[],add:boolean,replace=false){
         <label v-for="col in visible" :key="col.assetId">
           <input type="checkbox" :checked="selected.has(col.assetId)" :value="col.assetId" :disabled="disabled"
             @change="pick([col],($event.target as HTMLInputElement).checked)"/>
-          <span><code>{{col.columnName}}</code>{{col.cnName}} · {{kindLabels[fieldKind(col)]}}</span>
+          <span><code>{{col.columnName}}</code>{{col.cnName}} · {{aggregate?(col.fieldInfo?.aggregation?aggregation[col.fieldInfo.aggregation]:'分组'):kindLabels[fieldKind(col)]}}</span>
         </label>
         <p v-if="!visible.length">没有匹配字段，已选字段保持不变。</p>
       </div>

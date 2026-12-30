@@ -331,7 +331,9 @@ async function loadCatalogs(){
     const data=await scopedAssetApi.catalogs()
     if(id!==catalogVersion)return
     catalogs.value=Array.isArray(data.data)?data.data:[]
-    layers.value=Array.isArray(data.layers)?data.layers:[]
+    const order=['ODS','DIM','DWD','DWS','ADS','OLVER']
+    const rank=(l:Layer)=>order.indexOf(l.code)<0?order.length:order.indexOf(l.code)
+    layers.value=Array.isArray(data.layers)?[...data.layers].sort((a,b)=>rank(a)-rank(b)):[]
   }catch(cause){
     if(id!==catalogVersion)return
     if(isAxiosError(cause) && cause.response?.status===404)return
