@@ -18,6 +18,7 @@ class AssetService:
             "catalogCode": row.catalog_code,
             "status": row.status,
             "isCommon": row.is_common,
+            "grain": row.grain, "bizDefinition": row.biz_definition,
             "techOwner": row.tech_owner,
             "updateFreq": row.update_freq,
             "dataUpdatedAt": row.data_updated_at.isoformat() if row.data_updated_at else None,

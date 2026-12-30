@@ -7,16 +7,14 @@
         <AssetIcon type="TABLE" :size="22"/>
         <div class="heading-copy">
           <div class="head-tags">
-            <h1>{{data.bizName || data.tableName}}</h1>
-            <span v-if="data.layerCode" class="dc-chip">{{data.layerCode}}</span>
+            <h1>{{data.tableName}}</h1>
+            <span v-if="data.layerCode" class="dc-chip" :data-layer="data.layerCode">{{data.layerCode}}</span>
             <span v-if="data.status" class="status" :class="{online:data.status==='ONLINE'}">
               <CircleCheck v-if="data.status==='ONLINE'" :size="13"/><Clock3 v-else :size="13"/>{{data.status==='ONLINE'?'在用':data.status}}
             </span>
           </div>
           <div class="tech-row">
-            <code class="dc-tech">{{data.tableName}}</code>
-            <span v-if="data.catalogCode">{{data.catalogCode}}</span>
-            <span>{{data.assetId}}</span>
+            <span>{{data.bizName}}</span>
             <CorrectionForm v-if="scoped && !readOnly" :name="scoped.tableName" :target="{kind:'table',targetId:scoped.assetId}"/>
           </div>
         </div>
@@ -25,10 +23,13 @@
     </section>
 
     <section v-if="data" class="meta-strip dc-card">
-      <div><span>技术负责人</span><b>{{data.techOwner||'—'}}</b></div><div><span>业务负责人</span><b>{{data.bizOwner||'—'}}</b></div><div><span>更新频率</span><b>{{data.updateFreq||'—'}}</b></div><div><span>最近更新</span><b>{{formatTime(data.dataUpdatedAt)}}</b></div><div><span>工作空间</span><b>{{data.workspaceCode||'—'}}</b></div>
+      <div><span>主业务分类</span><b>{{data.catalogName||data.catalogCode||'待补充'}}</b></div>
+      <div><span>指导处室</span><b>{{inventory.office||'待补充'}}</b></div>
+      <div><span>更新频率</span><b>{{data.updateFreq||'待补充'}}</b></div>
+      <div><span>最后更新时间</span><b>{{formatTime(data.dataUpdatedAt)}}</b></div>
+      <div><span>维护责任人</span><b>{{data.techOwner||'待补充'}}</b></div>
     </section>
-
-    <div v-if="data" class="detail-layout" :class="{wide:scoped && (tab==='relations' || tab==='sql' || (tab==='columns' && wideFields))}">
+    <div v-if="data" class="detail-layout wide">
       <section class="dc-card detail-main">
         <nav class="dataset-tabs" aria-label="数据集详情页签" role="tablist">
           <button v-for="([id,title],index) in panes" :key="id" :id="'asset-tab-'+id" role="tab" type="button"
@@ -38,40 +39,50 @@
           </button>
         </nav>
           <div id="asset-panel-overview" role="tabpanel" aria-labelledby="asset-tab-overview" v-show="tab==='overview'"><div class="section-block">
+            <h2>数据集定义</h2>
+            <p>{{data.bizDefinition||'待补充'}}</p>
+            <div v-if="data.statCaliber" class="caliber"><b>统计口径</b><p>{{data.statCaliber}}</p></div>
+            <div class="inventory-grid">
+              <div v-for="(value,key) in facts" :key="key"><span>{{key}}</span><b>{{value||'待补充'}}</b></div>
+            </div>
             <p v-if="scoped && missing.length" class="dc-muted">待补登记 · {{ missing.join('、') }}</p>
-            <span class="dc-eyebrow">OVERVIEW</span><h2>资产定义</h2><p>{{data.bizDefinition||'暂无业务定义。'}}</p><div class="caliber"><b>统计口径</b><p>{{data.statCaliber||'暂无统计口径。'}}</p></div><div class="kv-grid"><div><span>数据粒度</span><b>{{data.grain||'—'}}</b></div><div><span>数据来源</span><b>{{data.dataSourceDesc||'—'}}</b></div><div><span>使用说明</span><b>{{data.usageNotes||'—'}}</b></div><div><span>所属目录</span><b>{{data.catalogCode||'—'}}</b></div></div></div></div>
+            <slot v-if="tab==='overview'" name="actions"/>
+          </div></div>
           <div id="asset-panel-columns" role="tabpanel" aria-labelledby="asset-tab-columns" v-show="tab==='columns'">
             <div v-if="scoped" class="field-uses" role="group" aria-label="按业务用途筛选">
               <button :aria-pressed="!usage" @click="usage=''">全部用途</button>
               <button v-for="g in groups" :key="g.key" :aria-pressed="usage===g.key" @click="usage=usage===g.key?'':g.key">{{g.label}} {{g.count}}</button>
-              <button v-if="columns.some(c=>c.isBusinessDate||c.partitionOrder)" :aria-pressed="usage==='period'" @click="usage=usage==='period'?'':'period'">统计日期与分区</button>
             </div>
             <p v-if="scoped" class="usage-tip">{{usageHint}}</p>
             <div class="table-actions">
-              <el-input v-model="columnKeyword" clearable placeholder="搜索字段名、中文名或标准号" aria-label="搜索字段" :prefix-icon="Search"/>
+              <el-input v-model="columnKeyword" clearable placeholder="搜索字段名、中文名或定义" aria-label="搜索字段" :prefix-icon="Search"/>
               <select v-if="scoped" v-model="columnType" aria-label="字段类型">
                 <option value="">全部类型</option>
                 <option v-for="type in columnTypes" :key="type" :value="type">{{type}}</option>
               </select>
-              <button v-if="scoped && primaryCount" class="primary-filter" :aria-pressed="primaryOnly" @click="primaryOnly=!primaryOnly">
-                <KeyRound :size="14" class="pk"/>主键成员 {{primaryCount}}
-              </button>
               <b aria-live="polite">{{hasFieldFilter ? filteredColumns.length+' / ' : ''}}{{columns.length}} 个字段</b>
               <button v-if="scoped && hasFieldFilter" class="clear-fields" @click="clearFieldFilters">清除筛选</button>
-            <button v-if="scoped" class="wide-fields" :aria-pressed="wideFields" @click="wideFields=!wideFields">
-              <component :is="wideFields?Minimize2:Maximize2" :size="14"/>{{wideFields?'还原布局':'展开字段区'}}
-            </button></div><div class="dc-table-wrap"><table class="dc-table"><thead><tr><th>序号</th><th>字段名</th><th>中文名</th><th>类型</th><th>业务定义</th><th>标准/码表</th><th v-if="scoped">字段血缘</th></tr></thead><tbody><tr v-for="c in filteredColumns" :key="c.assetId" :class="{marked:scoped && (c.assetId===focusField || c.assetId===column?.assetId)}"><td>{{c.ordinalNo}}</td><td><button v-if="scoped" class="field-link field-with-icon" @click="showColumn(c)"><KeyRound v-if="c.isPrimaryKey" class="pk" aria-label="主键成员" :size="15"/><AssetIcon v-else type="COLUMN" :size="16" mode="inline"/><code class="dc-tech">{{c.columnName}}</code></button><RouterLink v-else class="field-link field-with-icon" :to="`/fields/${c.assetId}`"><AssetIcon type="COLUMN" :size="16" mode="inline"/><code class="dc-tech">{{c.columnName}}</code></RouterLink></td><td><button v-if="scoped" class="field-link" @click="showColumn(c)">{{c.cnName||'—'}}</button><RouterLink v-else class="field-link" :to="`/fields/${c.assetId}`">{{c.cnName||'—'}}</RouterLink><div v-if="scoped" class="usage-labels">
-              <small :data-kind="c.fieldKind">{{kindLabel(c)}}</small><small v-for="tag in usageLabels(c)" :key="String(tag)">{{tag}}</small>
-            </div></td><td><span class="data-type"><Code2 :size="13"/>{{c.dataType}}</span></td><td>{{c.bizDefinition||'—'}}</td><td><div class="reference-actions">
-  <button v-if="c.standardNo" class="reference-preview" :title="'速览数据标准 '+c.standardNo" @click="openPreview('STANDARD',c.standardNo)"><AssetIcon type="STANDARD" :size="14" mode="inline"/>{{c.standardNo}}<PanelRightOpen :size="13"/></button>
-  <button v-if="c.codeTableNo" class="reference-preview" :title="'速览码表 '+c.codeTableNo" @click="openPreview('CODE_TABLE',c.codeTableNo)"><AssetIcon type="CODE_TABLE" :size="14" mode="inline"/>{{c.codeTableNo}}<PanelRightOpen :size="13"/></button>
-  <span v-if="!c.standardNo && !c.codeTableNo">—</span>
-</div></td>
-            <td v-if="scoped"><button class="mapping-link" :aria-label="'追踪血缘 '+c.columnName" @click="traceField(c.assetId)">
-              <GitFork :size="15"/>{{linkCounts.get(c.assetId) ? linkCounts.get(c.assetId)+(scoped.fieldLinksTruncated?'+':'')+' 条' : '追踪'}}
-            </button></td></tr>
-            <tr v-if="!filteredColumns.length"><td :colspan="scoped?7:6" class="dc-empty">{{columns.length?'没有匹配字段，请调整关键词。':'当前授权范围内暂无字段。'}}</td></tr>
-          </tbody></table></div></div>
+            </div>
+            <div class="dc-table-wrap">
+              <table class="dc-table">
+                <thead><tr><th>序号</th><th>字段名</th><th>中文名</th><th>类型</th><th v-if="scoped">分类</th><th>字段定义</th></tr></thead>
+                <tbody>
+                  <tr v-for="c in filteredColumns" :key="c.assetId" :class="{marked:scoped && (c.assetId===focusField || c.assetId===column?.assetId)}">
+                    <td>{{c.ordinalNo}}</td>
+                    <td><button v-if="scoped" class="field-link" @click="showColumn(c)"><code class="dc-tech">{{c.columnName}}</code></button>
+                      <RouterLink v-else class="field-link" :to="'/fields/'+c.assetId">{{c.columnName}}</RouterLink></td>
+                    <td><button v-if="scoped" class="field-link" @click="showColumn(c)">{{c.cnName||'—'}}</button>
+                      <RouterLink v-else class="field-link" :to="'/fields/'+c.assetId">{{c.cnName||'—'}}</RouterLink></td>
+                    <td><span class="data-type">{{c.dataType}}</span></td>
+                    <td v-if="scoped"><div class="usage-labels"><small :data-kind="fieldKind(c)">{{kindLabel(c)}}</small>
+                      <small v-for="tag in usageLabels(c)" :key="String(tag)">{{tag}}</small></div></td>
+                    <td>{{c.bizDefinition||c.description||'—'}}</td>
+                  </tr>
+                  <tr v-if="!filteredColumns.length"><td :colspan="scoped?6:5" class="dc-empty">{{columns.length?'没有匹配字段，请调整关键词。':'当前授权范围内暂无字段。'}}</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
           <div id="asset-panel-relations" role="tabpanel" aria-labelledby="asset-tab-relations" v-show="tab==='relations'"><slot v-if="scoped" name="relations" :open-field="openField" :focus-field="focusField" :set-focus="setFocus"/><DatasetRelationPanel v-else :dataset-id="data.assetId" /></div>
           <div id="asset-panel-sql" role="tabpanel" aria-labelledby="asset-tab-sql" v-show="tab==='sql'">
           <ScopedSqlTemplates v-if="scoped" :period="period" :row="scoped" :read-only="readOnly" :validate="validate">
@@ -83,38 +94,23 @@
           <div v-else-if="sqlRows.length" class="sql-list"><article v-for="x in sqlRows" :key="x.sqlCode"><div><span class="dc-chip">{{x.dialect}}</span><h3>{{x.title}}</h3><p>{{x.question}}</p></div><pre>{{x.sqlText}}</pre></article></div><div v-else class="dc-empty">暂无常用 SQL。</div></div>
           <div id="asset-panel-changes" role="tabpanel" aria-labelledby="asset-tab-changes" v-show="tab==='changes'"><p v-if="scoped?.changesTruncated" class="dc-muted">当前列出最近 50 条变更。</p><div class="timeline" v-if="changes.length"><article v-for="x in changes" :key="x.id"><span>{{formatTime(x.changeDate)}}</span><div><b>{{x.changeType}}</b><p>{{x.content}}</p><small>{{x.changedBy||'系统'}}</small></div></article></div><div v-else class="dc-empty">暂无变更记录。</div></div>
           <div id="asset-panel-schedule" role="tabpanel" aria-labelledby="asset-tab-schedule" v-show="tab==='schedule'"><div class="schedule-grid"><div><span>更新频率</span><b>{{data.updateFreq||'—'}}</b></div><div><span>调度计划</span><b>{{data.scheduleDesc||'—'}}</b></div><div><span>调度节点</span><code class="dc-tech">{{data.scheduleNode||'—'}}</code></div><div><span>最近数据更新时间</span><b>{{formatTime(data.dataUpdatedAt)}}</b></div></div></div>
-        <slot name="rules"/>
       </section>
-
-      <aside class="detail-side">
-        <slot name="actions"/>
-        <section class="dc-card side-card"><span class="dc-eyebrow">ASSET PROFILE</span><h3>资产标识</h3><dl><div><dt>Asset ID</dt><dd>{{data.assetId}}</dd></div><div><dt>物理表名</dt><dd class="dc-tech">{{data.tableName}}</dd></div><div><dt>生命周期</dt><dd>{{data.status}}</dd></div></dl></section>
-        <section class="dc-card side-card"><span class="dc-eyebrow">TAGS</span><h3>资产标签</h3><div class="tag-wrap"><span v-for="x in tags" :key="x.code" class="dc-chip">{{x.name}}</span><span v-if="!tags.length" class="dc-muted">暂无标签</span></div></section>
-        <section class="dc-card side-card lineage-entry"><span class="dc-eyebrow">RELATIONS</span><h3>关联与血缘</h3><p>查看这张表的上下游关系与字段级来源。</p><button @click="tab='relations'"><GitFork :size="14"/>查看关系与血缘</button></section>
-      </aside>
     </div>
     <ScopedTableAssistant v-if="scoped && consulting && access.available && !readOnly" :row="scoped" :field="askField" :period="period"
       @navigate="(page,context)=>emit('navigate',page,context)" @close="consulting=false" @run="(id,day)=>emit('run',id,day)" @unavailable="consulting=false;validate?.()"/>
-    <el-drawer v-if="scoped" v-model="columnOpen" @close="columnOpen=false" :size="'min(550px,96vw)'" append-to-body title="字段详情">
+    <el-drawer v-if="scoped" v-model="columnOpen" @close="columnOpen=false" :size="'min(620px,96vw)'" append-to-body title="字段详情">
       <section v-if="column && columnOpen" class="field-profile">
         <span class="dc-eyebrow">{{scoped.tableName}}</span>
-        <h2>{{column.cnName||column.columnName}}</h2>
-        <CorrectionForm v-if="!readOnly" :name="scoped.tableName+'.'+column.columnName" :target="{kind:'field',targetId:column.assetId}"/><code>{{column.columnName}}</code>
+        <h2>{{column.columnName}} · {{column.cnName}}</h2>
+        <CorrectionForm v-if="!readOnly" :name="scoped.tableName+'.'+column.columnName" :target="{kind:'field',targetId:column.assetId}"/>
         <div class="usage-labels"><small :data-kind="column.fieldKind">{{kindLabel(column)}}</small>
-          <small v-if="column.isPrimaryKey">主键成员</small>
           <small v-for="tag in usageLabels(column)" :key="String(tag)">{{tag}}</small>
         </div>
-        <p>{{kindHints[column.fieldKind||'unknown']}}</p>
-        <p v-if="column.businessRole">业务角色 · {{column.businessRole}}</p>
-        <p v-if="column.isBusinessDate">统计日期指这行数据所属的业务日期，例如月末余额所属的月末日。</p>
-        <p v-if="column.partitionOrder">分区字段用于定位存储范围。{{scoped.queryProfile?.requiredPartition?'查询时必须指定。':''}}{{scoped.queryProfile?.partitionDayOffset?'相对统计日偏移 '+scoped.queryProfile.partitionDayOffset+' 天。':''}}</p>
-        <p>{{column.bizDefinition||column.description||'暂无业务定义。'}}</p>
+        <FieldFacts :key="column.assetId" :row="scoped" :column="column" :validate="validate" :read-only="readOnly">
+          <slot name="fieldMetrics" :field="column"/>
+        </FieldFacts>
         <AssetOperationBar kind="COLUMN" :key="column.assetId" :asset="column" scoped :validate="validate" :read-only="readOnly" @operation="operation"/>
-        <div class="kv-grid">
-          <div><span>数据类型</span><b>{{column.dataType}}</b></div><div><span>计量单位</span><b>{{column.unit||'未登记'}}</b></div>
-          <div><span>数据标准</span><el-button v-if="column.standardNo" link type="primary" @click="openPreview('STANDARD',column.standardNo)">{{column.standardNo}} ↗</el-button><b v-else>未绑定</b></div>
-          <div><span>码表</span><el-button v-if="column.codeTableNo" link type="primary" @click="openPreview('CODE_TABLE',column.codeTableNo)">{{column.codeTableNo}} ↗</el-button><b v-else>未绑定</b></div>
-        </div>
+        <button class="mapping-link" :aria-label="'追踪血缘 '+column.columnName" @click="operation('lineage')">追踪字段血缘</button>
         <h3>直接字段血缘</h3>
         <p v-for="(f,index) in columnEdges" :key="index"><code>{{f.source.table}}.{{f.source.column}} → {{f.target.table}}.{{f.target.column}}</code> · {{f.evidence==='CONFIRMED'?'已确认':'待核验'}}</p>
         <p v-if="scoped.fieldLinksTruncated">本表仅载入前 200 条直接字段映射，未列出的关联仍可能存在。</p>
@@ -125,46 +121,6 @@
       <p>核对小写英文、数字与下划线组合，以及重名和中文名缺失。仅检查当前字段，不修改字典。</p>
       <p v-for="c in columns" :key="c.assetId"><code>{{c.columnName}}</code>　{{namingResult(c)}}</p>
     </el-dialog>
-    <el-drawer v-model="previewOpen" :size="previewDrawerWidth" direction="rtl" :with-header="false" append-to-body>
-      <div class="reference-drawer">
-        <header class="drawer-header">
-          <AssetIcon :type="previewKind" :size="20"/>
-          <div><span class="dc-eyebrow">CONTEXT PREVIEW</span><h2>{{previewKind==='CODE_TABLE'?'码表速览':'数据标准速览'}}</h2></div>
-          <button class="drawer-close" title="关闭速览" aria-label="关闭速览" @click="previewOpen=false"><X :size="18"/></button>
-        </header>
-        <div v-if="previewLoading" class="dc-empty">正在获取关联资产…</div>
-        <div v-else-if="previewError" class="preview-error"><TriangleAlert :size="18"/>{{previewError}}</div>
-        <template v-else-if="previewData">
-          <h3 class="preview-name">{{previewData.name || previewData.standardName || previewData.codeTableName || previewCode}}</h3>
-          <code class="dc-tech">{{previewCode}}</code>
-          <p v-if="scoped" class="preview-definition">以下关联仅限本表已授权字段。字段说明见下方绑定清单。</p>
-          <p v-else class="preview-definition">{{previewData.definition || previewData.description || '暂无已登记的业务定义。'}}</p>
-          <div class="preview-info"><span>资产编号</span><b>{{previewData.assetId || '—'}}</b></div>
-          <div class="preview-info"><span>状态</span><b>{{previewData.status || '未登记'}}</b></div>
-          <div v-if="previewKind==='STANDARD' && previewData.codeTableNo" class="preview-info">
-            <span>关联码表</span>
-            <button @click="openPreview('CODE_TABLE',previewData.codeTableNo)">{{previewData.codeTableNo}} <PanelRightOpen :size="13"/></button>
-          </div>
-          <section v-if="previewKind==='CODE_TABLE'" class="preview-values">
-            <h4><ListTree :size="16"/>码值列表 <small>{{previewValues.length}} 项</small></h4>
-            <el-input v-if="previewValues.length" v-model="valueFilter" clearable placeholder="搜索码值或名称" aria-label="搜索码值或名称" @input="valueLimit=40"/>
-            <div v-if="matchingValues.length" class="dc-table-wrap"><table class="dc-table"><thead><tr><th>代码</th><th>名称</th></tr></thead><tbody>
-              <tr v-for="row in matchingValues.slice(0,valueLimit)" :key="String(row.value)"><td><code class="dc-tech">{{row.value}}</code></td><td>{{row.name || '—'}}</td></tr>
-            </tbody></table></div>
-            <el-button v-if="matchingValues.length>valueLimit" link type="primary" @click="valueLimit+=40">加载更多（剩余 {{matchingValues.length-valueLimit}} 项）</el-button>
-            <p v-if="!previewValues.length" class="preview-hint">{{scoped?'本表已绑定编号，当前授权范围内暂无可展示的码值。':'暂无可展示码值。'}}</p>
-            <p v-else-if="!matchingValues.length" class="preview-hint">没有匹配的码值，请调整关键词。</p>
-            <el-button v-if="scoped && !readOnly && matchingValues.length" size="small" :loading="exporting" @click="exportValues">导出匹配码值 CSV（{{ matchingValues.length }}）</el-button>
-          </section>
-          <section v-if="scoped" class="preview-values"><h4>本表绑定字段</h4>
-            <p v-for="c in previewData.columns" :key="c.assetId"><el-button link type="primary" @click="previewOpen=false;showColumn(c)">{{c.columnName}} · {{c.cnName || '未登记中文名'}}</el-button>
-              <span class="binding-note">{{c.bizDefinition || c.description || '暂无字段说明'}}</span>
-            </p>
-          </section>
-          <RouterLink v-else class="preview-full-link" :to="previewKind==='CODE_TABLE' ? `/code-tables/${previewCode}` : `/standards/${previewCode}`" @click="previewOpen=false">打开完整资产详情 <ArrowUpRight :size="15"/></RouterLink>
-        </template>
-      </div>
-    </el-drawer>
     <div v-if="!data" class="dc-empty">正在加载数据集详情…</div>
   </div></div>
 </template>
@@ -173,18 +129,17 @@
 import CorrectionForm from '@/components/CorrectionForm.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, ArrowUpRight, CircleCheck, Clock3, Code2, KeyRound, GitFork, Maximize2, Minimize2, ListTree, PanelRightOpen, Search, TriangleAlert, X } from 'lucide-vue-next'
+import { ArrowLeft, CircleCheck, Clock3, Search } from 'lucide-vue-next'
 import AssetIcon from '@/components/AssetIcon.vue'
 import AssetOperationBar from '@/components/AssetOperationBar.vue'
-import api from '@/api/client'
+import FieldFacts from '@/components/FieldFacts.vue'
 import DatasetRelationPanel from '@/components/DatasetRelationPanel.vue'
-import { makeCsv } from '@/utils/assetExport'
 import { activityApi, assetApi } from '@/api/client'
 import { useCapabilities } from '@/api/portalCapabilities'
 import ScopedTableAssistant from '@/components/ScopedTableAssistant.vue'
 import type { NavigationRequest } from '@/api/portalNavigation'
 import AssetContracts from '@/components/AssetContracts.vue'
-import { kindHints, kindLabels, fieldGroups, usageLabels } from '@/utils/fieldUsage'
+import { fieldKind, kindHints, kindLabels, fieldGroups, usageLabels } from '@/utils/fieldUsage'
 import ScopedSqlTemplates from '@/components/ScopedSqlTemplates.vue'
 import type { ScopedDatasetDetail,ScopedColumn } from '@/api/client'
 const {access,refresh}=useCapabilities()
@@ -202,30 +157,32 @@ function moveTab(event:KeyboardEvent,index:number){
 }
 const consulting=ref(false),askField=ref<ScopedColumn>()
 const props=defineProps<{period?:string;scoped?:ScopedDatasetDetail;readOnly?:boolean;validate?:()=>Promise<boolean>;initialField?:string;initialTab?:string;backLabel?:string}>()
+const inventory=computed(()=>props.scoped?.queryProfile?.inventory||{})
+const facts=computed(()=>{
+  const d=data.value||{},i=inventory.value
+  const parts=columns.value.filter(c=>c.partitionOrder).sort((a,b)=>a.partitionOrder-b.partitionOrder)
+  const describe=(c:ScopedColumn)=>c.columnName+(c.dateFormat&&c.dateFormat!=='manual'?' · '+c.dateFormat:'')
+  const day=columns.value.find(c=>c.isBusinessDate)
+  return {
+    主业务名称:i.business,是否公共表:(i.shared??d.isCommon)==null?'待确认':(i.shared??d.isCommon)?'是':'否',工作空间:d.workspaceCode,表类型:i.objectType,
+    数据粒度:d.grain,数据来源:d.dataSourceDesc,更新方式:i.updateMode,字段数量:String(columns.value.length),
+    统计日期:day?describe(day):'未登记',分区字段:parts.map(describe).join('、')||(props.scoped?.queryProfile?.partitionState==='none'?'无分区':'未登记'),
+    盘点状态:i.status,盘点批次:i.batch,基准日期:i.asOf,...(d.usageNotes?{使用说明:d.usageNotes}:{}),
+  }
+})
 const missing=computed(()=>{
   const row=props.scoped
   if(!row)return []
-  const absent=Object.entries({'业务定义':row.bizDefinition,'统计口径':row.statCaliber,'粒度':row.grain,
-    '数据来源':row.dataSourceDesc,'调度说明':row.scheduleDesc}).filter(([,value])=>!value?.trim()).map(([label])=>label)
-  const n=row.columns.filter(field=>!field.bizDefinition?.trim()&&!field.description?.trim()).length
-  return n?[...absent,n+' 个字段缺少业务定义']:absent
+  const absent=Object.entries({'指导处室':inventory.value.office,'主业务名称':inventory.value.business,
+    '数据集定义':row.bizDefinition,'更新频率':data.value?.updateFreq,'盘点批次':inventory.value.batch,
+    '基准日期':inventory.value.asOf,'盘点状态':inventory.value.status}).filter(([,v])=>!v).map(([label])=>label)
+  const n=row.columns.filter(field=>!field.cnName?.trim()||!field.bizDefinition?.trim()&&!field.description?.trim()).length
+  return n?[...absent,n+' 个字段缺中文名或定义']:absent
 })
 const emit=defineEmits<{navigate:[page:'agent'|'work',context:NavigationRequest];expandLineage:[];back:[];run:[id:string,period:string];find:[term:string];state:[tab:string,fieldId?:string]}>()
 const column=ref<ScopedColumn>(),columnOpen=ref(false),naming=ref(false)
 const columnEdges=computed(()=>(props.scoped?.fieldLinks||[]).filter(e=>e.source.id===column.value?.assetId||e.target.id===column.value?.assetId))
 const focusField=ref<string>()
-const linkCounts=computed(()=>{
-  const counts=new Map<string,number>()
-  for(const link of props.scoped?.fieldLinks || []){
-    for(const id of new Set([link.source.id,link.target.id]))counts.set(id,(counts.get(id)||0)+1)
-  }
-  return counts
-})
-function traceField(id:string){
-  setFocus(id)
-  tab.value='relations'
-  void nextTick(()=>document.getElementById('asset-tab-relations')?.focus())
-}
 function setFocus(id?:string){
   focusField.value=id && props.scoped?.columns.some(c=>c.assetId===id) ? id : undefined
 }
@@ -260,76 +217,16 @@ function namingResult(c:ScopedColumn){
   if(columns.value.filter(x=>x.columnName.toLowerCase()===c.columnName.toLowerCase()).length>1)labels.push('大小写归一后重名')
   return labels.join(' · ')||'通过'
 }
-const route=useRoute(); const router=useRouter(); const data=ref<any|null>(null); const columns=ref<any[]>([]); const tags=ref<any[]>([]); const sqlRows=ref<any[]>([]); const changes=ref<any[]>([]); const tab=ref<string>(validTab(props.scoped?props.initialTab:route.query.tab)); const columnKeyword=ref('')
-const wideFields=ref(false)
+const route=useRoute(); const router=useRouter(); const data=ref<any|null>(null); const columns=ref<any[]>([]); const sqlRows=ref<any[]>([]); const changes=ref<any[]>([]); const tab=ref<string>(validTab(props.scoped?props.initialTab:route.query.tab)); const columnKeyword=ref('')
 const columnsLoaded=ref(false)
 const exportColumns=ref<any[]>([])
 const exportError=ref('')
 const columnsComplete=computed(()=>columnsLoaded.value && !exportError.value && exportColumns.value.length>0)
-const previewOpen=ref(false)
-const previewLoading=ref(false)
-const previewError=ref('')
-const previewKind=ref<'STANDARD'|'CODE_TABLE'>('CODE_TABLE')
-const previewCode=ref('')
-const previewData=ref<Record<string,any>|null>(null)
-const previewDrawerWidth='min(440px, 94vw)'
-const previewValues=computed<Array<{value:string;name?:string}>>(()=>Array.isArray(previewData.value?.values)?previewData.value.values:[])
-const valueFilter=ref(''),valueLimit=ref(40),exporting=ref(false)
-const matchingValues=computed(()=>{
-  const term=valueFilter.value.trim().toLowerCase()
-  return term ? previewValues.value.filter(v=>(v.value+' '+(v.name||'')).toLowerCase().includes(term)) : previewValues.value
-})
-let previewEpoch=0
-async function exportValues(){
-  if(exporting.value || props.readOnly || !props.scoped || !matchingValues.value.length)return
-  const epoch=previewEpoch,rows=matchingValues.value
-  exporting.value=true
-  try{
-    if(!await props.validate?.() || props.readOnly || !previewOpen.value || epoch!==previewEpoch || matchingValues.value!==rows)return
-    const csv=makeCsv([['码表编号','码值','名称'],...rows.map(row=>[previewCode.value,row.value,row.name])])
-    const link=document.createElement('a')
-    link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}))
-    link.download='datacontrol_codes.csv'
-    try {link.click()} finally {setTimeout(()=>URL.revokeObjectURL(link.href),0)}
-  }finally{exporting.value=false}
-}
-async function openPreview(kind:'STANDARD'|'CODE_TABLE',code:string){
-  valueFilter.value=''
-  valueLimit.value=40
-  previewKind.value=kind
-  previewCode.value=code
-  previewOpen.value=true
-  previewLoading.value=true
-  previewError.value=''
-  previewData.value=null
-  const epoch=++previewEpoch
-  try {
-    if(props.scoped){
-      const matches=props.scoped.columns.filter(c=>(kind==='CODE_TABLE'?c.codeTableNo:c.standardNo)===code)
-      if(!matches.length)throw Error('未绑定')
-      const codes=new Set(matches.map(c=>c.codeTableNo).filter(Boolean))
-      previewData.value={name:code,assetId:code,status:'本表已绑定',columns:matches,
-        codeTableNo:codes.size===1?[...codes][0]:undefined,
-        values:matches.find(c=>c.codeValues?.length)?.codeValues||[]}
-      return
-    }
-    const result=kind==='CODE_TABLE'
-      ? await api.get<Record<string,any>>(`/code-tables/${encodeURIComponent(code)}`)
-      : (await assetApi.reference('/data-standards',code) as any[]).find(row=>row.standardNo===code)
-    if(epoch!==previewEpoch)return
-    if(!result) throw new Error('未找到相应数据标准')
-    previewData.value=result
-  }catch{
-    if(epoch===previewEpoch)previewError.value='无法加载关联资产。可以打开完整详情页重试。'
-  }finally{
-    if(epoch===previewEpoch)previewLoading.value=false
-  }
-}
 // These filters apply to the authorized field list only. They never change
 // the column inventory used for export, validation or lineage.
 const usage=ref('')
 const groups=computed(()=>fieldGroups(columns.value))
-const kindLabel=(c:ScopedColumn)=>kindLabels[c.fieldKind||'unknown']
+const kindLabel=(c:ScopedColumn)=>kindLabels[fieldKind(c)]
 const usageHint=computed(()=>{
   const state=props.scoped?.queryProfile?.state
   if(state==='stale'||state==='withdrawn')return '字段定义已变更或撤回，请重新核准。'
@@ -338,21 +235,18 @@ const usageHint=computed(()=>{
   return (state==='demo'?'合成字典 · ':state==='approved'?'已核准 v'+props.scoped?.queryProfile?.version+' · ':'')+
     '统计日期表示数据归属的业务日期，分区限定读取范围。两者可以是同一列。'
 })
-const columnType=ref(''),primaryOnly=ref(false)
+const columnType=ref('')
 const columnTypes=computed(()=>[...new Set(columns.value.map(c=>c.dataType as string).filter(Boolean))].sort())
-const primaryCount=computed(()=>columns.value.filter(c=>c.isPrimaryKey).length)
-const hasFieldFilter=computed(()=>!!(columnKeyword.value.trim() || usage.value || columnType.value || primaryOnly.value))
+const hasFieldFilter=computed(()=>!!(columnKeyword.value.trim() || usage.value || columnType.value))
 function clearFieldFilters(){
   columnKeyword.value=columnType.value=usage.value=''
-  primaryOnly.value=false
 }
 const filteredColumns=computed(()=>{
   const keyword=columnKeyword.value.trim().toLowerCase()
   return columns.value.filter(c=>{
-    if(usage.value==='period' ? !(c.isBusinessDate||c.partitionOrder) : usage.value && (c.fieldKind||'unknown')!==usage.value)return false
+    if(usage.value && fieldKind(c)!==usage.value)return false
     if(columnType.value && c.dataType!==columnType.value)return false
-    if(primaryOnly.value && !c.isPrimaryKey)return false
-    return !keyword || [c.columnName,c.cnName,c.bizDefinition,c.dataType,c.standardNo,c.codeTableNo,c.unit,c.businessRole,kindLabel(c)]
+    return !keyword || [c.columnName,c.cnName,c.bizDefinition,c.dataType,c.codeTableNo,c.unit,c.businessRole,kindLabel(c)]
       .join(' ').toLowerCase().includes(keyword)
   })
 })
@@ -367,15 +261,13 @@ watch(()=>route.params.id,async(value)=>{
     data.value={...row,bizDefinition:row.bizDefinition||row.description}
     columns.value=exportColumns.value=row.columns
     columnsLoaded.value=true
-    tags.value=row.tags||[]
     changes.value=row.changes||[]
     if(tab.value==='relations')setFocus(props.initialField)
     else if(props.initialField){tab.value='columns';openField(props.initialField)}
     return
   }
   const id=String(value)
-  data.value=null;columns.value=[];columnsLoaded.value=false;exportColumns.value=[];exportError.value='';tags.value=[];sqlRows.value=[];changes.value=[];columnKeyword.value=''
-  previewOpen.value=false;previewEpoch++
+  data.value=null;columns.value=[];columnsLoaded.value=false;exportColumns.value=[];exportError.value='';sqlRows.value=[];changes.value=[];columnKeyword.value=''
   const result=await assetApi.table(id)
   if(String(route.params.id)!==id)return
   data.value=result
@@ -383,7 +275,6 @@ watch(()=>route.params.id,async(value)=>{
     assetApi.completeColumns(id).then(result=>{if(String(route.params.id)===id && result.complete && result.total===result.items.length){
       columns.value=result.items;exportColumns.value=result.items;columnsLoaded.value=true
     }}).catch(()=>{if(String(route.params.id)===id)exportError.value='完整字段信息不可用，请检查接口后重试。'}),
-    assetApi.tags(id).then((v:any)=>{if(String(route.params.id)===id)tags.value=v}),
     assetApi.commonSql(id).then((v:any)=>{if(String(route.params.id)===id)sqlRows.value=v}),
     assetApi.changes(id).then((v:any)=>{if(String(route.params.id)===id)changes.value=v}),
     activityApi.recordView(id),
@@ -449,6 +340,15 @@ button.field-link:hover{text-decoration:underline}
 .field-profile h3{margin-top:26px}.field-profile code{color:var(--dc-primary-strong)}
 .detail-head{flex-wrap:wrap}
 @media(max-width:760px){.detail-side{grid-template-columns:1fr}.meta-strip>div{padding:12px}.detail-head h1{overflow-wrap:anywhere}}
+.detail-layout.wide{grid-template-columns:minmax(0,1fr)}
+.detail-head .heading-copy h1{font:700 clamp(18px,2vw,25px)/1.3 ui-monospace,monospace;overflow-wrap:anywhere}
+.head-main .tech-row{font-size:15px}
+.inventory-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:20px 26px;margin:22px 0}
+.inventory-grid span{display:block;color:var(--dc-text-2);font-size:13px;margin-bottom:5px}
+.inventory-grid b{font-weight:500;line-height:1.6;overflow-wrap:anywhere}
+.usage-labels small[data-kind=technical]{background:#e9edfa;color:#475884}
+.usage-labels small[data-kind=code]{background:#f1ebff;color:#604198}
+.usage-labels small[data-kind=business]{background:#fff3dd;color:#80540d}
 </style>
 <style scoped>
 .reference-drawer{padding:20px 4px 28px;color:var(--dc-text)}
@@ -556,4 +456,13 @@ button.field-link:hover{text-decoration:underline}
   .authorized .detail-head h1{font-size:20px}
   .tech-row span{border:none;padding:0}
 }
+.detail-layout.wide{grid-template-columns:minmax(0,1fr)}
+.detail-head .heading-copy h1{font:700 clamp(18px,2vw,25px)/1.3 ui-monospace,monospace;overflow-wrap:anywhere}
+.head-main .tech-row{font-size:15px}
+.inventory-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:20px 26px;margin:22px 0}
+.inventory-grid span{display:block;color:var(--dc-text-2);font-size:13px;margin-bottom:5px}
+.inventory-grid b{font-weight:500;line-height:1.6;overflow-wrap:anywhere}
+.usage-labels small[data-kind=technical]{background:#e9edfa;color:#475884}
+.usage-labels small[data-kind=code]{background:#f1ebff;color:#604198}
+.usage-labels small[data-kind=business]{background:#fff3dd;color:#80540d}
 </style>

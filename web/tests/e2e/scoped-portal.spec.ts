@@ -23,7 +23,7 @@ test('scoped portal shows only the returned authorized assets',async({page})=>{
   })
   await page.route('**/api/v1/scoped/datasets/A1/rules',route=>route.fulfill({json:{code:'OK',data:[{code:'R1',version:1,name:'已发布合成规则',content:'仅合成测试规则'}]}}))
   await page.goto('/scoped/assets')
-  await expect(page.getByRole('heading',{name:'部门授权数据资产'})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'数据集目录'})).toBeVisible()
   const nav=page.getByRole('navigation',{name:'主导航'})
   await expect(nav.locator('[aria-disabled=true]')).toHaveCount(2)
   await expect(nav.getByRole('button',{name:'Data Agent'})).toHaveCount(0)
@@ -35,7 +35,7 @@ test('scoped portal shows only the returned authorized assets',async({page})=>{
   await page.getByRole('tab',{name:'关系与血缘'}).click()
   await expect(page.getByText('授权目标表',{exact:true})).toBeVisible()
   expect(lineageCalls).toEqual(['true'])
-  await expect(page.getByText('已发布合成规则 · v1',{exact:true})).toBeVisible()
+  await expect(page.getByText('已发布合成规则 · v1',{exact:true})).toHaveCount(0)
 })
 
 test('scoped field search uses authorized totals, server pagination and isolated detail retries', async ({ page }) => {
@@ -67,7 +67,7 @@ test('scoped field search uses authorized totals, server pagination and isolated
     json: { code: 'OK', data: [{ code: 'R1', name: '合成业务规则', version: 2, content: '人工样例' }] },
   }))
   let attempts = 0
-  await page.route('**/api/v1/scoped/datasets/A1/lineage', route => {
+  await page.route('**/api/v1/scoped/datasets/A1/lineage**', route => {
     attempts++
     if (attempts === 1) return route.fulfill({ status: 503 })
     if (attempts === 2) return route.fulfill({ json: { code: 'OK', data: [] } })
@@ -88,14 +88,17 @@ test('scoped field search uses authorized totals, server pagination and isolated
   await expect(next).toBeDisabled()
   await page.getByRole('button', { name: '上一页' }).click()
   const first = page.getByText('区域映射1', { exact: true })
-  await page.getByRole('button',{name:'速览 区域映射1',exact:true}).click()
+  await first.hover()
+  await expect(page.getByRole('region',{name:'数据集摘要'})).toContainText('synthetic.a1')
+  await first.click()
   await expect(page.getByText('主详情已就绪')).toBeVisible()
-  await expect(page.getByText('合成业务规则 · v2')).toBeVisible()
+  await page.getByRole('tab',{name:'关系与血缘'}).click()
   await page.getByRole('button', { name: '重试关联表' }).click()
   await expect(page.getByText('暂无可见直接关联')).toBeVisible()
-  await page.getByRole('button',{name:'速览 区域映射1',exact:true}).click()
-  await expect(page.getByText(/访问权限或资产状态已变化/)).toBeVisible()
-  await expect(page.getByText('主详情已就绪')).toHaveCount(0)
-  await expect(page.getByText('合成业务规则 · v2')).toHaveCount(0)
+  await page.getByRole('button',{name:'返回检索结果'}).click()
+  await first.click()
+  await page.getByRole('tab',{name:'关系与血缘'}).click()
+  await expect.poll(()=>attempts).toBe(3)
+  await expect(page.locator('.detail-head')).toHaveCount(0)
   await expect(first).toHaveCount(0)
 })

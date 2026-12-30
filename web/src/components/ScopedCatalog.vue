@@ -10,15 +10,17 @@
       </div>
     </template>
     <template #actions>
-      <section class="dc-card impact-box">
-        <span class="dc-eyebrow">REPORTS</span><h3>报送引用</h3>
-        <p>仅核对已授权、同一来源表的生效表项。</p>
+      <section class="report-links">
         <el-button type="primary" plain @click="impact">查看受影响的报送表项</el-button>
         <el-button v-if="access.work && !context?.asOf && !context?.originItemId" text @click="emit('navigate','agent',{datasetId:detail.assetId,period:context?.period})">起草字段定位草案</el-button>
         <p v-else-if="access.work && context?.originItemId && !context.asOf">需按报送口径起草时，请返回原表项核对版本。</p>
         <LinkedMetrics v-if="metricsEnabled && detail.layerCode==='ADS' && !context?.asOf"
           :dataset-id="detail.assetId" :period="context?.period" @open="target=>emit('navigate','metrics',target)"/>
       </section>
+    </template>
+    <template #fieldMetrics="{field}">
+      <LinkedMetrics v-if="metricsEnabled && detail.layerCode==='ADS' && !context?.asOf" :column-id="field.assetId"
+        :dataset-id="detail.assetId" :period="context?.period" @open="target=>emit('navigate','metrics',target)"/>
     </template>
     <template #relations="{openField,focusField,setFocus}">
       <ScopedRelations v-if="sectionState.lineage!=='idle'" ref="relationsPanel" :row="detail" :edges="lineage" :pages="lineagePages" :status="sectionState.lineage" @retry="loadSection('lineage')"
@@ -31,20 +33,6 @@
         </template>
       </ScopedRelations>
     </template>
-    <template #rules>
-      <section class="published">
-        <h3>已发布业务规则</h3>
-        <p v-if="context?.asOf">当前为历史查证模式，请从原表项查看当时的条款。</p>
-        <p v-else-if="sectionState.rules==='error' && !published.length">业务规则加载失败 <el-button link type="primary" @click="loadSection('rules')">重试业务规则</el-button></p>
-        <p v-else-if="sectionState.rules==='loading'">正在读取规则…</p>
-        <p v-else-if="!published.length">暂无已发布规则</p>
-        <details v-for="rule in published" v-else :key="rule.code" :open="published.length===1">
-          <summary>{{rule.name}} · v{{rule.version}}</summary><p>{{rule.content}}</p>
-        </details>
-        <el-button v-if="more.rules!==null" link type="primary" :loading="sectionState.rules==='loading-more'"
-          @click="loadSection('rules',true)">{{sectionState.rules==='error'?'加载失败，重试后续规则':'加载更多规则'}}</el-button>
-      </section>
-    </template>
   </DatasetDetailView>
   <div v-else-if="full && opening" class="dc-empty" role="status">正在读取资产详情…</div>
   <div v-else class="dc-page catalog-atlas" :class="{'atlas-search':searchView,'inspecting': searchView && !!activeId}">
@@ -52,7 +40,7 @@
       <header class="dc-page-head catalog-head">
         <div class="catalog-heading">
           <h1 v-if="searchView" class="dc-title">表与字段检索</h1>
-          <h1 v-else class="dc-title" aria-label="部门授权数据资产">资产目录</h1>
+          <h1 v-else class="dc-title" aria-label="数据集目录">数据集目录</h1>
           <span v-if="!busy && total!==undefined" class="result-note" aria-live="polite">
             {{applied ? '“'+applied+'”匹配' : '当前范围共有'}} {{total}} 张授权表
           </span>
@@ -99,7 +87,7 @@
           <div class="tree-body">
             <el-input v-model="treeKeyword" clearable placeholder="查找业务目录" class="tree-filter" :prefix-icon="Search"/>
             <button class="tree-all" :class="{active:!catalog}" :aria-pressed="!catalog" @click="chooseCatalog('')">
-              <Layers3 :size="18"/><span>全部资产目录</span><ChevronRight :size="16"/>
+              <Layers3 :size="18"/><span>全部数据集目录</span><ChevronRight :size="16"/>
             </button>
             <div class="tree-scroll">
               <button v-for="node in filteredCatalogs" :key="node.code" class="tree-node"
@@ -123,7 +111,7 @@
             <div class="datasets-header">
               <div v-if="layers.length" class="layer-tabs" role="group" aria-label="数仓分层">
                 <button :class="{active:!layer}" :aria-pressed="!layer" @click="chooseLayer('')">全部层级</button>
-                <button v-for="option in layers" :key="option.code" :class="{active:option.code===layer}"
+                <button v-for="option in layers" :key="option.code" :data-layer="option.code" :class="{active:option.code===layer}"
                   :aria-pressed="option.code===layer" @click="chooseLayer(option.code)">{{option.code}}</button>
               </div>
               <h3 v-else>{{searchView?'搜索结果':'数据集'}}</h3>
@@ -131,7 +119,7 @@
                 <button :class="{active:!compact}" :aria-pressed="!compact" @click="compact=false">详细</button>
                 <button :class="{active:compact}" :aria-pressed="compact" @click="compact=true">精简</button>
               </div>
-              <small v-else>{{applied ? '每张表最多预览 3 个匹配字段' : '点击数据集名称查看完整详情'}}</small>
+              <small v-else>{{applied ? '每张表最多预览 3 个匹配字段' : '悬停查看摘要，点击打开详情'}}</small>
             </div>
             <div v-if="busy" class="dc-empty" role="status">正在读取数据集…</div>
             <div v-else-if="!rows.length" class="dc-empty"><Database :size="29"/>
@@ -140,15 +128,18 @@
             </div>
             <div v-else class="dataset-table" :class="{cards:searchView && !compact}">
               <div v-if="!searchView" class="catalog-columns" aria-hidden="true">
-                <span>数据集</span><span>{{applied ? '匹配字段' : '业务目录'}}</span><span>操作</span>
+                <span>数据集</span><span>{{applied ? '匹配字段' : '业务目录'}}</span><span>粒度</span><span>更新频率</span><span>字段数</span>
               </div>
               <div v-for="row in rows" :key="row.assetId" class="dataset-entry">
+              <ElPopover placement="bottom-start" :trigger="['hover','focus']" :show-after="280" :hide-after="80" :width="380"
+                :persistent="false" :enterable="false" :popper-style="{maxWidth:'92vw'}">
+                <template #reference>
               <button class="dataset-row" :data-asset="row.assetId" :class="{selected:row.assetId===activeId}"
                 :aria-label="row.bizName || row.tableName" :aria-pressed="row.assetId===activeId" @click="openAsset(row.assetId)">
                 <AssetIcon type="TABLE" :size="22"/>
                 <span class="dataset-info">
-                  <b>{{row.bizName || row.tableName}}</b>
-                  <code v-if="row.bizName">{{row.tableName}}</code>
+                  <b>{{row.tableName}}</b>
+                  <code v-if="row.bizName">{{row.bizName}}</code>
                   <small v-if="catalogLabel(row) && (searchView || applied)">{{catalogLabel(row)}}</small>
                   <span v-if="searchView && !compact && row.description" class="definition">{{row.description}}</span>
                   <small v-if="applied && row.matchReason">{{matchLabels[row.matchReason]}}</small>
@@ -156,6 +147,16 @@
                 <span v-if="row.layerCode" class="layer-badge" :data-layer="row.layerCode">{{row.layerCode}}</span>
                 <ChevronRight :size="19" class="row-arrow"/>
               </button>
+                </template>
+                <section class="table-summary" aria-label="数据集摘要">
+                  <b>{{row.tableName}}</b>
+                  <div>{{row.bizName}} · {{row.layerCode}}</div>
+                  <p>{{row.description||'数据集定义待补充'}}</p>
+                  <div>粒度　{{row.grain||'待补充'}}</div>
+                  <div>{{catalogLabel(row)}} · {{row.updateFreq||'频率待补充'}} · {{row.fieldCount??'—'}} 个字段</div>
+                  <div v-if="row.dataUpdatedAt">最近更新　{{row.dataUpdatedAt.replace('T',' ').slice(0,16)}}</div>
+                </section>
+              </ElPopover>
               <div v-if="applied && row.matchedFields?.length" class="matches">
                 <button v-for="field in row.matchedFields" :key="field.assetId"
                   :aria-label="'查看字段 '+field.columnName" @click="openAsset(row.assetId,true,true,field.assetId)">
@@ -163,29 +164,11 @@
                 </button>
               </div>
               <span v-else-if="!searchView" class="directory-label">{{applied ? '—' : catalogLabel(row) || '未分类'}}</span>
-              <button class="quick-look" :aria-expanded="row.assetId===activeId" :aria-label="'速览 '+(row.bizName || row.tableName)" @click="openAsset(row.assetId,true,false)"><component :is="row.assetId===activeId?RefreshCw:Eye" :size="15"/>{{row.assetId===activeId?'刷新速览':'速览'}}</button>
-              <section v-if="!searchView && row.assetId===activeId" class="peek" aria-label="资产速览" @keydown.esc="backToResults">
-                <p v-if="opening" role="status">正在核对资产权限…</p>
-                <template v-else-if="detail">
-                  <p>{{detail.bizDefinition || detail.description || '尚未登记业务定义'}}</p>
-                  <div class="peek-tools">
-                    <span>{{detail.columns.length}} 个字段</span>
-                    <span v-if="detail.grain">{{detail.grain}}</span>
-                    <button class="open-full" @click="openAsset(row.assetId,true,true,undefined,'relations')"><Network :size="15"/>查看血缘</button>
-                    <button class="open-full primary" @click="openAsset(row.assetId)"><ArrowUpRight :size="15"/>打开完整详情</button>
-                    <button class="open-full close-peek" @click="backToResults">收起</button>
-                  </div>
-                  <div v-if="published.length" class="peek-rules">
-                    <details v-for="rule in published" :key="rule.code"><summary>{{rule.name}} · v{{rule.version}}</summary><p>{{rule.content}}</p></details>
-                  </div>
-                  <div v-if="sectionState.rules==='error'">规则加载失败 <button class="open-full" @click="loadSection('rules')">重试业务规则</button></div>
-                  <div v-if="sectionState.lineage==='error'">关联表加载失败 <button class="open-full" @click="loadSection('lineage')">重试关联表</button></div>
-                  <div v-else-if="sectionState.lineage==='ready'">
-                    {{lineage.length?'已载入 '+lineage.length+' 条直接关联':'暂无可见直接关联'}}
-                    <span v-if="more.lineage!==null || more.rules!==null"> · 打开完整详情查看更多</span>
-                  </div>
-                </template>
-              </section>
+              <template v-if="!searchView">
+                <span class="row-fact grain" :title="row.grain"><small>粒度 </small>{{row.grain||'—'}}</span>
+                <span class="row-fact"><small>更新 </small>{{row.updateFreq||'—'}}</span>
+                <span class="row-fact"><small>字段 </small>{{row.fieldCount??'—'}}</span>
+              </template>
               </div>
             </div>
             <footer v-if="rows.length" class="pager">
@@ -201,74 +184,6 @@
         </div>
       </div>
     </div>
-    <aside v-if="searchView && activeId" class="inspector" ref="inspector" aria-label="数据集详情" @keydown.esc="backToResults">
-      <div class="inspector-head">
-        <button class="return" @click="backToResults"><ArrowLeft :size="16"/>返回检索结果</button>
-        <button class="open-full" @click="openAsset(activeId)"><ArrowUpRight :size="15"/>打开完整详情</button>
-        <button aria-label="关闭详情" @click="backToResults"><X :size="19"/></button>
-      </div>
-      <div v-if="opening" role="status" class="dc-empty">正在读取资产详情…</div>
-      <div v-else-if="detail" class="asset-detail" :key="detail.assetId">
-        <section class="detail-summary dc-card">
-          <div class="title-block">
-            <AssetIcon type="TABLE" :size="25"/>
-            <div><h2 ref="detailTitle" tabindex="-1" :aria-label="detail.bizName || detail.tableName">
-              {{detail.bizName || detail.tableName}} <span v-if="detail.layerCode" class="layer-badge" :data-layer="detail.layerCode">{{detail.layerCode}}</span>
-            </h2><code class="dc-tech">{{detail.tableName}}</code></div>
-          </div>
-          <p v-if="detail.description">{{detail.description}}</p>
-          <p v-if="context?.period">统计日 {{context.period}} {{context.asOf?'· 历史资料，只读':''}}</p>
-          <button class="impact" @click="impact">
-            <Files :size="16"/>查看受影响的报送表项<ArrowUpRight :size="15"/>
-          </button>
-        </section>
-        <section class="detail-block dc-card">
-          <div class="section-bar"><h3><Columns3 :size="17"/>字段明细 <small>{{detail.columns.length}}</small></h3>
-            <input v-model="fieldTerm" type="search" aria-label="在表内查找字段" placeholder="在表内查找字段">
-          </div>
-          <div class="field-list">
-            <table>
-              <thead><tr><th>字段名 / 中文名称</th><th>类型</th><th>定义</th></tr></thead>
-              <tbody>
-                <tr v-for="column in filteredColumns" :key="column.assetId" :class="{hit:matched(column)}">
-                  <td><code>{{column.columnName}}</code><span>{{column.cnName}}</span></td>
-                  <td><code>{{column.dataType}}</code></td>
-                  <td>{{column.description || '—'}}</td>
-                </tr>
-              </tbody>
-            </table>
-            <p v-if="!filteredColumns.length" class="detail-empty">{{fieldTerm ? '没有匹配字段' : '暂无字段定义'}}</p>
-          </div>
-        </section>
-        <section class="detail-block dc-card">
-          <div class="section-bar"><h3><Network :size="17"/>直接关联表</h3><span>仅展示获授权的直接血缘</span></div>
-          <p v-if="more.lineage!==null">速览仅显示部分内容，可打开完整详情继续加载。</p>
-          <p v-if="sectionState.lineage==='loading'" role="status">正在读取关联表…</p>
-          <p v-else-if="sectionState.lineage==='error'" role="alert">
-            关联表加载失败 <button @click="loadSection('lineage')">重试关联表</button>
-          </p>
-          <p v-else-if="!lineage.length" class="detail-empty">暂无可见直接关联</p>
-          <button v-for="edge in lineage" v-else :key="edge.source+'-'+edge.target" class="linked"
-            @click="openAsset(edge.id,true,false)">
-            <span>{{edge.direction}}</span><span><b>{{edge.name}}</b><code class="dc-tech">{{edge.table}}</code></span>
-            <small>{{edge.proof}}</small><ChevronRight :size="15"/>
-          </button>
-        </section>
-        <section class="detail-block dc-card">
-          <div class="section-bar"><h3><BookOpenCheck :size="17"/>已发布业务规则</h3></div>
-          <p v-if="more.rules!==null">速览仅显示部分内容，可打开完整详情继续加载。</p>
-          <p v-if="sectionState.rules==='loading'" role="status">正在读取规则…</p>
-          <p v-else-if="sectionState.rules==='error'" role="alert">
-            业务规则加载失败 <button @click="loadSection('rules')">重试业务规则</button>
-          </p>
-          <p v-else-if="!published.length" class="detail-empty">暂无已发布规则</p>
-          <details v-for="rule in published" v-else :key="rule.code" :open="published.length===1">
-            <summary>{{rule.name}} · v{{rule.version}}</summary>
-            <p class="rule-body">{{rule.content}}</p>
-          </details>
-        </section>
-      </div>
-    </aside>
   </div>
 </template>
 <script setup lang="ts">
@@ -276,23 +191,23 @@ import CorrectionForm from '@/components/CorrectionForm.vue'
 import LinkedMetrics from './LinkedMetrics.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
-import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpenCheck, ChevronDown, ChevronRight, Eye, RefreshCw,
-  Columns3, Database, Files, FolderClosed, FolderTree, Layers3, Network, RotateCcw, Search, X } from 'lucide-vue-next'
+import { ArrowRight, ArrowUpRight, ChevronDown, ChevronRight,
+  Columns3, Database, Files, FolderClosed, FolderTree, Layers3, RotateCcw, Search } from 'lucide-vue-next'
 import DatasetDetailView from '@/views/DatasetDetailView.vue'
 import AssetContracts from './AssetContracts.vue'
 import ScopedRelations from './ScopedRelations.vue'
 import { useCapabilities } from '@/api/portalCapabilities'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElPopover } from 'element-plus'
 import AssetIcon from '@/components/AssetIcon.vue'
-import { http, scopedAssetApi, scopedKnowledgeApi, type ScopedDataset, type ScopedCatalogIndex, type ScopedDatasetDetail,
-  type ScopedLineagePage, type ScopedPublishedRule } from '@/api/client'
+import { http, scopedAssetApi, type ScopedDataset, type ScopedCatalogIndex, type ScopedDatasetDetail,
+  type ScopedLineagePage } from '@/api/client'
 import type { NavigationRequest } from '@/api/portalNavigation'
 
 type Catalog = ScopedCatalogIndex["data"][number]
 type Layer = ScopedCatalogIndex["layers"][number]
 type Row = ScopedDataset
 type Page = { data: Row[]; total?: number; nextOffset?: number|null }
-type Section = 'lineage'|'rules'
+type Section = 'lineage'
 const props = defineProps<{
   metricsEnabled?:boolean
   mode:'assets'|'search'
@@ -365,40 +280,27 @@ async function validate(){
   }
   return false
 }
-const activeId=ref(''), opening=ref(false), fieldTerm=ref('')
+const activeId=ref(''), opening=ref(false)
 const detail=ref<ScopedDatasetDetail|null>(null)
-const resultsPanel=ref<HTMLElement>(), detailTitle=ref<HTMLElement>(), inspector=ref<HTMLElement>()
+const resultsPanel=ref<HTMLElement>()
 const lineagePages=ref<ScopedLineagePage[]>([])
-const published=ref<ScopedPublishedRule[]>([])
-const more=reactive<Record<Section,number|null>>({lineage:null,rules:null})
-const sectionState=reactive<Record<Section,'idle'|'loading'|'loading-more'|'error'|'ready'>>({lineage:'idle',rules:'loading'})
+const more=reactive<Record<Section,number|null>>({lineage:null})
+const sectionState=reactive<Record<Section,'idle'|'loading'|'loading-more'|'error'|'ready'>>({lineage:'idle'})
 const lineage=computed(()=>lineagePages.value.flatMap(page=>page.rows).map(edge=>{
   const source=edge.source!==activeId.value
   return {...edge, direction:source?'上游':'下游', id:source?edge.source:edge.target,
     name:source?edge.sourceName:edge.targetName, table:source?edge.sourceTable:edge.targetTable,
     proof:edge.evidence==='CONFIRMED'?'已确认':edge.evidence==='INFERRED'?'推断':'未确认'}
 }))
-type Column = ScopedDatasetDetail['columns'][number]
-function includesField(column:Column, term:string){
-  return [column.columnName,column.cnName].some(name=>name?.toLowerCase().includes(term.toLowerCase()))
-}
-function matched(column:Column){return searchTerms.value.some(term=>includesField(column,term))}
-const filteredColumns=computed(()=>{
-  const term=fieldTerm.value.trim()
-  return (detail.value?.columns||[]).filter(column=>!term || includesField(column,term))
-})
-
-// Keep independently arriving search, catalog and inspector responses in their own generation.
 let pageVersion=0, catalogVersion=0, detailVersion=0
 function clearDetail(){
   full.value=false
   ++detailVersion
-  fieldTerm.value=activeId.value=''
+  activeId.value=''
   detail.value=null
   sectionState.lineage='idle'
   lineagePages.value=[]
-  published.value=[]
-  more.lineage=more.rules=null
+  more.lineage=null
   opening.value=false
 }
 function clearRows(){
@@ -489,12 +391,6 @@ function focusResults(){
   resultsPanel.value?.focus({preventScroll:true})
   resultsPanel.value?.scrollIntoView({block:'start'})
 }
-function backToResults(){
-  const target=resultsPanel.value?.querySelector<HTMLElement>('.quick-look[aria-expanded=true]')
-  clearDetail()
-  void nextTick(()=>target ? target.focus() : focusResults())
-}
-
 // Ordinary table and field reads do not need the neighbours' column inventory.
 function detailState(tab:string,field?:string){
   if(tab==='relations' && sectionState.lineage==='idle')void loadSection('lineage')
@@ -510,17 +406,10 @@ async function loadSection(section:Section,append=false){
   if(!asset || start===null || (append && sectionState[section]==='loading-more'))return
   sectionState[section]=append?'loading-more':'loading'
   try{
-    if(section==='lineage'){
-      const page=await scopedAssetApi.lineage(asset,start,full.value)
-      if(id!==detailVersion)return
-      lineagePages.value=append?[...lineagePages.value,page]:[page]
-      more.lineage=page.nextOffset
-    }else{
-      const page=await scopedKnowledgeApi.published(asset,start)
-      if(id!==detailVersion)return
-      published.value=append?[...published.value,...page.rows]:page.rows
-      more.rules=page.nextOffset
-    }
+    const page=await scopedAssetApi.lineage(asset,start,full.value)
+    if(id!==detailVersion)return
+    lineagePages.value=append?[...lineagePages.value,page]:[page]
+    more.lineage=page.nextOffset
     sectionState[section]='ready'
   }catch(cause){
     if(id===detailVersion && !unavailable(cause))sectionState[section]='error'
@@ -549,15 +438,12 @@ async function openAsset(asset:string,notify=true,complete=true,field?:string,de
     detail.value=row
     opening.value=false
     if(!complete || props.context?.detailTab==='relations')void loadSection('lineage')
-    if(!props.context?.asOf)void loadSection('rules')
     await nextTick()
     if(id===detailVersion){
       if(complete){
         document.querySelector('main')?.scrollTo({top:0})
         window.scrollTo({top:0})
       }
-      inspector.value?.scrollTo({top:0})
-      detailTitle.value?.focus({preventScroll:true})
     }
   }catch(cause){
     if(id!==detailVersion || unavailable(cause))return
@@ -905,7 +791,7 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
 .atlas-search .cards .dataset-entry:has(.selected){border-color:var(--dc-primary)}
 .query-meta,.matches button,.catalog-breadcrumb,.dataset-info .definition{overflow-wrap:anywhere;min-width:0}
 @media(min-width:1100px){
-  .catalog-atlas:not(.atlas-search) :is(.dataset-entry,.catalog-columns){display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) 104px;align-items:center}
+  .catalog-atlas:not(.atlas-search) :is(.dataset-entry,.catalog-columns){display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1.28fr) 92px 80px;align-items:center}
   .catalog-columns{position:sticky;top:0;z-index:1;color:#4b6586;background:#f4f7fb;border-block:1px solid var(--dc-border);font-size:13px;font-weight:600}
   .catalog-columns span{padding:10px 16px}
   .catalog-columns span:last-child{text-align:center}
@@ -928,5 +814,22 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
   .atlas-search .search-hero{padding:10px}
   .pager>div{flex-wrap:wrap}
   .layer-tabs button{padding:6px 8px;font-size:13px}
+}
+.report-links{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.report-links .related-metrics{flex-basis:100%}
+.table-summary{line-height:1.65;overflow-wrap:anywhere;color:var(--dc-text-secondary,#4d637e)}
+.table-summary b{font:700 15px monospace;color:#173662}
+.table-summary p{margin:8px 0;color:#243f5e;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+.catalog-atlas .dataset-entry .dataset-info b{font:700 15px/1.4 ui-monospace,monospace;white-space:normal;overflow-wrap:anywhere}
+.catalog-atlas .dataset-entry .dataset-info code{font-weight:400;line-height:1.4;font-family:inherit;font-size:13px;color:#60758e;white-space:normal}
+.catalog-atlas .dataset-entry .dataset-row{padding-right:14px}
+.row-fact{color:#475e78;font-size:13px;overflow-wrap:anywhere;padding:8px 16px}
+.row-fact:last-child{text-align:center;font-variant-numeric:tabular-nums}
+.grain{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;padding-block:0}
+@media(min-width:1100px){.row-fact small{display:none}}
+@media(max-width:1099px){
+  .row-fact{display:inline-block;padding:0 10px 10px 14px}
+  .row-fact small{color:#647e9e}
+  .catalog-atlas:not(.atlas-search) .dataset-entry{padding-bottom:6px}
 }
 </style>

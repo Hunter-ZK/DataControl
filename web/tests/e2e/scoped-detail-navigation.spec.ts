@@ -49,7 +49,7 @@ test('翻页后打开字段，返回保留查询、页码和焦点',async({page}
   await expect(page.getByRole('button',{name:'月末贷款',exact:true})).toBeFocused()
   expect(calls.at(-1)).toBe('期末余额/50')
   await page.goForward()
-  await expect(page.locator('.detail-head h1')).toHaveText('月末贷款')
+  await expect(page.locator('.detail-head h1')).toHaveText('dws.loan')
   await expect(page.locator('.field-profile')).toHaveCount(0)
 })
 
@@ -86,7 +86,7 @@ test('详情刷新保留当前页签，撤权后刷新不能重现旧表',async(
   await page.locator('.saved').getByRole('button',{name:'月末贷款 · dws.loan',exact:true}).click()
   await page.getByRole('tab',{name:'调度与运行'}).click()
   await page.reload()
-  await expect(page.locator('.detail-head h1')).toHaveText('月末贷款')
+  await expect(page.locator('.detail-head h1')).toHaveText('dws.loan')
   await expect(page.getByRole('tab',{name:'调度与运行'})).toHaveAttribute('aria-selected','true')
   expect(page.url()).not.toContain('dws.loan')
   withdraw()
@@ -95,13 +95,12 @@ test('详情刷新保留当前页签，撤权后刷新不能重现旧表',async(
   await expect(page.locator('.detail-head')).toHaveCount(0)
 })
 
-test('可读完直接血缘和已发布规则的后续页，从收藏回到个人中心',async({page})=>{
+test('可读完直接血缘的后续页，从收藏回到个人中心',async({page})=>{
   await fixture(page)
   await page.goto('/scoped/profile')
   await page.locator('.saved').getByRole('button',{name:'月末贷款 · dws.loan',exact:true}).click()
-  await expect(page.locator('.detail-head h1')).toHaveText('月末贷款')
-  await page.getByRole('button',{name:'加载更多规则'}).click()
-  await expect(page.getByText('抽样规则50 · v1')).toBeVisible()
+  await expect(page.locator('.detail-head h1')).toHaveText('dws.loan')
+  await expect(page.getByText('已发布业务规则')).toHaveCount(0)
   await page.getByRole('tab',{name:'关系与血缘'}).click()
   await page.locator('.relation button').filter({hasText:/加载更多/}).first().click()
   await expect(page.locator('.relation')).toContainText('101')

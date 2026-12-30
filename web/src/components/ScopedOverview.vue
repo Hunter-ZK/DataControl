@@ -129,7 +129,7 @@ usePageRecheck(()=>{if(!historical.value){report.value=undefined;return load()}}
         <p v-if="historical" class="dc-subtitle">按变更发生时的业务目录核对期初、期末存量，追溯字段差异和潜在影响。</p>
         <p v-else class="dc-subtitle">查看当前授权的在线表，以及这些表在所选期间的元数据登记与修订。</p>
       </div>
-      <button class="link" @click="emit('catalog',historical?'':range.catalog || '')">进入资产目录 <ArrowUpRight :size="16"/></button>
+      <button class="link" @click="emit('catalog',historical?'':range.catalog || '')">进入数据集目录 <ArrowUpRight :size="16"/></button>
     </header>
     <nav class="overview-modes" aria-label="概览口径">
       <button :aria-pressed="!historical" @click="switchMode(false)">当前资产动态</button>

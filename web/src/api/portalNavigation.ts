@@ -10,7 +10,7 @@ export const sections = {
   agent: { label: 'Data Agent', icon: Sparkles },
   reports: { label: '报送专题', icon: Files },
   search: { label: '全局检索', icon: Search },
-  assets: { label: '资产目录', icon: Database, type: 'TABLE' },
+  assets: { label: '数据集目录', icon: Database, type: 'TABLE' },
   metrics: { label: '指标库', icon: ChartNoAxesCombined, type: 'METRIC' },
   definitions: { label: '统计制度', icon: BookOpenCheck, type: 'STAT_SYSTEM' },
   codes: { label: '码表', icon: ListOrdered, type: 'CODE_TABLE' },
@@ -56,6 +56,6 @@ const group = (title: string, keys: Section[]) => ({
 export const groups = [
   group('工作空间', ['home','agent','reports']),
   group('数据资产', ['assets','metrics','overview']),
-  group('数据规范', ['standards','codes','definitions']),
+  group('码表与制度', ['codes','definitions']),
   group('个人空间', ['favorites','work','profile']),
 ]

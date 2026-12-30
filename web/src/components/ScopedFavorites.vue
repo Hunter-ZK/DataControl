@@ -10,7 +10,7 @@
       <div v-else-if="!rows.length" class="dc-empty">
         <Star :size="28"/><h2>暂无可见收藏</h2>
         <p>在数据集详情中点“收藏”，就能从这里再次打开。</p>
-        <button class="refresh" @click="emit('navigate','assets')">浏览资产目录 <ArrowRight :size="16"/></button>
+        <button class="refresh" @click="emit('navigate','assets')">浏览数据集目录 <ArrowRight :size="16"/></button>
       </div>
       <button v-for="row in rows" :key="row.assetId" class="saved" @click="emit('navigate','assets',{assetId:row.assetId})">
         <AssetIcon type="TABLE" :size="21"/>

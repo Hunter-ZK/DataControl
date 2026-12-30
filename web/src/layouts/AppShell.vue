@@ -62,7 +62,7 @@
           <span class="crumb">{{ portal ? sections[portal].label : route.meta.title || '工作台' }}</span>
         </div>
         <button v-if="portal!=='home'" class="command" aria-label="打开全局资产搜索" @click="commandOpen=true">
-          <Search :size="17" /><span>搜索数据集、字段、指标、标准…</span><kbd>{{ isMac ? '⌘ K' : 'Ctrl K' }}</kbd>
+          <Search :size="17" /><span>搜索数据集、字段、指标、码表…</span><kbd>{{ isMac ? '⌘ K' : 'Ctrl K' }}</kbd>
         </button>
         <div class="top-actions" :class="{'home-actions':portal==='home'}">
           <button v-if="portal && access.available" class="soft-action" @click="navigate('agent')"><Sparkles :size="17" />智能问数</button>
@@ -108,7 +108,7 @@
     </el-dialog>
     <el-dialog v-if="portal" v-model="help" title="使用说明" width="min(520px,94vw)">
       <div class="help-rows">
-        <p><b>全局检索</b>输入关键词后按回车，可同时核对表和字段、指标、报表项、标准、码表和制度。只想按业务及数仓分层浏览，可直接进入资产目录。</p>
+        <p><b>全局检索</b>输入关键词后按回车，可同时核对表和字段、指标、报表项、码表和制度。只想按业务及数仓分层浏览，可直接进入数据集目录。</p>
         <p><b>找表与字段</b>按 {{ isMac ? '⌘ K' : 'Ctrl K' }} 搜索中文名称或物理字段名。打开资产可查看字段、直接血缘和业务规则。</p>
         <p><b>查报送口径</b>选择统计日期，打开一个表项并设为比较基准，再核对其他表项或另一统计期。</p>
         <p v-if="!access.available || !access.work"><b>带锁的功能</b>{{lockHint}} 可在个人中心查看当前账号的工作权限。</p>
@@ -117,7 +117,7 @@
       </div>
     </el-dialog>
     <el-dialog v-model="commandOpen" destroy-on-close title="快速查找数据资产" width="min(620px,95vw)" class="command-dialog">
-      <el-input v-model="commandQuery" autofocus :maxlength="portal?128:undefined" placeholder="数据集、指标、字段或标准名称"
+      <el-input v-model="commandQuery" autofocus :maxlength="portal?128:undefined" placeholder="数据集、指标、字段或码表名称"
         @input="loadCommandSuggestions" @keydown.enter="openCommandSearch"/>
       <div v-if="availableAssetCommands.length" class="command-asset-actions">
         <div class="command-asset-heading">当前资产 · {{ activeAssetOperations?.label }}</div>
@@ -287,14 +287,13 @@ async function logout(){try{await authApi.logout()}catch{window.alert('服务端
 
 const primary = [
   { to: '/', label: '首页', icon: CircleGauge },
-  { to: '/catalog', label: '资产目录', icon: Database, assetType: 'TABLE' },
+  { to: '/catalog', label: '数据集目录', icon: Database, assetType: 'TABLE' },
   { to: '/search', label: '资产检索', icon: Search },
   { to: '/code-tables', label: '标准码表', icon: Boxes, assetType: 'CODE_TABLE' },
   { to: '/word-roots', label: '词根索引', icon: Hash, assetType: 'WORD_ROOT' },
   { to: '/metrics', label: '业务指标', icon: BookOpenCheck, assetType: 'METRIC' },
   { to: '/agent', label: '智能问数', icon: Sparkles },
   { to: '/workbench/naming', label: '字段规范化命名', icon: FileText },
-  { to: '/standards', label: '数据标准', icon: BookOpenCheck, assetType: 'STANDARD' },
   { to: '/stat-systems', label: '统计制度', icon: FileText, assetType: 'STAT_SYSTEM' },
   { to: '/workbench/sql-test', label: 'SQL 合成测试', icon: FileText },
 ]
@@ -307,9 +306,9 @@ const mobileLinks = computed(() => [
   ...secondary,
 ])
 const navGroups = computed(() => [
-  { title: '工作空间', items: [primary[0], primary[6], primary[7], primary[10]] },
+  { title: '工作空间', items: [primary[0], primary[6], primary[7], primary[9]] },
   { title: '数据发现', items: [primary[2], primary[1]] },
-  { title: '数据理解', items: [primary[5], primary[8], primary[3], primary[9], primary[4]] },
+  { title: '数据理解', items: [primary[5], primary[3], primary[8], primary[4]] },
   { title: '其他', items: secondary },
 ])
 

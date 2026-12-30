@@ -6,7 +6,6 @@ import CatalogView from '@/views/CatalogView.vue'
 import DatasetDetailView from '@/views/DatasetDetailView.vue'
 import FieldDetailView from '@/views/FieldDetailView.vue'
 import CodeTableDetailView from '@/views/CodeTableDetailView.vue'
-import DataStandardDetailView from '@/views/DataStandardDetailView.vue'
 import MetricDetailView from '@/views/MetricDetailView.vue'
 import ReferenceDetailView from '@/views/ReferenceDetailView.vue'
 import OverviewView from '@/views/OverviewView.vue'
@@ -29,7 +28,7 @@ const router = createRouter({
       path: '/', component: AppShell, children: [
         { path: '', name: 'home', component: HomeView, meta: { title: '首页' } },
         { path: 'overview', name: 'overview', component: OverviewView, meta: { title: '数据概览' } },
-        { path: 'catalog', name: 'catalog', component: CatalogView, meta: { title: '资产目录' } },
+        { path: 'catalog', name: 'catalog', component: CatalogView, meta: { title: '数据集目录' } },
         { path: 'search', name: 'search', component: SearchView, meta: { title: '资产检索' } },
         { path: 'relations/:id?', name: 'relations', component: RelationView, meta: { title: '关系指引' } },
         { path: 'agent', name: 'agent', component: AgentView, meta: { title: '智能问数' } },
@@ -39,8 +38,6 @@ const router = createRouter({
         { path: 'fields/:id', name: 'field', component: FieldDetailView, meta: { title: '字段详情' } },
         { path: 'code-tables', name: 'codeTables', component: ReferenceListView, props: { kind: 'code-tables' }, meta: { title: '标准码值' } },
         { path: 'code-tables/:no', name: 'codeTable', component: CodeTableDetailView, meta: { title: '码表详情' } },
-        { path: 'standards', name: 'standards', component: ReferenceListView, props: { kind: 'data-standards' }, meta: { title: '数据标准' } },
-        { path: 'standards/:no', name: 'standard', component: DataStandardDetailView, meta: { title: '数据标准详情' } },
         { path: 'word-roots', name: 'wordRoots', component: ReferenceListView, props: { kind: 'word-roots' }, meta: { title: '词根索引' } },
         { path: 'word-roots/:root', name: 'wordRoot', component: ReferenceDetailView, props: { kind: 'word-roots' }, meta: { title: '词根详情' } },
         { path: 'metrics', name: 'metrics', component: ReferenceListView, props: { kind: 'metrics' }, meta: { title: '业务指标' } },

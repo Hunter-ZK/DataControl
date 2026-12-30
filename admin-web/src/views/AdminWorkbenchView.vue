@@ -167,7 +167,7 @@
             <div v-for="item in qualityCards" :key="item.key" class="quality-item"><span>{{ item.label }}</span><b :class="{ issue: (metadata.quality[item.key] || 0) > 0 }">{{ metadata.quality[item.key] ?? 0 }}</b><small>{{ item.description }}</small></div>
           </div>
         </div>
-        <div class="notice-banner"><Info :size="16" /><div><b>关于元数据编辑</b><p>当前仓库已具备数据集、字段、指标、标准码值、数据标准、词根和统计制度的检索/详情接口，但没有覆盖这些实体的统一写入 API。本页不会伪造编辑能力。下一步应按实体定义可编辑字段、校验规则、变更留痕和导入回滚，再接入真正的维护表单。</p></div></div>
+        <div class="notice-banner"><Info :size="16" /><div><b>关于元数据编辑</b><p>当前仓库已具备数据集、字段、指标、码值、词根和统计制度的检索/详情接口，但没有覆盖这些实体的统一写入 API。本页不会伪造编辑能力。下一步应按实体定义可编辑字段、校验规则、变更留痕和导入回滚，再接入真正的维护表单。</p></div></div>
       </template>
     </section>
   </div>
@@ -213,7 +213,6 @@ const metadataCards = [
   { key: 'columns', label: '字段', description: '字段定义与类型', to: '/search?type=COLUMN', icon: Table2 },
   { key: 'metrics', label: '业务指标', description: '指标语义、时间与维度', to: '/metrics', icon: Activity },
   { key: 'codeTables', label: '标准码表', description: '码表及码值', to: '/code-tables', icon: Tags },
-  { key: 'standards', label: '数据标准', description: '标准定义与关联码表', to: '/standards', icon: BookOpen },
   { key: 'wordRoots', label: '词根索引', description: '字段命名词根', to: '/word-roots', icon: Boxes },
   { key: 'statSystems', label: '统计制度', description: '制度与报表口径', to: '/stat-systems', icon: Layers3 },
 ]

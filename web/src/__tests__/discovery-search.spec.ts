@@ -32,8 +32,9 @@ it('侧栏只保留目录，全局搜索按业务对象分组并保留日期和�
   expect(groups.flatMap(g=>g.items.map(i=>i.key))).not.toContain('search')
   const get=vi.spyOn(http,'get').mockImplementation(async path=>response(path))
   mount()
-  await vi.waitFor(()=>expect(host.querySelectorAll('article')).toHaveLength(6))
-  expect(get).toHaveBeenCalledTimes(6)
+  await vi.waitFor(()=>expect(host.querySelectorAll('article')).toHaveLength(5))
+  expect(get).toHaveBeenCalledTimes(5)
+  expect(get.mock.calls.some(([url])=>url.includes('standards'))).toBe(false)
   for(const [url,options] of get.mock.calls){
     expect(url.startsWith('/scoped/')).toBe(true)
     expect((options?.params as {period?:string})?.period).toBe(/metrics|reports|definitions/.test(url)?day:undefined)

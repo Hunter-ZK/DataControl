@@ -13,7 +13,7 @@
     <ReferenceEditor v-if="editor" :department="department" @unavailable="emit('unavailable')" :kind="kind" v-bind="editor" :busy="busy" @save="save" @cancel="close"/>
     <template v-else-if="!current">
       <div class="modes" aria-label="版本类别">
-        <button v-for="(name,key) in names" :key="key" :disabled="busy" :aria-pressed="kind===key" @click="reset(key)">{{name}}</button>
+        <button v-for="(name,key) in {codes:names.codes,definitions:names.definitions}" :key="key" :disabled="busy" :aria-pressed="kind===key" @click="reset(key)">{{name}}</button>
       </div>
       <form class="row" aria-label="筛选正式版本" @submit.prevent="load(0)">
         <el-input v-model="q" clearable maxlength="128" aria-label="版本关键词" :placeholder="hints[kind]"/>
@@ -127,7 +127,7 @@ function describe(s:ReferenceSpec){
   if(s.kind==='codes')return s.values.length+' 个码值'
   return s.clauses.length+' 条 · '+s.clauses.reduce((n,c)=>n+(c.items?.length||0),0)+' 处关联'
 }
-const kind=ref<ReferenceMode>('standards')
+const kind=ref<ReferenceMode>('codes')
 const rows=ref<Version[]>([]), current=ref<Version>(), previous=ref<Version|null>(null)
 const editor=ref<{existing?:Version;base?:Version;retirement?:boolean}>()
 const status=ref(''), q=ref(''), total=ref(0), offset=ref(0), busy=ref(false)

@@ -17,7 +17,6 @@ const groups = {
   reports:{label:'报表项',icon:'REFERENCE',hint:'定位报表、单元格和当期填报依据',endpoint:'reports/items'},
   assets:{label:'表与字段',icon:'TABLE',hint:'按业务目录和分层找表，查看字段及血缘',endpoint:'datasets'},
   definitions:{label:'统计制度',icon:'STAT_SYSTEM',hint:'从制度条款追溯报表和表项',endpoint:'references/definitions'},
-  standards:{label:'数据标准',icon:'STANDARD',hint:'核对同一标准在不同字段上的使用差异',endpoint:'references/standards'},
   codes:{label:'码表',icon:'CODE_TABLE',hint:'从代码或含义查找码表和引用字段',endpoint:'references/codes'},
 }
 type Kind=keyof typeof groups

@@ -6,6 +6,7 @@ from sqlalchemy import and_, case, func, literal, or_, select, true
 from sqlalchemy.orm import Session, joinedload, load_only
 
 from backend.app.api.assets import get_db
+from backend.app.repositories.assets import LAYER_ORDER
 from backend.app.api.auth import get_current_user
 from backend.app.core import access_policy, scoped_permissions as policy
 from backend.app.db.models import Catalog, Column, Dataset, Favorite, User
@@ -39,9 +40,6 @@ def payload(row):
     return {"assetId": row.asset_id, "tableName": row.table_name, "bizName": row.biz_name,
             "workspaceCode": row.workspace_code, "catalogCode": row.catalog_code,
             "description": row.biz_definition, "layerCode": row.layer_code, "status": row.status}
-
-
-LAYER_ORDER = {name: i for i, name in enumerate(("ODS", "DIM", "DWD", "DWS", "ADS", "OLVER"))}
 
 
 def _matches(stmt, terms):

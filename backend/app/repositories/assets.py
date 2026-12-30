@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from backend.app.db.models import Dataset
+
+
+LAYER_ORDER = {name: i for i, name in enumerate(("ODS", "DIM", "DWD", "DWS", "ADS", "OLVER"))}
 
 
 class AssetRepository:
@@ -51,6 +54,7 @@ class AssetRepository:
             query = query.where(*conditions)
         query = (
             query.order_by(
+                case(LAYER_ORDER, value=func.upper(Dataset.layer_code), else_=6),
                 Dataset.is_common.desc(),
                 Dataset.updated_at.desc(),
                 Dataset.asset_id.asc(),

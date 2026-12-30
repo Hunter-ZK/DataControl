@@ -47,7 +47,6 @@
                 <div><b>{{ dimension.label }}</b><code>{{ dimension.name }}</code></div>
                 <span>{{ dimension.dataType || '—' }}</span>
                 <RouterLink v-if="dimension.codeTableNo" :to="`/code-tables/${dimension.codeTableNo}`">{{ dimension.codeTableNo }}</RouterLink>
-                <RouterLink v-else-if="dimension.standardNo" :to="`/standards/${dimension.standardNo}`">{{ dimension.standardNo }}</RouterLink>
                 <em v-else>无关联码表</em>
               </article>
             </div>

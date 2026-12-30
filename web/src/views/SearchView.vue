@@ -1,7 +1,7 @@
 <template>
   <div class="dc-page atlas-search"><div class="dc-container">
     <header class="search-heading"><div><span class="dc-eyebrow">UNIFIED ASSET SEARCH</span><h1 class="dc-title">全局资产检索</h1>
-      <p class="dc-subtitle">找表、找字段、查指标、查标准。搜索结果按资产类型分组，一眼看清来源与层级。</p></div>
+      <p class="dc-subtitle">找表、找字段、查指标、查码表。搜索结果按资产类型分组，一眼看清来源与层级。</p></div>
       <RouterLink to="/catalog" class="catalog-switch"><FolderTree :size="19"/> 按业务目录浏览 <ArrowRight :size="16"/></RouterLink>
     </header>
     <section class="search-hero">
@@ -23,7 +23,7 @@
       </div>
       <div class="search-actions"><div v-if="q.trim()" class="query-meta"><span>关键词</span>
         <b v-for="term in terms" :key="term">{{term}}</b><span v-if="total">{{mode==='smart'?'候选':'匹配'}} {{total}} 项</span>
-      </div><div v-else class="query-meta"><span>支持按业务词、字段技术名、标准编码检索</span></div>
+      </div><div v-else class="query-meta"><span>支持按业务词、字段技术名、码值检索</span></div>
       <button @click="askAgent"><Sparkles :size="17"/>让 DataAgent 解释相关资产 <ArrowRight :size="16"/></button></div>
     </section>
     <section v-if="q.trim() && typeHighlights.length" class="type-highlights" aria-label="按资产类型查看">
@@ -81,7 +81,7 @@
           <button v-if="catalog" @click="selectCatalog(catalog)">{{catalogName}} ×</button>
           <button v-if="status" @click="selectStatus(status)">{{statusText(status)}} ×</button>
         </div>
-        <div v-if="!q.trim()" class="search-empty-state dc-card"><Search :size="39"/><h3>输入关键词，开始发现数据</h3><p>统一搜索数据集、字段、指标、码表、数据标准与统计制度。</p></div>
+        <div v-if="!q.trim()" class="search-empty-state dc-card"><Search :size="39"/><h3>输入关键词，开始发现数据</h3><p>统一搜索数据集、字段、指标、码表与统计制度。</p></div>
         <div v-else-if="loading" class="search-empty-state dc-card"><Search :size="33"/><h3>正在检索统一资产索引…</h3></div>
         <div v-else-if="!rows.length" class="search-empty-state dc-card"><Database :size="37"/><h3>没有找到符合条件的资产</h3><p>尝试更换关键词、清除目录筛选，或向 DataAgent 描述你的需求。</p></div>
         <template v-else>
@@ -177,7 +177,7 @@ async function deletePreset(preset:SearchPreset){
 const catalogEntries=ref<CatalogEntry[]>([])
 const catalogTree=computed(()=>buildCatalogTree(catalogEntries.value))
 const catalogName=computed(()=>flattenCatalogs(catalogTree.value).find(x=>x.code===catalog.value)?.name||catalog.value)
-const groupOrder=['TABLE','COLUMN','METRIC','CODE_TABLE','STANDARD','WORD_ROOT','STAT_SYSTEM']
+const groupOrder=['TABLE','COLUMN','METRIC','CODE_TABLE','WORD_ROOT','STAT_SYSTEM']
 const groupedRows=computed(()=>groupOrder.map(assetType=>({assetType,items:rows.value.filter(row=>row.assetType===assetType)})).filter(group=>group.items.length))
 const typeHighlights=computed(()=>groupOrder.map(key=>({key,label:typeLabels[key],count:Number(facets.value.assetTypes[key]||0)})).filter(x=>x.count>0))
 const FilterGroup = defineComponent({
@@ -253,7 +253,7 @@ async function runSearch(reset = false) {
     })
     if(seq!==searchSeq)return
     vectorStatus.value=result.vectorStatus||'not_requested'
-    rows.value = result.items
+    rows.value = result.items.filter(x=>x.assetType!=='STANDARD')
     total.value = result.total
     facets.value = result.facets
     await activityApi.recordSearch(value)

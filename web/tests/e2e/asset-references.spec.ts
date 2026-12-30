@@ -47,13 +47,12 @@ async function directory(page: Page) {
   return { seen, withdraw:()=>{withdrawn=true} }
 }
 
-test('标准与码表反查到字段详情，返回后保留条件，撤权后不保留旧值',async({page})=>{
+test('停用标准入口后码表反查到字段详情，返回后保留条件，撤权后不保留旧值',async({page})=>{
   const { seen, withdraw } = await directory(page)
   await page.goto('/scoped/standards')
-  await expect(page.locator('.references .detail h2')).toHaveText('S-CURRENCY')
-  await page.getByLabel('字段特征').selectOption('coded')
-  await expect.poll(()=>seen.some(u=>u.pathname.endsWith('/standards') && u.searchParams.get('feature')==='coded')).toBeTruthy()
-  await page.getByRole('button',{name:'码表 C01'}).click()
+  await expect(page.getByRole('navigation',{name:'主导航'})).not.toContainText('数据标准')
+  expect(seen.some(u=>u.pathname.endsWith('/standards'))).toBe(false)
+  await page.goto('/scoped/codes')
   await expect(page.getByRole('heading',{name:'码值与含义'})).toBeVisible()
   await expect(page.locator('.value-list')).toContainText('美元')
   await page.getByLabel('筛选码值').fill('cny')

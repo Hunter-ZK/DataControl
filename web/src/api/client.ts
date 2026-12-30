@@ -61,6 +61,7 @@ async function remove<T>(url: string): Promise<T> {
 }
 
 export interface DatasetBrief {
+  grain?:string;bizDefinition?:string
   assetId: string
   tableName: string
   bizName: string

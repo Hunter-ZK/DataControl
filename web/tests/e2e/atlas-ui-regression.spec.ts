@@ -13,7 +13,7 @@ test('Atlas navigation order stays stable when the naming workspace is added', a
   await page.goto('/')
   const nav=page.locator('.nav-group').filter({has:page.locator('.nav-section', {hasText:'数据理解'})})
   await expect(nav.locator('.nav-item')).toHaveText([
-    '业务指标', '数据标准', '标准码表', '统计制度', '词根索引',
+    '业务指标', '标准码表', '统计制度', '词根索引',
   ])
   const work=page.locator('.nav-group').filter({has:page.locator('.nav-section',{hasText:'工作空间'})})
   await expect(work.locator('.nav-item')).toHaveText(['首页','智能问数','字段规范化命名','SQL 合成测试'])

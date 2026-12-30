@@ -8,8 +8,10 @@
       <button class="metric" v-for="item in data.data" :key="item.id" @click="emit('open',{metricId:item.id,period:day})">
         <span>{{item.name}}<small> {{item.code}} · v{{item.version}}</small>
           <small class="context">{{[item.systemName,item.topic,item.unit].filter(Boolean).join(' · ')}}</small>
+          <small v-if="columnId" class="context">{{item.definition}} · 公式 {{item.formula}}</small>
           <small v-for="cell in coordinates(item)" :key="cell.formCode+cell.itemCode+cell.position" class="context">
             {{cell.formCode}} · {{cell.position}}　{{cell.columnName}} · {{frequencies[cell.frequency]}}
+            <template v-if="columnId"> · 可加维度 {{cell.additiveDimensions?.join('、')||'无'}}</template>
             {{cell.dimensions.length?' × '+cell.dimensions.join(' × '):'合计'}}
           </small>
         </span>
@@ -31,10 +33,10 @@ import { http } from '@/api/client'
 import { today } from '@/api/scopedReports'
 import {frequencies, type Metric, type MetricPage } from '@/api/metricLibrary'
 
-const props=defineProps<{datasetId?:string; reportVersionId?:string; period?:string}>()
+const props=defineProps<{datasetId?:string; columnId?:string; reportVersionId?:string; period?:string}>()
 function coordinates(item:Metric){
   const ref=item.references?.find(r=>r.versionId===props.reportVersionId)
-  return (item.results||[]).filter(cell=>props.datasetId?cell.datasetId===props.datasetId:
+  return (item.results||[]).filter(cell=>props.datasetId?cell.datasetId===props.datasetId && (!props.columnId||props.columnId===cell.columnId):
     ref && ref.reportCode.toLowerCase()===cell.formCode.toLowerCase() &&
     ref.itemCode.toLowerCase()===cell.itemCode.toLowerCase() && ref.formVersion===cell.formVersion).slice(0,3)
 }
@@ -52,11 +54,11 @@ async function load(from:number) {
   if(!props.datasetId && !props.reportVersionId) {failed.value=true;return}
   try {
     const result=await http.get<MetricPage>('/scoped/metrics',{signal:controller.signal,
-      params:{datasetId:props.datasetId,reportVersionId:props.reportVersionId,period:day.value,offset:from,limit:size}})
+      params:{datasetId:props.datasetId,columnId:props.columnId,reportVersionId:props.reportVersionId,period:day.value,offset:from,limit:size}})
     if(!controller.signal.aborted){data.value=result.data;offset.value=from}
   } catch {if(!controller.signal.aborted)failed.value=true}
 }
-watch(()=>[props.datasetId,props.reportVersionId,props.period],()=>void load(0),{immediate:true})
+watch(()=>[props.datasetId,props.columnId,props.reportVersionId,props.period],()=>void load(0),{immediate:true})
 onBeforeUnmount(()=>active?.abort())
 </script>
 

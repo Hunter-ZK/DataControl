@@ -174,7 +174,7 @@ onBeforeUnmount(()=>controller?.abort())
             </div>
             <p v-if="!row.reports?.length" class="note">本版本暂无当期可查看的关联表项。</p>
           </section>
-          <section v-if="row.bindings" aria-label="标准应用与码表引用">
+          <section v-if="row.bindings" aria-label="字段引用">
             <h3>{{kind==='standards'?'落标核对':'引用范围'}} · {{row.bindings.total}} 个当前字段</h3>
             <template v-if="kind==='standards'">
               <p class="note">按同部门、同标准编号核对当前字段的类型、单位和码表编号。仅检查明确规定的属性，未检验实际取值和业务语义。</p>

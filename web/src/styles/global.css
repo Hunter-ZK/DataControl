@@ -61,3 +61,14 @@ a { text-decoration: none; color: inherit; }
 .dc-table td { font-size: 14px; }
 .dc-chip { font-variant-numeric: tabular-nums; }
 .el-button:not(.el-button--small,.is-link,.is-text) { min-height: 36px; }
+
+/* Each badge retains the layer code as well as its colour. */
+[data-layer]{--layer-bg:#eef1f5;--layer-ink:#506178}
+[data-layer="ODS"]{--layer-bg:#e4efff;--layer-ink:#2156b8}
+[data-layer="DIM"]{--layer-bg:#dff5fb;--layer-ink:#00647e}
+[data-layer="DWD"]{--layer-bg:#def6ef;--layer-ink:#05735e}
+[data-layer="DWS"]{--layer-bg:#eee8ff;--layer-ink:#6540aa}
+[data-layer="ADS"]{--layer-bg:#fff0d6;--layer-ink:#88530e}
+[data-layer="OLVER"]{--layer-bg:#fce4ec;--layer-ink:#aa315d}
+.dc-page :is(.layer-badge,.dc-chip,.layer-tabs button)[data-layer]{background:var(--layer-bg)!important;color:var(--layer-ink)!important}
+.dc-page .layer-tabs button.active[data-layer]{box-shadow:inset 0 0 0 1.5px var(--layer-ink)}

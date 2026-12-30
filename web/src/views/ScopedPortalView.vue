@@ -97,7 +97,7 @@ provide(enabledKey,computed(()=>user.value?.correctionsEnabled===true))
 const desktop = document.querySelector('meta[name="dc-desktop"]') !== null
 const page = computed<Section>(()=>{
   const key=String(route.params.section || '')
-  return Object.prototype.hasOwnProperty.call(sections,key) ? key as Section : 'home'
+  return key!=='standards' && Object.prototype.hasOwnProperty.call(sections,key) ? key as Section : 'home'
 })
 // Search terms, results, user questions and evidence never enter URLs or history.
 // Persist identifiers only for the active session user. Re-fetch each detail after navigation.

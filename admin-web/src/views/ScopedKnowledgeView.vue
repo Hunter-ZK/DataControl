@@ -5,7 +5,7 @@
       <button :aria-pressed="!reportMode && !metricMode && !extraMode" :disabled="busy" title="业务规则" aria-label="业务规则" @click="setMode(false)"><BookOpen :size="19"/><span>业务规则</span></button>
       <button :aria-pressed="reportMode" :disabled="busy" title="报送口径" aria-label="报送口径" @click="setMode(true)"><Table2 :size="19"/><span>报送口径</span></button>
       <button v-if="metricsEnabled" :aria-pressed="metricMode" :disabled="busy" title="指标治理" aria-label="指标治理" @click="setMode(false,true)"><ChartNoAxesCombined :size="19"/><span>指标治理</span></button>
-      <button :aria-pressed="extraMode==='registry'" :disabled="busy" title="标准与制度治理" aria-label="标准与制度治理" @click="setMode(false,false,'registry')"><BookOpen :size="19"/><span>标准与制度治理</span></button>
+      <button :aria-pressed="extraMode==='registry'" :disabled="busy" title="码表与制度治理" aria-label="码表与制度治理" @click="setMode(false,false,'registry')"><BookOpen :size="19"/><span>码表与制度治理</span></button>
       <button v-if="can('review') && metricsEnabled" :aria-pressed="extraMode==='cases'" :disabled="busy" title="复用案例审核" aria-label="复用案例审核" @click="setMode(false,false,'cases')"><ShieldCheck :size="19"/><span>复用案例审核</span></button>
       <p>编制、审核和发布需由不同账户完成。</p>
     </nav>
@@ -83,7 +83,7 @@ const actions=computed(()=>departments.value.find(d=>d.id===department.value)?.a
 const can=(action:string)=>actions.value.includes(action)
 const duties=computed(()=>[can('author')?'编制员':'',can('review')?'审核员':'',can('publish')?'发布员':''].filter(Boolean))
 const emit=defineEmits<{section:[label:string]}>()
-watchEffect(()=>emit('section',extraMode.value==='registry'?'标准与制度治理':extraMode.value==='cases'?'复用案例审核':metricMode.value?'指标治理':reportMode.value?'报送口径':'业务规则'))
+watchEffect(()=>emit('section',extraMode.value==='registry'?'码表与制度治理':extraMode.value==='cases'?'复用案例审核':metricMode.value?'指标治理':reportMode.value?'报送口径':'业务规则'))
 function msg(e:unknown){const detail=axios.isAxiosError(e)?e.response?.data?.detail:undefined;return typeof detail==='string'?detail:'操作失败，请刷新后重试'}
 let epoch=0,assetEpoch=0
 async function load(){const id=department.value,token=++epoch;selected.value=null;rules.value=[];error.value='';if(extraMode.value==='cases'&&(!can('review')||!metricsEnabled.value))extraMode.value='';if(!id||reportMode.value||metricMode.value||extraMode.value){busy.value=false;return}busy.value=true;try{const list=await api.rules(id,offset.value);if(token===epoch)rules.value=list}catch(e){if(token===epoch)error.value=msg(e)}finally{if(token===epoch)busy.value=false}}

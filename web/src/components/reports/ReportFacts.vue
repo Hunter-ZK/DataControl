@@ -22,9 +22,8 @@
       <div><dt>来源字段</dt><dd><code>{{ row.tableName }}.{{ row.columnName }}</code></dd></div>
     </dl>
     <details>
-      <summary>标准、过滤条件与关联约束</summary>
+      <summary>过滤条件与关联约束</summary>
       <dl>
-        <div><dt>标准编号</dt><dd>{{ row.standardNo || '未绑定' }}</dd></div>
         <div><dt>码表编号</dt><dd>{{ row.codeTableNo || '未绑定' }}</dd></div>
         <div><dt>过滤条件</dt><dd>{{ row.filters || '未说明' }}</dd></div>
         <div><dt>空值处理</dt><dd>{{ row.nullPolicy || '未说明' }}</dd></div>

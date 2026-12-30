@@ -82,8 +82,7 @@ test('switch periods, compare, check source, report a discrepancy and follow up'
 })
 test('historical results are read-only and revocation clears details before copying', async ({page}) => {
   const {click,requests,revoke} = await setup(page)
-  await click('数据标准')
-  await expect(page.getByRole('button',{name:'码表 REGION'})).toBeVisible()
+  await expect(page.getByRole('button',{name:'数据标准'})).toHaveCount(0)
   await click('统计制度')
   await page.getByLabel('按当时已知的资料回看').check()
   await page.getByLabel('记录截止时间').fill('2026-01-01T09:00')

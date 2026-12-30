@@ -144,7 +144,6 @@
                 <span v-if="item.domainName">{{item.domainName}}</span>
                 <button class="table-link" @click="openTable(item)"><Database :size="14"/>{{ item.bizName }} · {{ item.tableName }}</button>
                 <button v-if="mode==='standards' && item.codeTableNo" class="link" @click="cross('codes',item.codeTableNo)">码表 {{ item.codeTableNo }} <ArrowUpRight :size="13"/></button>
-                <button v-if="mode==='codes' && item.standardNo" class="link" @click="cross('standards',item.standardNo)">标准 {{ item.standardNo }} <ArrowUpRight :size="13"/></button>
               </div>
             </article>
           </div>

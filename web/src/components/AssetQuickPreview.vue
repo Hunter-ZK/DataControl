@@ -68,7 +68,6 @@ const facts=computed(()=>[
   {label:'所属数据集',value:value('datasetId')},
   {label:'数仓层级',value:value('layerCode')},
   {label:'统计时间字段',value: typeof detail.value?.time==='object' && detail.value.time ? String((detail.value.time as Record<string,unknown>).field||'') : ''},
-  {label:'关联数据标准',value:value('standardNo')},
   {label:'关联码表',value:value('codeTableNo')},
   {label:'负责人员',value:value('techOwner')},
 ].filter(x=>x.value).slice(0,6))

@@ -5,7 +5,7 @@
         <div class="hero-lead">
           <span class="dc-eyebrow">✦ DATA INTELLIGENCE WORKSPACE</span>
           <h1>数据触手可及，<em>分析从此开始。</em></h1>
-          <p>统一连接数仓资产、业务指标与统计标准。快速找数，理解口径，让 DataAgent 帮你生成可信 SQL。</p>
+          <p>统一连接数仓资产、业务指标与统计制度。快速找数，理解口径，让 DataAgent 帮你生成可信 SQL。</p>
         </div>
         <div class="hero-art" aria-hidden="true">
           <div class="orbital-ring orbital-ring-a"></div><div class="orbital-ring orbital-ring-b"></div>
@@ -53,7 +53,7 @@
       <section class="quick-capabilities" aria-label="核心功能">
         <RouterLink to="/catalog" class="capability">
           <span class="cap-icon cap-blue"><Database :size="27"/></span>
-          <span><b>资产目录</b><small>按业务层级逐层浏览数据资产</small></span><ArrowUpRight :size="19"/>
+          <span><b>数据集目录</b><small>按业务层级逐层浏览数据资产</small></span><ArrowUpRight :size="19"/>
         </RouterLink>
         <RouterLink to="/metrics" class="capability">
           <span class="cap-icon cap-purple"><ChartNoAxesCombined :size="27"/></span>
@@ -61,7 +61,7 @@
         </RouterLink>
         <RouterLink to="/code-tables" class="capability">
           <span class="cap-icon cap-cyan"><BookOpenCheck :size="27"/></span>
-          <span><b>标准规范</b><small>码表、标准与字段词根</small></span><ArrowUpRight :size="19"/>
+          <span><b>码表与词根</b><small>码值含义与字段词根</small></span><ArrowUpRight :size="19"/>
         </RouterLink>
         <RouterLink to="/agent" class="capability cap-agent">
           <span class="cap-icon cap-violet"><Sparkles :size="27"/></span>
@@ -70,7 +70,7 @@
       </section>
       <div class="workspace-heading">
         <div><span class="dc-eyebrow">YOUR WORKSPACE</span><h2>继续你的工作</h2></div>
-        <RouterLink to="/catalog">浏览资产目录 <ArrowUpRight :size="14"/></RouterLink>
+        <RouterLink to="/catalog">浏览数据集目录 <ArrowUpRight :size="14"/></RouterLink>
       </div>
       <div class="workspace-grid">
         <section class="dc-card recent-panel">
@@ -132,7 +132,6 @@ function assetRoute(item: {assetType: string;assetId: string;technicalName: stri
     case 'COLUMN': return {name: 'field', params: {id:item.assetId}}
     case 'METRIC': return {name:'metric',params:{code}}
     case 'CODE_TABLE': return {name:'codeTable',params:{no:code}}
-    case 'STANDARD': return {name:'standard',params:{no:code}}
     case 'WORD_ROOT': return {name:'wordRoot',params:{root:code}}
     case 'STAT_SYSTEM': return {name:'statSystem',params:{code}}
     default: return {name:'search',query:{q:code}}
@@ -160,7 +159,7 @@ async function submitSearch() {
   try {
     const result = await assetApi.search(query,{limit:8})
     if (query===resultKeyword.value) {
-      assetResults.value=result.items
+      assetResults.value=result.items.filter(x=>x.assetType!=='STANDARD')
       resultTotal.value=result.total
     }
   } catch { assetResults.value=[]; resultTotal.value=0 }

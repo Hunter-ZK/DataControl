@@ -12,7 +12,7 @@
   </header>
   <div class="chart">
     <div class="legend">
-      <span><KeyRound :size="12" />主键</span>
+
       <span v-if="!pin" class="sample">表关系</span><span class="sample mapped">字段映射</span>
       <span class="sample unknown">推断或待核验</span>
       <span class="mobile-hint">追踪时上下游字段同步高亮</span>
@@ -57,10 +57,10 @@
               <div v-for="col in card.visible" :key="col.assetId" class="field" :data-column="col.assetId"
                 :class="{selected:lane.center && pin===col.assetId,'has-link':card.counts.has(col.assetId),hit:!!pin && card.counts.has(col.assetId)}">
                 <button class="field-name" :title="describe(col)"
-                  :aria-label="(lane.center?'追踪字段 ':'查看字段 ')+card.table+'.'+col.columnName+(col.isPrimaryKey?' 主键':'')"
+                  :aria-label="(lane.center?'追踪字段 ':'查看字段 ')+card.table+'.'+col.columnName"
                   :aria-pressed="lane.center?pin===col.assetId:undefined"
                   @click="lane.center?emit('trace',col.assetId):emit('open',card.id,col.assetId)">
-                  <KeyRound v-if="col.isPrimaryKey" class="pk" :size="13" aria-label="主键"/>
+
                   <span class="identity">
                     <code>{{ col.columnName }}</code>
                     <small v-if="col.cnName || col.dataType">{{ col.cnName || col.dataType }}</small>
@@ -71,7 +71,7 @@
                   title="查看字段详情" @click="emit('open',card.id,col.assetId)"><ArrowUpRight :size="14"/></button>
               </div>
             </div>
-            <div v-else-if="card.columns" class="missing">{{ card.columns.length ? '未登记主键' : '暂无可见字段' }}</div>
+            <div v-else-if="card.columns" class="missing">{{ card.columns.length ? '暂无匹配字段' : '暂无可见字段' }}</div>
             <button v-if="card.canFold" class="fold" :aria-expanded="card.unfolded"
               :aria-label="(card.unfolded?'收起':'展开')+card.table+'的其他字段'" @click="toggle(card.key)">
               <component :is="card.unfolded?ChevronUp:ChevronDown" :size="14"/>
@@ -87,7 +87,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
-import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Database, GitFork, KeyRound, Search, X } from 'lucide-vue-next'
+import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Database, GitFork, Search, X } from 'lucide-vue-next'
 import type { ScopedDatasetDetail, ScopedFieldLink, ScopedLineageNode } from '@/api/client'
 
 export type ScopedNeighbour = {id:string; name:string; table:string; direction:string; proof:string; fieldOnly?:boolean}
@@ -108,7 +108,7 @@ function toggle(key:string){
   else unfolded.value.add(key)
 }
 function describe(col:Column){
-  return [col.columnName,col.cnName,col.dataType,col.isPrimaryKey?'主键':''].filter(Boolean).join(' · ')
+  return [col.columnName,col.cnName,col.dataType].filter(Boolean).join(' · ')
 }
 function turn(lane:{index:number;page:number},change:number){pages.value[lane.index]=lane.page+change}
 watch(perLane,(size,old)=>{ pages.value=pages.value.map(page=>Math.floor(page*old/size)) })
@@ -150,8 +150,10 @@ const lanes=computed(()=>{
         const key=index+'-'+link.id
         const counts=byAsset.get(link.id)??new Map<string,number>()
         const columns=center?centerColumns.value:props.nodes.get(link.id)?.columns
-        const ordered=[...(columns??[])].sort((a,b)=>Number(!!b.isPrimaryKey)-Number(!!a.isPrimaryKey)||a.ordinalNo-b.ordinalNo)
-        const folded=ordered.filter(c=>c.isPrimaryKey||((reveal.value||props.pin)&&counts.has(c.assetId)))
+        const ordered=[...(columns??[])].sort((a,b)=>Number(counts.has(b.assetId))-Number(counts.has(a.assetId))||a.ordinalNo-b.ordinalNo)
+        const folded=reveal.value||props.pin
+          ? ordered.filter(c=>counts.has(c.assetId))
+          : ordered.slice(0,Math.min(4,Math.ceil(ordered.length/2)))
         const hidden=ordered.length-folded.length
         return {...link,key,counts,columns,hidden,canFold:!center && hidden>0,unfolded:unfolded.value.has(key),
           label:link.fieldOnly?'仅字段关联':link.proof,confirmed:!link.fieldOnly && link.proof==='已确认',

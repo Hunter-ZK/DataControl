@@ -7,7 +7,7 @@ const props=defineProps<{profile:ReferenceProfile; kind:DictionaryMode; focus?:F
 const emit=defineEmits<{choose:[focus?:Focus]}>()
 const labels:Record<Attribute,string>={label:'字段名称',type:'数据类型',unit:'计量单位',codeTable:'取值码表',standard:'引用标准'}
 const facets=computed(()=>{
-  const attributes:Attribute[]=props.kind==='codes'?['standard','label']:['label','type','unit','codeTable']
+  const attributes:Attribute[]=props.kind==='codes'?['label']:['label','type','unit','codeTable']
   return attributes.flatMap(attribute=>{
     const group=props.profile[attribute]
     if(!group || (group.count===1 && !group.items[0]?.value))return []

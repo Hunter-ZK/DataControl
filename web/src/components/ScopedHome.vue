@@ -8,7 +8,7 @@
           <form class="hero-search" role="search" @submit.prevent="submitSearch">
             <Search :size="20" aria-hidden="true"/>
             <input v-model="keyword" @input="suggest" @keydown.esc="clearResults" maxlength="128"
-              placeholder="搜表与字段、指标、报表项、标准、码表或制度"
+              placeholder="搜表与字段、指标、报表项、码表或制度"
               aria-label="数据资产检索与 DataAgent 统一入口"/>
             <kbd aria-hidden="true">{{shortcut}}</kbd>
             <button type="submit" class="search-primary">检索资产 <ArrowRight :size="16"/></button>
@@ -28,7 +28,7 @@
             </div>
             <p v-if="searching" class="dc-empty">正在检索数据资产…</p>
             <p v-else-if="searchError" class="dc-empty" role="alert">快速匹配暂不可用，按回车可分类型检索。</p>
-            <p v-else-if="!results.length" class="dc-empty">快捷预览暂无匹配。按回车继续搜索标准、码表和统计制度。</p>
+            <p v-else-if="!results.length" class="dc-empty">快捷预览暂无匹配。按回车继续搜索码表和统计制度。</p>
             <button v-for="row in results" :key="row.type + row.id"
               class="row-action suggest-item" @click="open(row)">
               <AssetIcon :type="row.type" :size="19"/>
@@ -42,7 +42,7 @@
       <section class="quick-capabilities" aria-label="核心功能">
         <button class="capability" @click="navigate('assets')">
           <span class="cap-icon cap-blue"><FolderTree :size="23"/></span>
-          <span><b>资产目录</b><small>按业务主题找表和字段</small></span><ChevronRight :size="19"/>
+          <span><b>数据集目录</b><small>按业务主题找表和字段</small></span><ChevronRight :size="19"/>
         </button>
         <button class="capability" @click="navigate(metricsEnabled===false?'definitions':'metrics',{period})">
           <span class="cap-icon cap-purple"><ChartNoAxesCombined :size="23"/></span>
@@ -52,9 +52,9 @@
           <span class="cap-icon cap-report"><Table2 :size="23"/></span>
           <span><b>报送专题</b><small>定位报表与单元格</small></span><ChevronRight :size="18"/>
         </button>
-        <button class="capability" @click="navigate('standards')">
+        <button class="capability" @click="navigate('codes')">
           <span class="cap-icon cap-cyan"><BookOpenCheck :size="23"/></span>
-          <span><b>数据标准</b><small>核对字段定义与引用差异</small></span><ChevronRight :size="19"/>
+          <span><b>码表</b><small>查编码、含义与引用字段</small></span><ChevronRight :size="19"/>
         </button>
       </section>
       <div class="workspace-grid">
@@ -163,7 +163,7 @@ import WorkspaceArt from './WorkspaceArt.vue'
 import AssetIcon from '@/components/AssetIcon.vue'
 
 const props=defineProps<{metricsEnabled?:boolean;period?:string}>()
-type Page = 'metrics' | 'assets' | 'search' | 'reports' | 'agent' | 'definitions' | 'standards' | 'overview'
+type Page = 'metrics' | 'assets' | 'search' | 'reports' | 'agent' | 'definitions' | 'codes' | 'overview'
 const discovery=ref<MetricDiscovery>()
 const home=new AbortController()
 type Chat = { id:string; label:string; period:string }

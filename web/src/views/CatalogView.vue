@@ -2,7 +2,7 @@
   <div class="dc-page catalog-atlas"><div class="dc-container">
     <header class="dc-page-head">
       <div><span class="dc-eyebrow">DATA ASSET DIRECTORY</span>
-        <h1 class="dc-title">资产目录<span class="heading-accent"> / Explore</span></h1>
+        <h1 class="dc-title">数据集目录<span class="heading-accent"> / Explore</span></h1>
         <p class="dc-subtitle">沿业务主题逐级发现数据资产，再按数仓分层定位数据集。</p>
       </div>
       <RouterLink to="/search" class="explore-link"><Search :size="18"/> 切换到全局检索 <ArrowUpRight :size="17"/></RouterLink>
@@ -16,7 +16,7 @@
       <aside class="tree-pane dc-card">
         <div class="pane-title"><div><FolderTree :size="21"/><b>业务目录</b></div><span>{{ allCatalogs.length }} 个</span></div>
         <el-input v-model="treeKeyword" clearable placeholder="查找业务目录" class="tree-filter" :prefix-icon="Search"/>
-        <button class="tree-all" :class="{active:!selected}" @click="chooseCatalog('')"><Layers3 :size="20"/><span>全部资产目录</span><ChevronRight :size="16"/></button>
+        <button class="tree-all" :class="{active:!selected}" @click="chooseCatalog('')"><Layers3 :size="20"/><span>全部数据集目录</span><ChevronRight :size="16"/></button>
         <div class="tree-scroll">
           <el-tree ref="treeRef" :data="catalogTree" node-key="code" highlight-current
             default-expand-all :expand-on-click-node="false" :filter-node-method="filterTreeNode"
@@ -56,21 +56,26 @@
             </div>
           </div>
           <div class="layer-tabs" role="group" aria-label="数仓分层">
-            <button v-for="option in layerOptions" :key="option.value" :class="{active:selectedLayer===option.value}"
+            <button v-for="option in layerOptions" :key="option.value" :data-layer="option.value||undefined" :class="{active:selectedLayer===option.value}"
               @click="chooseLayer(option.value)">{{option.name}}</button>
             <span>仅展示当前目录直属数据集</span>
           </div>
           <div v-if="loading" class="dc-empty">正在读取数据集…</div>
           <div v-else-if="!rows.length" class="dc-empty"><Database :size="29"/><p>当前筛选下暂无数据集。可进入下级目录或切换数仓层级。</p></div>
           <div v-else class="dataset-table">
-            <RouterLink v-for="item in rows" :key="item.assetId" :to="`/datasets/${item.assetId}`" class="dataset-row">
+            <el-popover v-for="item in rows" :key="item.assetId" :trigger="['hover','focus']" :width="350" :show-after="280" :persistent="false">
+              <template #reference><RouterLink :to="`/datasets/${item.assetId}`" class="dataset-row">
               <AssetIcon type="TABLE" :size="23"/>
-              <div class="dataset-info"><b>{{item.bizName}}</b><code>{{item.tableName}}</code><small>{{item.catalogCode}} · {{item.workspaceCode || '工作空间未登记'}}</small></div>
+              <div class="dataset-info"><b>{{item.tableName}}</b><code>{{item.bizName}}</code><small>{{item.catalogCode}} · {{item.workspaceCode || '工作空间未登记'}}</small></div>
               <span class="layer-badge" :data-layer="item.layerCode">{{item.layerCode}}</span>
               <span class="dataset-owner">{{item.techOwner || '未登记负责人'}}</span>
               <span class="dataset-frequency">{{item.updateFreq || '—'}}</span>
               <ChevronRight :size="20" class="row-arrow"/>
-            </RouterLink>
+            </RouterLink></template>
+              <strong>{{item.tableName}}</strong> · {{item.bizName}}
+              <p>{{item.bizDefinition||'定义待补充'}}</p>
+              <div>{{item.grain||'粒度待补充'}} · {{item.updateFreq||'频率待补充'}}</div>
+            </el-popover>
           </div>
           <footer v-if="total>pageSize" class="pager">
             <span>第 {{startRow}}–{{endRow}} 条，共 {{total}} 条</span>
@@ -104,7 +109,7 @@ const allCatalogs=computed(()=>flattenCatalogs(catalogTree.value))
 const activeNode=computed(()=>allCatalogs.value.find(node=>node.code===selected.value))
 const selectedPath=computed(()=>activeNode.value?.path||[])
 const childNodes=computed(()=>activeNode.value?.children||catalogTree.value)
-const layerOptions=[{value:'',name:'全部层级'},{value:'DWD',name:'DWD'},{value:'DWS',name:'DWS'},{value:'ADS',name:'ADS'},{value:'ODS',name:'ODS'},{value:'DIM',name:'DIM'}]
+const layerOptions=[{value:'',name:'全部层级'},...['ODS','DIM','DWD','DWS','ADS','OLVER'].map(value=>({value,name:value}))]
 const totalPages=computed(()=>Math.max(1,Math.ceil(total.value/pageSize)))
 const startRow=computed(()=>total.value?(page.value-1)*pageSize+1:0)
 const endRow=computed(()=>Math.min(page.value*pageSize,total.value))
