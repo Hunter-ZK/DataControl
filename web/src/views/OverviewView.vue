@@ -1,43 +1,33 @@
 <template>
-  <div class="dc-page"><div class="dc-container">
-    <section class="dc-page-head"><div><span class="dc-eyebrow">DATA OVERVIEW</span><h1 class="dc-title">数据资产概览</h1><p class="dc-subtitle">{{ scopedPortal ? '按当前授权范围汇总数据表、字段、业务目录与数仓分层。' : '从资产规模、数仓分层和业务目录查看整体数据资产情况。' }}</p></div></section>
+  <ScopedOverview v-if="scopedPortal" :initial-range="initialRange" @catalog="emit('catalog',$event)"
+    @range="emit('range',$event)" @asset="emit('asset',$event)"/>
+  <div v-else class="dc-page"><div class="dc-container">
+    <section class="dc-page-head"><div><span class="dc-eyebrow">DATA OVERVIEW</span><h1 class="dc-title">数据资产概览</h1><p class="dc-subtitle">从资产规模、数仓分层和业务目录查看整体数据资产情况。</p></div></section>
     <el-alert v-if="error" title="资产概览暂时不可用，请稍后刷新。" type="error" :closable="false" />
-    <section v-if="scopedPortal" class="dc-grid-4">
-      <article class="dc-card dc-stat" v-for="stat in stats" :key="stat.name"><AssetIcon :type="stat.type" :size="22"/><small>{{stat.name}}</small><strong>{{index ? fmt(stat.count) : '—'}}</strong><span>{{stat.hint}}</span></article>
-    </section>
-    <section v-else class="dc-grid-4"><article class="dc-card dc-stat"><AssetIcon type="TABLE" :size="22"/><small>数据集</small><strong>{{fmt(data.tableCount)}}</strong><span>已登记资产表</span></article><article class="dc-card dc-stat"><AssetIcon type="COLUMN" :size="22"/><small>字段</small><strong>{{fmt(data.columnCount)}}</strong><span>字段级元数据</span></article><article class="dc-card dc-stat"><AssetIcon type="METRIC" :size="22"/><small>业务指标</small><strong>{{fmt(data.metricCount)}}</strong><span>已定义指标口径</span></article><article class="dc-card dc-stat"><AssetIcon type="CODE_TABLE" :size="22"/><small>标准码表</small><strong>{{fmt(data.codeTableCount)}}</strong><span>统一标准与码值</span></article></section>
+    <section class="dc-grid-4"><article class="dc-card dc-stat"><AssetIcon type="TABLE" :size="22"/><small>数据集</small><strong>{{fmt(data.tableCount)}}</strong><span>已登记资产表</span></article><article class="dc-card dc-stat"><AssetIcon type="COLUMN" :size="22"/><small>字段</small><strong>{{fmt(data.columnCount)}}</strong><span>字段级元数据</span></article><article class="dc-card dc-stat"><AssetIcon type="METRIC" :size="22"/><small>业务指标</small><strong>{{fmt(data.metricCount)}}</strong><span>已定义指标口径</span></article><article class="dc-card dc-stat"><AssetIcon type="CODE_TABLE" :size="22"/><small>标准码表</small><strong>{{fmt(data.codeTableCount)}}</strong><span>统一标准与码值</span></article></section>
     <div class="overview-grid">
-      <section class="dc-card panel"><div class="panel-head"><div><span class="dc-eyebrow">BUSINESS CATALOG</span><h2>业务目录分布</h2></div><el-button v-if="scopedPortal" link type="primary" @click="emit('catalog','')">进入资产目录</el-button><RouterLink v-else to="/catalog">进入资产目录</RouterLink></div><div class="catalog-grid"><article v-for="c in data.topCatalogs||[]" :key="c.code"><div><el-button v-if="scopedPortal" link type="primary" @click="emit('catalog',c.code)">{{c.name}}</el-button><b v-else>{{c.name}}</b><code>{{c.code}}</code></div><strong>{{c.tableCount}}</strong></article></div></section>
+      <section class="dc-card panel"><div class="panel-head"><div><span class="dc-eyebrow">BUSINESS CATALOG</span><h2>业务目录分布</h2></div><RouterLink to="/catalog">进入资产目录</RouterLink></div><div class="catalog-grid"><article v-for="c in data.topCatalogs||[]" :key="c.code"><div><b>{{c.name}}</b><code>{{c.code}}</code></div><strong>{{c.tableCount}}</strong></article></div></section>
       <section class="dc-card panel"><span class="dc-eyebrow">WAREHOUSE LAYERS</span><h2>数仓分层</h2><div class="layers"><div v-for="x in data.layers||[]" :key="x.layerCode"><span><b>{{x.layerCode}}</b><em>{{x.tableCount}} 个数据集</em></span><div class="bar"><i :style="{width:bar(x.tableCount)}"/></div></div></div></section>
     </div>
-    <section v-if="!scopedPortal" class="dc-card standards"><span class="dc-eyebrow">REFERENCE ASSETS</span><h2>标准资产规模</h2><div class="reference-stats"><RouterLink to="/standards"><AssetIcon type="STANDARD" :size="20"/><strong>{{fmt(data.standardCount)}}</strong><span>数据标准</span></RouterLink><RouterLink to="/word-roots"><AssetIcon type="WORD_ROOT" :size="20"/><strong>{{fmt(data.wordRootCount)}}</strong><span>词根</span></RouterLink><RouterLink to="/stat-systems"><AssetIcon type="STAT_SYSTEM" :size="20"/><strong>{{fmt(data.statSystemCount)}}</strong><span>统计制度</span></RouterLink></div></section>
+    <section class="dc-card standards"><span class="dc-eyebrow">REFERENCE ASSETS</span><h2>标准资产规模</h2><div class="reference-stats"><RouterLink to="/standards"><AssetIcon type="STANDARD" :size="20"/><strong>{{fmt(data.standardCount)}}</strong><span>数据标准</span></RouterLink><RouterLink to="/word-roots"><AssetIcon type="WORD_ROOT" :size="20"/><strong>{{fmt(data.wordRootCount)}}</strong><span>词根</span></RouterLink><RouterLink to="/stat-systems"><AssetIcon type="STAT_SYSTEM" :size="20"/><strong>{{fmt(data.statSystemCount)}}</strong><span>统计制度</span></RouterLink></div></section>
   </div></div>
 </template>
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { assetApi, scopedAssetApi, type ScopedCatalogIndex } from '@/api/client'
+import { assetApi } from '@/api/client'
 import AssetIcon from '@/components/AssetIcon.vue'
-const props=defineProps<{scopedPortal?:boolean}>()
-const emit=defineEmits<{catalog:[code:string]}>()
-const index=ref<ScopedCatalogIndex>()
+import ScopedOverview from '@/components/ScopedOverview.vue'
+import type { OverviewRange } from '@/api/assetOverview'
+const props=defineProps<{scopedPortal?:boolean;initialRange?:OverviewRange}>()
+const emit=defineEmits<{catalog:[code:string];asset:[id:string];range:[range:OverviewRange]}>()
 const error=ref(false)
-const stats=computed(()=>[
-  {type:'TABLE',name:'数据集',count:index.value?.datasets||0,hint:'当前可访问的表'},
-  {type:'COLUMN',name:'字段',count:index.value?.fields||0,hint:'授权表包含的字段'},
-  {type:'CATALOG',name:'业务目录',count:index.value?.data.length||0,hint:'含可用数据集的目录'},
-  {type:'TABLE',name:'数仓分层',count:index.value?.layers.length||0,hint:'可见资产所处分层'},
-])
 const data=reactive<any>({tableCount:0,columnCount:0,metricCount:0,codeTableCount:0,standardCount:0,wordRootCount:0,statSystemCount:0,layers:[],topCatalogs:[]})
 function fmt(v:number){return Number(v||0).toLocaleString()}
 function bar(v:number){const max=Math.max(...(data.layers||[]).map((x:any)=>Number(x.tableCount||0)),1);return `${Math.max(8,Math.round(Number(v||0)/max*100))}%`}
 onMounted(async()=>{
   try {
-    if(!props.scopedPortal){Object.assign(data,await assetApi.overview());return}
-    const result=await scopedAssetApi.catalogs()
-    index.value=result
-    data.topCatalogs=result.data.map(row=>({...row,tableCount:row.total}))
-    data.layers=result.layers.map(row=>({layerCode:row.code,tableCount:row.total}))
+    if(!props.scopedPortal)Object.assign(data,await assetApi.overview())
   } catch {error.value=true}
 })
 </script>

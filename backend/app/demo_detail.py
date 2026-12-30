@@ -148,7 +148,7 @@ def enrich(db):
     from backend.app.demo_directory import TOPICS
     rules = {topic.code: topic.rule for topic in TOPICS}
     tables = _tables(db)
-    for key, table in tables.items():
+    for i, (key, table) in enumerate(sorted(tables.items())):
         monthly = key.endswith(("-check", "-report")) or table.table_name.endswith("_MONTHLY")
         table.update_freq = "季末" if key.endswith("-quarterly") else "月末" if monthly else "每日"
         table.schedule_desc = f"{table.update_freq}结账后次日 07:00，先核验上游批次，再发布元数据快照。"
@@ -158,8 +158,16 @@ def enrich(db):
         table.usage_notes = "核对统计日、地区划分与计量单位。金额字段的存储单位与报送单位可能不同。"
         table.stat_caliber = rules.get(table.catalog_code, "按报表与统计日区分机构所在地和客户所在地，禁止混用。")
         table.data_updated_at = datetime(2026, 12, 1, 7)
-        db.add(ChangeLog(dataset_id=key, change_date=datetime(2026, 12, 1, 7), change_type="元数据登记",
+        # Fixed, synthetic metadata events for management drills. No edits to previous samples.
+        registration = datetime(2026, 12 if i % 6 == 0 else 11, 1 + i % 17, 7)
+        db.add(ChangeLog(dataset_id=key, change_date=registration, change_type="元数据登记",
                          content="已登记字段定义、更新频率与合成资料来源。", changed_by="合成目录维护岗"))
+        if i % 5 == 0 or key == "demo-green":
+            db.add(ChangeLog(dataset_id=key, change_date=datetime(2026, 12, 18 + i % 9, 3),
+                             change_type="CALIBER", content="合成演练 · 口径修订", changed_by="合成目录维护岗"))
+        if i % 13 == 0 or key == "demo-green":
+            db.add(ChangeLog(dataset_id=key, change_date=datetime(2026, 12, 27 + i % 3, 5),
+                             change_type="DESCRIPTION", content="合成演练 · 补充说明", changed_by="合成目录维护岗"))
         for n, c in enumerate(sorted(table.columns, key=lambda x: x.ordinal_no), 1):
             c.ordinal_no = n
             c.standard_no = "DC-" + c.column_name.replace("%", "_PCT_").upper()

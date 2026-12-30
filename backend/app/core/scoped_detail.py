@@ -1,11 +1,13 @@
 """Project only facts attached to authorized identities. No queries against the legacy global catalog."""
 import os
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from backend.app.core import access_policy
 from backend.app.core.scoped_lineage import field_links
+from backend.app.core.scoped_events import IMPORT_EVENT, classify, local_time
 from backend.app.db.models import ChangeLog, Favorite
+from backend.app.db.organization_models import OrganizationAudit
 
 
 def project(db, actor, row, allowed):
@@ -23,18 +25,29 @@ def project(db, actor, row, allowed):
     labels = [row.catalog_code, row.layer_code, row.update_freq]
     history = []
     for change in changes[:50]:
-        # Never return dictionary snapshots, approval payloads or unscoped free text.
-        msg = {"DICT_CHANGE": "已应用字典变更，相关引用需复核。", "DICT_REVERSE": "已登记反向修订。"}.get(change.change_type)
-        if msg is None:
-            msg = change.content if demo and change.change_type == "元数据登记" else "已更新表元数据。"
-        history.append({"id": change.id, "changeDate": change.change_date,
-                        "changeType": change.change_type, "content": msg})
+        # Never return dictionary snapshots, actors or unscoped free text.
+        label = classify(change.change_type, key, change.content)
+        msg = {"字典修订": "已应用字典变更，相关引用需复核。", "反向修订": "已登记反向修订。",
+               "新增登记": "已登记表元数据。", "描述修订": "已调整表或字段说明。",
+               "口径修订": "已调整统计口径。", "字段变更": "已调整字段定义。"}.get(label, "变更类型待核对。")
+        if demo and change.change_type == "元数据登记":
+            label, msg = "元数据登记", change.content
+        history.append({"id": change.id, "changeDate": local_time(change.change_date),
+                        "changeType": label or "未归类", "content": msg})
+    # The first approved import is recorded in the tenant audit only.
+    imported = db.scalar(select(func.min(OrganizationAudit.created_at)).where(
+        OrganizationAudit.tenant_id == row.owner_tenant_id, OrganizationAudit.object_id == key,
+        OrganizationAudit.action == IMPORT_EVENT))
+    if imported:
+        history.append({"id": "import", "changeDate": local_time(imported),
+                        "changeType": "新增登记", "content": "已通过核准字典首次登记。"})
+        history.sort(key=lambda item: item["changeDate"], reverse=True)
     return {"techOwner": row.tech_owner, "bizOwner": row.biz_owner, "updateFreq": row.update_freq,
             "dataUpdatedAt": row.data_updated_at, "scheduleDesc": row.schedule_desc, "scheduleNode": row.schedule_node,
             "bizDefinition": row.biz_definition, "dataSourceDesc": row.data_source_desc, "grain": row.grain,
             "statCaliber": row.stat_caliber, "usageNotes": row.usage_notes,
             "tags": [{"name": tag, "code": tag} for tag in labels if tag],
-            "changes": history, "changesTruncated": len(changes) > 50,
+            "changes": history[:50], "changesTruncated": len(changes) > 50 or len(history) > 50,
             "fieldLinks": links[:200], "fieldLinksTruncated": len(links) > 200,
             "favorited": db.get(Favorite, (actor.id, "TABLE", key)) is not None,
             "columns": [{"assetId": c.asset_id, "ordinalNo": c.ordinal_no, "columnName": c.column_name,
