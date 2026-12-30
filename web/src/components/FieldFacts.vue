@@ -99,7 +99,7 @@ const labels={weighted:'加权平均（仅正权重）',sum:'求和',count:'非�
       </div>
       <p v-if="!matches.length" class="note">未找到匹配项，请修改关键词。</p>
       <ul v-else :key="page+'-'+term+'-'+showPartitions"><li v-for="v in matches.slice((page-1)*size,page*size)" :key="v.value"><code>{{v.value}}</code>{{v.name}}</li></ul>
-      <el-pagination v-if="matches.length>size" v-model:current-page="page" :page-size="size" :total="matches.length" :pager-count="5" small layout="prev, pager, next"/>
+      <el-pagination v-if="matches.length>size" v-model:current-page="page" :page-size="size" :total="matches.length" :pager-count="5" size="small" layout="prev, pager, next"/>
     </section>
     <p v-if="kind!=='business' && (column.businessRole||info.notes)" class="note">业务说明　{{[column.businessRole,info.notes].filter(Boolean).join(' · ')}}</p>
     <div class="rules">

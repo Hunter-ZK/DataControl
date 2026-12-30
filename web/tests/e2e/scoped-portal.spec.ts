@@ -87,7 +87,7 @@ test('scoped field search uses authorized totals, server pagination and isolated
   expect(searches.at(-1)).toBe('地区代码/50')
   await expect(next).toBeDisabled()
   await page.getByRole('button', { name: '上一页' }).click()
-  const first = page.getByText('区域映射1', { exact: true })
+  const first = page.getByRole('button', { name: '区域映射1', exact: true })
   await first.hover()
   await expect(page.getByRole('region',{name:'数据集摘要'})).toContainText('synthetic.a1')
   await first.click()
