@@ -27,7 +27,7 @@ const checks=computed(()=>tokens.value.slice(0,50).map(input=>({
       <div v-for="row in matches" :key="row.value"><code>{{row.value}}</code><span>{{row.name}}</span></div>
     </div>
     <p v-else-if="items.length">没有匹配的码值。<button @click="emit('update','')">查看所有码值</button></p>
-    <p v-else>此编号暂无获授权的码值明细。可从下方核对引用它的标准、字段和使用场景。</p>
+    <p v-else>暂无获授权的码值明细。可在上方临时核对 Excel 码表，或在下方查看字段引用。</p>
     <details v-if="items.length" class="bulk">
       <summary>批量核对编码或含义</summary>
       <p>按完整字典逐项精确匹配，区分大小写并保留前导零。仅在本页核对，勿填业务明细。</p>

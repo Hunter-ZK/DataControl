@@ -46,6 +46,8 @@
         <span>依据统计日生效且有权查看的已发布表项归集</span>
       </div>
     </form>
+    <TemporaryCodebook v-if="mode==='codes'" :book="fields ? selected : undefined"
+      :verifying="busy || (!!selected && loading)"/>
     <div v-if="error" class="dc-card message" role="alert">{{ error }} <el-button link type="primary" @click="search">重新检索</el-button></div>
     <div v-else-if="busy" class="dc-card dc-empty" role="status">正在读取{{ labels.title }}…</div>
     <div v-else-if="!catalog?.data.length" class="dc-card dc-empty">
@@ -108,7 +110,7 @@
         <PolicyMap v-if="mode==='definitions'" :page="clauses" :layout="layout" @change="changeLayout"
           @open="openReport" @topic="openTopic"/>
         <template v-else>
-          <CodeLookup v-if="mode==='codes' && fields" :key="selected.key" :items="fields.values" :query="valueTerm" @update="valueTerm=$event"/>
+          <CodeLookup v-if="mode==='codes' && fields" :key="selected.departmentId+'|'+selected.key" :items="fields.values" :query="valueTerm" @update="valueTerm=$event"/>
           <div v-if="mode==='standards' && differences(selected).length" class="warning">
             <TriangleAlert :size="16"/>同一编号下的{{ differences(selected).join('、') }}存在差异，请核对适用范围。
           </div>
@@ -154,6 +156,7 @@
 <script setup lang="ts">
 import CorrectionForm from '@/components/CorrectionForm.vue'
 import CodeLookup from './references/CodeLookup.vue'
+import TemporaryCodebook from './references/TemporaryCodebook.vue'
 import FieldProfile from './references/FieldProfile.vue'
 import PolicyMap from './references/PolicyMap.vue'
 import { usePageRecheck } from '@/composables/usePageRecheck'
