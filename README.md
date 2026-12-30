@@ -2,6 +2,12 @@
 
 DataControl is a self-contained data-asset service portal and DataAgent product. The repository owns the Vue product UI, FastAPI Portal, unified search, relationship analysis and the embedded DataAgent subsystem under `agent/`.
 
+## 2026-12-30 · 按业务使用组织门户
+
+[七条业务路径、统计口径与验收样例](docs/v2/business-workflows-20261230.md)
+
+首页按回车检索六类对象，按业务找表请进资产目录。指标库可用同一需求比较期末、日均和季末存款余额。标准查引用差异，码表可在本页比对 Excel 两版编码，制度按当期表项追到报送专题。管理人员可选期间查看各业务新增、变更和涉及的表，从任务与成果导出个人已复核的核对单。
+
 ## 2026-12-29 · 组织门户与 Data Agent 验收
 
 [本轮改动、桌面操作与验收边界](docs/v2/review-remediation-20261229.md) · [Agent 任务并发与恢复](docs/v2/agent-admission.md) · [真实模型评测](docs/v2/P1-P2-live-acceptance.md)
