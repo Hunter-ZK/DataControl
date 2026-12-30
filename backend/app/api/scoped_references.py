@@ -4,14 +4,14 @@ import os
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import and_, case, func, or_, select, true
+from sqlalchemy import and_, case, func, literal, or_, select, true, union_all
 from sqlalchemy.orm import Session
 
 from backend.app.api.assets import get_db
 from backend.app.api.auth import get_current_user
 from backend.app.api.scoped_assets import query as authorized_assets
 from backend.app.core import access_policy, report_governance, report_service
-from backend.app.db.models import Column, Dataset, User
+from backend.app.db.models import Catalog, Column, Dataset, User
 from backend.app.db.organization_models import AssetScope, Department
 from backend.app.db.report_models import ReportItem as Item, ReportVersion as Version
 
@@ -24,6 +24,10 @@ Offset = Annotated[int, Query(ge=0, le=2_000_000)]
 DepartmentKey = Annotated[str, Query(min_length=1, max_length=36)]
 Kind = Literal["standards", "codes"]
 Sort = Literal["default", "bindings", "coverage"]
+Domain = Annotated[str, Query(min_length=1, max_length=64)]
+Feature = Literal["coded", "measured", "temporal"]
+Attribute = Literal["label", "type", "unit", "codeTable", "standard"]
+
 
 
 def _page(db, stmt, order, offset, limit, *, descending=()):
@@ -67,75 +71,179 @@ def _bindings(db, actor):
     return authorized_assets(db, actor).join(Column, Column.dataset_id == Dataset.asset_id)
 
 
-def _dictionary(kind, db, actor, q, offset, limit, department_id, sort, reused, differences=False):
+def _fixture_codes(db):
+    # There is no independent, scoped dictionary in this schema. Never look up
+    # a legacy global dictionary by number, even for an exact code search.
+    if (access_policy.ENV in {"test", "development"} and os.getenv("DATACONTROL_DESKTOP_FIXTURE") == "1"
+            and db.get_bind().dialect.name == "sqlite"):
+        from backend.app.demo_detail import CODES
+        return CODES
+    return {}
+
+
+def _demo_binding():
+    return case((Dataset.biz_definition.startswith("【合成元数据】"), 1), else_=0)
+
+
+def _catalog_label():
+    return case((and_(Catalog.catalog_code == "test", Catalog.catalog_name == "地区贷款兼容样例"),
+                 "地区贷款"), else_=Catalog.catalog_name)
+
+
+def _features():
+    return {"coded": func.trim(Column.code_table_no) != "",
+            "measured": func.trim(Column.unit) != "",
+            "temporal": or_(func.upper(Column.data_type).in_(("DATE", "DATETIME", "TIME")),
+                            func.upper(Column.data_type).startswith("TIMESTAMP"))}
+
+
+def _attributes(kind):
+    fields = {"label": func.coalesce(func.nullif(Column.cn_name, ""), Column.column_name),
+              "type": Column.data_type, "unit": func.coalesce(Column.unit, "")}
+    if kind == "standards":
+        fields["codeTable"] = func.coalesce(Column.code_table_no, "")
+    else:
+        fields["standard"] = func.coalesce(Column.standard_no, "")
+    return fields
+
+
+def _dictionary(kind, db, actor, q, offset, limit, department_id, sort, reused, differences=False,
+                domain=None, feature=None, facets=False):
     code = _reference(kind)
     term = q.strip()
     fields = (code, Column.cn_name, Column.column_name, Dataset.biz_name, Dataset.table_name)
-    # A code has no independent authorized name in this schema. Only show a field label
-    # when it has a single observed meaning. Never infer a definition from the first row.
-    label = func.coalesce(func.nullif(Column.cn_name, ""), Column.column_name)
-    rank = case((func.lower(code) == func.lower(term), 0), else_=1)
-    stmt = (_bindings(db, actor).join(Department, and_(
+    # Usage facets come from visible bindings only. A single dictionary number
+    # can span domains. A filter selects entire groups, never samples their fields.
+    base = (_bindings(db, actor).join(Catalog, Dataset.catalog_code == Catalog.catalog_code)
+            .where(func.trim(code) != ""))
+    if department_id:
+        base = base.where(AssetScope.department_id == department_id)
+    attributes = _attributes(kind)
+    label = attributes["label"]
+    fixture = _fixture_codes(db) if kind == "codes" else {}
+    # Short values (e.g. Y) often also occur within table names and longer
+    # codes. Prefer a complete dictionary value without excluding those hits.
+    exact, partial = [], []
+    if term:
+        needle = term.casefold()
+        for value_key, pairs in fixture.items():
+            forms = [part.casefold() for pair in pairs for part in pair]
+            if needle in forms:
+                exact.append(value_key)
+            elif any(needle in text for text in forms):
+                partial.append(value_key)
+    def fixture_match(keys):
+        return and_(code.in_(keys), func.min(_demo_binding()) == 1)
+
+    priority = [(fixture_match(keys), order) for order, keys in enumerate((exact, partial), 1) if keys]
+    rank = case((func.lower(code) == func.lower(term), 0), *priority, else_=3)
+    stmt = (base.join(Department, and_(
         Department.id == AssetScope.department_id, Department.tenant_id == AssetScope.tenant_id))
-        .where(func.trim(code) != "")
         .with_only_columns(AssetScope.department_id.label("departmentId"),
                            Department.name.label("department"), code.label("key"), rank.label("rank"),
                            func.count().label("bindings"), func.count(Dataset.asset_id.distinct()).label("tables"),
                            func.count(label.distinct()).label("names"),
                            case((func.count(label.distinct()) == 1, func.min(label))).label("name"),
                            func.count(Column.data_type.distinct()).label("types"),
-                           func.count(Column.unit.distinct()).label("units"),
-                           func.count(Column.code_table_no.distinct()).label("codeTables"))
+                           func.count(attributes["unit"].distinct()).label("units"),
+                           func.count(func.coalesce(Column.code_table_no, "").distinct()).label("codeTables"),
+                           func.count(Dataset.catalog_code.distinct()).label("domains"),
+                           case((func.count(Dataset.catalog_code.distinct()) == 1,
+                                 func.min(_catalog_label()))).label("domainName"),
+                           func.min(_demo_binding()).label("demo"))
         .group_by(AssetScope.department_id, Department.name, code))
-    if department_id:
-        stmt = stmt.where(AssetScope.department_id == department_id)
+    if domain or feature:
+        predicate = and_(Dataset.catalog_code == domain if domain else true(),
+                         _features()[feature] if feature else true())
+        stmt = stmt.having(func.max(case((predicate, 1), else_=0)) == 1)
     if term:
-        # Count all bindings in an approved group even if only one field matched.
-        stmt = stmt.having(func.max(case((_match(term, fields), 1), else_=0)) == 1)
-    return _directory(db, stmt, offset, limit, sort, "tables", reused, differences)
+        hit = func.max(case((_match(term, fields), 1), else_=0)) == 1
+        if exact or partial:
+            hit = or_(hit, fixture_match(exact + partial))
+        stmt = stmt.having(hit)
+    page = _directory(db, stmt, offset, limit, sort, "tables", reused, differences)
+    for row in page["data"]:
+        values = fixture.get(row["key"], ()) if row.pop("demo") else ()
+        if kind == "codes":
+            row["valueCount"] = len(values) or None
+            row["valueMatches"] = sum(1 for v, n in values if term and
+                                      (term.casefold() in v.casefold() or term.casefold() in n.casefold()))
+    if facets:
+        # Independent of search so a zero-result query can be relaxed in the UI.
+        groups = (base.with_only_columns(Catalog.catalog_code, _catalog_label())
+                  .distinct().order_by(Catalog.catalog_code))
+        page["domains"] = [dict(code=key, name=name) for key, name in db.execute(groups)]
+    return page
 
 
 @router.get("/standards")
 def standards(actor: Actor, db: DB, q: Keyword = "", offset: Offset = 0, limit: Limit = 30,
               departmentId: DepartmentKey | None = None, sort: Sort = "default",
-              reusedOnly: bool = False, differencesOnly: bool = False):
-    return _dictionary("standards", db, actor, q, offset, limit, departmentId, sort, reusedOnly, differencesOnly)
+              reusedOnly: bool = False, differencesOnly: bool = False,
+              domain: Domain | None = None, feature: Feature | None = None, facets: bool = False):
+    return _dictionary("standards", db, actor, q, offset, limit, departmentId, sort, reusedOnly, differencesOnly,
+                       domain=domain, feature=feature, facets=facets)
 
 
 @router.get("/codes")
 def codes(actor: Actor, db: DB, q: Keyword = "", offset: Offset = 0, limit: Limit = 30,
-          departmentId: DepartmentKey | None = None, sort: Sort = "default", reusedOnly: bool = False):
-    return _dictionary("codes", db, actor, q, offset, limit, departmentId, sort, reusedOnly)
+          departmentId: DepartmentKey | None = None, sort: Sort = "default", reusedOnly: bool = False,
+          domain: Domain | None = None, facets: bool = False):
+    return _dictionary("codes", db, actor, q, offset, limit, departmentId, sort, reusedOnly,
+                       domain=domain, facets=facets)
+
+
+def _profile(db, base, attributes):
+    """Bound each dimension separately across all visible uses, before field filtering or paging."""
+    attributes = {**attributes, "definition": func.coalesce(Column.biz_definition, "")}
+    bindings = base.with_only_columns(*(v.label(k) for k, v in attributes.items())).cte("visible_bindings")
+    parts = [select(literal(k).label("attribute"), bindings.c[k].label("label"), func.count().label("uses"))
+             .group_by(bindings.c[k]) for k in attributes]
+    groups = union_all(*parts).subquery()
+    ranked = select(groups, func.row_number().over(
+        partition_by=groups.c.attribute, order_by=(groups.c.uses.desc(), groups.c.label)).label("position"),
+        func.count().over(partition_by=groups.c.attribute).label("variants")).subquery()
+    records = db.execute(select(ranked).where(ranked.c.position <= 8).order_by(ranked.c.attribute, ranked.c.position))
+    profile = {}
+    for entry in records:
+        group = profile.setdefault(entry.attribute, {"count": entry.variants, "items": []})
+        group["items"].append({"value": entry.label, "fields": entry.uses})
+    return profile
 
 
 @router.get("/bindings")
 def bindings(kind: Kind, key: Annotated[str, Query(min_length=1, max_length=64)],
              departmentId: DepartmentKey, actor: Actor, db: DB, offset: Offset = 0,
-             limit: Limit = 25, q: Keyword = ""):
-    stmt = (_bindings(db, actor).where(AssetScope.department_id == departmentId, _reference(kind) == key)
-            .with_only_columns(AssetScope.department_id.label("departmentId"),
-                               Dataset.asset_id.label("datasetId"), Dataset.table_name.label("tableName"),
-                               Dataset.biz_name.label("bizName"), Dataset.layer_code.label("layerCode"),
-                               Column.asset_id.label("columnId"), Column.column_name.label("columnName"),
-                               Column.cn_name.label("cnName"), Column.data_type.label("dataType"),
-                               Column.unit.label("unit"), Column.biz_definition.label("description"),
-                               Column.standard_no.label("standardNo"), Column.code_table_no.label("codeTableNo"),
-                               case((Dataset.biz_definition.startswith("【合成元数据】"), 1), else_=0).label("demo")))
-    all_bindings = stmt
+             limit: Limit = 25, q: Keyword = "", profile: bool = False, attribute: Attribute | None = None,
+             variant: Keyword | None = None):
+    attrs = _attributes(kind)
+    if (attribute is None) != (variant is None) or (attribute and attribute not in attrs):
+        raise HTTPException(422, "请核对字段筛选维度与取值")
+    base = (_bindings(db, actor).join(Catalog, Dataset.catalog_code == Catalog.catalog_code)
+            .where(AssetScope.department_id == departmentId, _reference(kind) == key))
+    stmt = base.with_only_columns(AssetScope.department_id.label("departmentId"),
+                                  Dataset.asset_id.label("datasetId"), Dataset.table_name.label("tableName"),
+                                  Dataset.biz_name.label("bizName"), Dataset.layer_code.label("layerCode"),
+                                  _catalog_label().label("domainName"),
+                                  Column.asset_id.label("columnId"), Column.column_name.label("columnName"),
+                                  Column.cn_name.label("cnName"), Column.data_type.label("dataType"),
+                                  Column.unit.label("unit"), Column.biz_definition.label("description"),
+                                  Column.standard_no.label("standardNo"), Column.code_table_no.label("codeTableNo"))
+    if attribute:
+        stmt = stmt.where(attrs[attribute] == variant)
     if q.strip():
         stmt = stmt.where(_match(q.strip(), (Dataset.biz_name, Dataset.table_name, Column.cn_name, Column.column_name,
-                                             Column.standard_no, Column.code_table_no)))
+                                             Column.standard_no, Column.code_table_no, Catalog.catalog_name)))
     page = _page(db, stmt, ("tableName", "datasetId", "columnName", "columnId"), offset, limit)
-    # Even a filtered request must invalidate stale directory labels on revocation.
-    if not page["total"] and (not q.strip() or db.scalar(all_bindings.limit(1)) is None):
+    # Recheck the complete department group, even if only a single result page is visible.
+    demo = db.scalar(base.with_only_columns(func.min(_demo_binding())))
+    if demo is None:
         raise HTTPException(404, "没有可见的字段绑定")
-    demo = [row.pop("demo") for row in page["data"]]
     page["values"] = []
-    # Exactly the same isolated fixture boundary as the dataset panel.
-    if (kind == "codes" and demo and all(demo) and access_policy.ENV in {"test", "development"}
-            and os.getenv("DATACONTROL_DESKTOP_FIXTURE") == "1" and db.get_bind().dialect.name == "sqlite"):
-        from backend.app.demo_detail import CODES
-        page["values"] = [{"value": value, "name": name} for value, name in CODES.get(key, ())]
+    if kind == "codes" and demo and (profile or page["data"]):
+        page["values"] = [{"value": value, "name": name} for value, name in _fixture_codes(db).get(key, ())]
+    if profile:
+        page["profile"] = _profile(db, base, attrs)
     return page
 
 
@@ -150,20 +258,24 @@ def _policies(db, actor, period, as_of, department_id=None):
 
 @router.get("/definitions")
 def definitions(period: date, actor: Actor, db: DB, asOf: datetime | None = None, q: Keyword = "",
-                offset: Offset = 0, limit: Limit = 30, sort: Sort = "default", reusedOnly: bool = False):
+                offset: Offset = 0, limit: Limit = 30, sort: Sort = "default", reusedOnly: bool = False,
+                departmentId: DepartmentKey | None = None):
     term = q.strip()
     source = Version.source_title
     rank = case((func.lower(source) == func.lower(term), 0), else_=1)
-    stmt = (_policies(db, actor, period, asOf)
+    stmt = (_policies(db, actor, period, asOf, departmentId)
             .join(Department, and_(Department.id == Item.department_id, Department.tenant_id == Item.tenant_id))
             .with_only_columns(Item.department_id.label("departmentId"), Department.name.label("department"),
                                source.label("key"), rank.label("rank"),
                                func.count().label("bindings"),
                                func.count(Item.report_code.distinct()).label("reports"),
+                               func.count(Version.topic.distinct()).label("topics"),
+                               case((func.count(Version.topic.distinct()) == 1,
+                                     func.min(Version.topic))).label("topicName"),
                                func.count(Version.source_clause.distinct()).label("clauses"))
             .group_by(Item.department_id, Department.name, source))
     if term:
-        matched = _match(term, (source, Version.source_clause, Item.report_code, Version.report_name,
+        matched = _match(term, (source, Version.source_clause, Version.topic, Item.report_code, Version.report_name,
                                 Item.item_code, Version.position, Version.name))
         stmt = stmt.having(func.max(case((matched, 1), else_=0)) == 1)
     return _directory(db, stmt, offset, limit, sort, "reports", reusedOnly)
@@ -171,16 +283,19 @@ def definitions(period: date, actor: Actor, db: DB, asOf: datetime | None = None
 
 @router.get("/clauses")
 def clauses(period: date, key: Annotated[str, Query(min_length=1, max_length=300)], departmentId: DepartmentKey,
-            actor: Actor, db: DB, asOf: datetime | None = None, offset: Offset = 0, limit: Limit = 25):
+            actor: Actor, db: DB, asOf: datetime | None = None, offset: Offset = 0, limit: Limit = 25,
+            groupBy: Literal["clause", "topic"] = "clause"):
     visible = _policies(db, actor, period, asOf, departmentId).where(Version.source_title == key).subquery()
     stmt = (select(Item.department_id.label("departmentId"), Item.id.label("itemId"), Version.id.label("versionId"),
                    Version.version, Version.name, Version.source_clause.label("clause"), Version.position,
                    Item.item_code.label("itemCode"), Item.report_code.label("reportCode"),
                    Version.report_name.label("reportName"), Version.form_version.label("formVersion"),
+                   Version.topic.label("topic"), Version.geography, Version.unit, Version.grain,
                    Version.valid_from.label("validFrom"), visible.c.end_day.label("validTo"),
                    Version.dataset_id.label("datasetId"))
             .select_from(visible).join(Version, Version.id == visible.c.id).join(Item, Item.id == Version.item_id))
-    page = _page(db, stmt, ("clause", "reportCode", "position", "itemId"), offset, limit)
+    grouping = ("clause", "topic") if groupBy == "clause" else ("topic",)
+    page = _page(db, stmt, (*grouping, "reportCode", "position", "itemId"), offset, limit)
     if not page["total"]:
         raise HTTPException(404, "没有可见的生效条款")
     report_governance.mark_disputes(db, page["data"], period)
