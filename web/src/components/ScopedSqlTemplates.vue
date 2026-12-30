@@ -4,104 +4,66 @@
     <template v-else>
       <div class="templates" role="group" aria-label="选择 SQL 模板">
         <button v-for="item in templates" :key="item.kind" :aria-pressed="kind === item.kind"
-          :disabled="busy" type="button" @click="kind = item.kind">{{ item.name }}</button>
+          :disabled="busy" type="button" @click="kind = item.kind">{{item.name}}</button>
+        <label v-if="bindings.length" class="date">统计日
+          <input v-model.trim="day" type="text" inputmode="numeric" aria-label="统计日" maxlength="10"
+            :aria-invalid="!!day && !normalized" placeholder="YYYYMMDD" :disabled="busy"/>
+        </label>
+        <strong>MaxCompute</strong>
       </div>
-      <p class="description">{{ active.hint }}</p>
-
-      <details class="picker" @toggle="picker=($event.target as HTMLDetailsElement).open">
-        <summary>
-          <ListChecks :size="16"/>选择字段
-          <span>已选 {{ selection.length }} / {{ row.columns.length }}</span>
-          <ChevronDown :size="15"/>
-        </summary>
+      <div class="period">
+        <span v-for="c in bindings" :key="c.assetId"><code>{{c.columnName}}</code> · {{usageLabels(c).join(' · ')}}</span>
+        <span v-if="row.queryProfile?.partitionDayOffset">分区相对统计日偏移 {{row.queryProfile.partitionDayOffset}} 天</span>
+        <span v-if="bindings.some(c=>c.dateFormat==='YYYYMM'&&c.isBusinessDate)">统计日期只限定到月</span>
+        <span v-if="row.queryProfile?.partitionState==='none'">无物理分区</span>
+        <span v-if="row.queryProfile?.state==='demo'">合成字典</span>
+        <span v-if="row.queryProfile?.state==='approved'">已核准 v{{row.queryProfile.version}} · {{row.queryProfile.validFrom}} 起{{row.queryProfile.validTo?'，至 '+row.queryProfile.validTo+' 前':''}}</span>
+      </div>
+      <div class="work">
         <div class="options">
-          <input v-model.trim="filter" type="search" aria-label="搜索待选字段" placeholder="搜索字段名或中文名"/>
-          <button type="button" :disabled="busy || !visible.length" @click="pick(true)">{{ filter ? '选中匹配项' : '全选' }}</button>
-          <button type="button" :disabled="busy || !visible.length" @click="pick(false)">{{ filter ? '移除匹配项' : '清空' }}</button>
-        </div>
-        <div v-if="picker" class="fields">
-          <label v-for="col in visible" :key="col.assetId">
-            <input type="checkbox" v-model="selection" :value="col.assetId" :disabled="busy"/>
-            <span><code>{{ col.columnName }}</code>{{ col.cnName }}</span>
-          </label>
-          <p v-if="!visible.length" class="dc-empty">没有匹配字段，已选字段保持不变。</p>
-        </div>
-      </details>
-
-      <fieldset class="parameters" :disabled="busy">
-        <legend>单表查询条件</legend>
-        <div class="controls">
-          <label>SQL 方言
-            <select v-model="dialect" aria-label="SQL 方言">
-              <option v-for="(name, key) in dialects" :key="key" :value="key">{{ name }}</option>
-            </select>
-          </label>
-          <label>统计日
-            <input type="date" v-model="day" min="1000-01-01" max="9999-12-31" aria-label="统计日"/>
-          </label>
-          <template v-for="binding in dates" :key="binding.role">
-            <label>{{ binding.name }}字段
-              <select v-model="binding.fieldId" :aria-label="binding.name + '字段'" @change="setFormat(binding)">
+          <SqlFieldPicker :key="row.assetId" v-model="selection" :columns="columns" :disabled="busy"/>
+          <p v-if="excluded.length" class="warn">列名暂不支持，已排除 {{excluded.length}} 列 · {{excluded.map(c=>c.columnName).join('、')}}</p>
+          <div class="controls">
+            <label>附加筛选字段
+              <select v-model="extra" aria-label="附加筛选字段" :disabled="busy" @change="predicate='notNull'">
                 <option value="">不限定</option>
-                <option v-for="col in dateColumns" :key="col.assetId" :value="col.assetId"
-                  :disabled="alreadyUsed(col.assetId, binding.fieldId)">{{ label(col) }}</option>
+                <option v-for="col in filterable" :key="col.assetId" :value="col.assetId">{{col.cnName}} · {{col.columnName}}</option>
               </select>
             </label>
-            <label>{{ binding.name }}格式
-              <select v-model="binding.format" :aria-label="binding.name + '格式'"
-                :disabled="!binding.fieldId || formatsFor(column(binding.fieldId)).length === 1">
-                <option v-if="!binding.fieldId" value="DATE">选择字段后设置</option>
-                <option v-for="fmt in formatsFor(column(binding.fieldId))" :key="fmt" :value="fmt">{{ fmt }}</option>
+            <label>筛选条件
+              <select v-model="predicate" :disabled="busy || !extra" aria-label="筛选条件">
+                <option v-if="!extra" value="notNull">选择字段后设置</option>
+                <template v-else><option v-for="item in conditionsFor(columns.find(c=>c.assetId===extra))" :key="item.id" :value="item.id">{{item.name}}</option></template>
               </select>
             </label>
-          </template>
-          <label>附加筛选字段
-            <select v-model="extra" aria-label="附加筛选字段" @change="predicate = 'notNull'">
-              <option value="">不限定</option>
-              <option v-for="col in row.columns" :key="col.assetId" :value="col.assetId"
-                :disabled="alreadyUsed(col.assetId, extra)">{{ label(col) }}</option>
-            </select>
-          </label>
-          <label>筛选条件
-            <select v-model="predicate" :disabled="!extra" aria-label="筛选条件">
-              <option v-if="!extra" value="notNull">选择字段后设置</option>
-              <template v-else>
-                <option v-for="item in conditionsFor(column(extra))" :key="item.id" :value="item.id">{{ item.name }}</option>
-              </template>
-            </select>
-          </label>
+          </div>
+          <p>{{active.hint}}</p>
         </div>
-        <p class="notice" v-if="!dateColumns.length">当前字段类型不支持按日或按月筛选。</p>
-        <p class="notice" v-else-if="!dates.some(item => item.fieldId)">选择统计日期或分区字段后，统计日才会写入草案。</p>
-        <p class="notice" v-else>统计日期和分区使用同一统计日。请根据表定义确认字段和存储格式，YYYYMM 只限定月份。</p>
-      </fieldset>
-
-      <div class="draft" v-if="draft.text">
-        <div class="actions">
-          <b><FileCode2 :size="16"/>SQL 草案</b><span>未执行</span>
-          <button type="button" :disabled="busy || !validate" @click="deliver('copy')"><Copy :size="14"/>复制 SQL</button>
-          <button type="button" :disabled="busy || !validate" @click="deliver('file')"><Download :size="14"/>下载 SQL</button>
+        <div class="draft">
+          <div class="actions">
+            <b><FileCode2 :size="16"/>SQL 草案</b><span>未执行</span>
+            <button type="button" :disabled="!ready" @click="deliver('copy')"><Copy :size="14"/>复制 SQL</button>
+            <button type="button" :disabled="!ready" @click="deliver('file')"><Download :size="14"/>下载 SQL</button>
+          </div>
+          <p v-if="draft.error || binding.warning" class="warn" role="alert">{{draft.error || binding.warning}}</p>
+          <pre v-if="draft.text" tabindex="0" aria-label="SQL 草案预览">{{draft.text}}</pre>
+          <p v-if="feedback" role="status" class="feedback">{{feedback}}</p>
         </div>
-        <pre tabindex="0" aria-label="SQL 草案预览">{{ draft.text }}</pre>
       </div>
-      <p v-else class="dc-empty" role="alert">{{ draft.error }}</p>
-      <p v-if="draft.text" class="notice">保留 <code>1 = 0</code> 时不会取数。本地仅检查字段、格式和条件。交付前仍需核对报送口径、必选过滤条件和目标引擎语法。</p>
-      <p v-if="feedback" role="status" class="feedback">{{ feedback }}</p>
+      <p class="notice">保留 <code>1 = 0</code> 时不会取数。请核对统计口径、权限和过滤条件。统计日期决定数据归属，分区限定实际读取的存储范围。</p>
+      <slot name="associations" :day="normalized"/>
     </template>
   </section>
 </template>
-
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { ChevronDown, Copy, Download, FileCode2, ListChecks } from 'lucide-vue-next'
-import type { ScopedColumn, ScopedDatasetDetail } from '@/api/client'
-import {
-  conditionsFor, dialects, formatsFor, scopedSqlDraft, validDay,
-  type DateFormat, type Dialect, type Predicate, type ScopedDraftKind,
-} from '@/utils/scopedSqlDraft'
+import { Copy, Download, FileCode2 } from 'lucide-vue-next'
+import type { ScopedDatasetDetail } from '@/api/client'
+import { conditionsFor, scopedSqlDraft, type Predicate, type ScopedDraftKind } from '@/utils/scopedSqlDraft'
+import { dateBindings, legacyName, normalizeDay, usageLabels } from '@/utils/fieldUsage'
+import SqlFieldPicker from './SqlFieldPicker.vue'
 
 const props = defineProps<{row: ScopedDatasetDetail; period?: string; readOnly?: boolean; validate?: () => Promise<boolean>}>()
-const picker = ref(false)
 const templates = [
   { kind: 'fields', name: '字段查询', hint: '按字段在表中的顺序生成查询草案。可选取本次核对所需的字段。' },
   { kind: 'missing', name: '空值检查', hint: '逐列统计 NULL 数量。没有记录时返回 NULL，空字符串和数字 0 均按非空处理。' },
@@ -109,29 +71,14 @@ const templates = [
 ] as const
 const kind = ref<ScopedDraftKind>('fields')
 const active = computed(() => templates.find(t => t.kind === kind.value)!)
-const dialect = ref<Dialect>('ansi')
-const day = ref('')
-const dates = ref([
-  { role: 'businessDate', name: '统计日期', fieldId: '', format: 'DATE' as DateFormat },
-  { role: 'partition', name: '分区', fieldId: '', format: 'DATE' as DateFormat },
-])
-const extra = ref('')
-const predicate = ref<Predicate>('notNull')
-const dateColumns = computed(() => props.row.columns.filter(c => formatsFor(c).length))
-const column = (id: string) => props.row.columns.find(c => c.assetId === id)
-const label = (col: ScopedColumn) => [col.columnName, col.cnName, col.dataType].filter(Boolean).join(' · ')
-const used = computed(() => new Set([extra.value, ...dates.value.map(item => item.fieldId)]))
-function alreadyUsed(id: string, current: string) {
-  return id !== current && used.value.has(id)
-}
-function setFormat(item: { fieldId: string; format: DateFormat }) {
-  item.format = formatsFor(column(item.fieldId))[0] || 'DATE'
-}
-function dateOption(index: number) {
-  const item = dates.value[index]
-  return item.fieldId ? { fieldId: item.fieldId, format: item.format } : undefined
-}
-const filter = ref('')
+
+const day=ref(''),extra=ref(''),predicate=ref<Predicate>('notNull')
+const bindings=computed(()=>props.row.columns.filter(c=>c.isBusinessDate||c.partitionOrder))
+const excluded=computed(()=>props.row.columns.filter(legacyName))
+const columns=computed(()=>props.row.columns.filter(c=>!legacyName(c)))
+const filterable=computed(()=>columns.value.filter(c=>!c.isBusinessDate&&!c.partitionOrder))
+const normalized=computed(()=>normalizeDay(day.value))
+const binding=computed(()=>dateBindings(props.row,day.value))
 const selection = ref<string[]>([])
 const busy = ref(false)
 const feedback = ref('')
@@ -142,48 +89,33 @@ function invalidate() {
   busy.value = false
 }
 watch([() => props.row.assetId, () => props.row.tableName, () => props.row.status,
-  () => props.row.columns, () => props.readOnly, () => props.period], () => {
+  () => props.row.columns, () => props.row.queryProfile, () => props.readOnly, () => props.period], () => {
   invalidate()
-  selection.value = props.readOnly ? [] : props.row.columns.map(c => c.assetId)
-  filter.value = ''
+
+  selection.value = props.readOnly ? [] : columns.value.map(c=>c.assetId)
   kind.value = 'fields'
-  dialect.value = 'ansi'
-  day.value = !props.readOnly && props.period && validDay(props.period) ? props.period : ''
-  for (const item of dates.value) {
-    item.fieldId = ''
-    item.format = 'DATE'
-  }
+  day.value = !props.readOnly && bindings.value.length ? props.period || '' : ''
   extra.value = ''
   predicate.value = 'notNull'
 }, { immediate: true, deep: true, flush: 'sync' })
-watch([kind, selection, dialect, day, dates, extra, predicate], invalidate, { flush: 'sync', deep: true })
+watch([kind, selection, day, extra, predicate], invalidate, { flush: 'sync', deep: true })
 onBeforeUnmount(invalidate)
 
-const visible = computed(() => props.row.columns.filter(c =>
-  (c.columnName + ' ' + (c.cnName || '')).toLowerCase().includes(filter.value.toLowerCase())))
-function pick(add: boolean) {
-  const chosen = new Set(selection.value)
-  for (const c of visible.value) {
-    if (add) chosen.add(c.assetId)
-    else chosen.delete(c.assetId)
-  }
-  selection.value = Array.from(chosen)
-}
 const draft = computed(() => {
   if (props.readOnly) return { text: '', error: '' }
   try {
-    return { text: scopedSqlDraft(props.row, selection.value, kind.value, {
-      dialect: dialect.value, day: day.value,
-      businessDate: dateOption(0), partition: dateOption(1),
+    const sql=scopedSqlDraft({...props.row,columns:columns.value}, selection.value, kind.value, {
+      dialect:'maxcompute', ...binding.value.options,
       condition: extra.value ? { fieldId: extra.value, predicate: predicate.value } : undefined,
-    }), error: '' }
+    })
+    return { text:(binding.value.warning ? '-- 尚未绑定统计条件，仅供结构核对。\n' : '') + sql, error:'' }
   } catch (error) {
     return { text: '', error: error instanceof Error ? error.message : '生成草案失败，请核对表结构。' }
   }
 })
-
+const ready=computed(()=>!busy.value && !props.readOnly && !!props.validate && !!draft.value.text && !binding.value.warning)
 async function deliver(action: 'copy' | 'file') {
-  if (busy.value || props.readOnly || !props.validate || !draft.value.text) return
+  if (!ready.value || !props.validate) return
   const token = revision
   const text = draft.value.text
   busy.value = true
@@ -231,24 +163,20 @@ button:disabled{opacity:.5;cursor:default}
 .templates button{font-weight:650;color:var(--dc-text-2);border:1px solid var(--dc-border)}
 .templates button[aria-pressed=true]{background:var(--dc-primary-soft);color:var(--dc-primary-strong);border-color:#97bcff}
 p{margin:0;line-height:1.7}
-.parameters{margin:0;min-width:0;padding:10px 14px 12px;border:1px solid var(--dc-border);border-radius:10px}
-.parameters legend{padding:0 4px;font-weight:650;color:var(--dc-text)}
+
+.work{display:grid;grid-template-columns:minmax(280px, 2fr) minmax(340px, 3fr);align-items:start;gap:14px}
+.options{display:grid;gap:12px;min-width:0}
+.period,.date{display:flex;align-items:center;gap:6px 16px;flex-wrap:wrap}
+.period,.templates strong{font-size:12px}.templates strong{margin-left:auto;color:var(--dc-primary-strong)}
+.date input{font:inherit;border:1px solid var(--dc-border-strong);border-radius:6px;padding:7px;width:120px}
+.date input[aria-invalid=true]{border-color:#cb3741}
+.draft{min-width:0;border:1px solid var(--dc-border);border-radius:10px;overflow:hidden}
+.warn,.feedback{padding:8px 12px}.warn{background:#fff8e7;color:#805216;overflow-wrap:anywhere}
+@media(max-width:1100px){.work{grid-template-columns:minmax(0,1fr)}.draft{grid-row:1}}
 .controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px 14px;margin-bottom:10px}
 .controls label{display:grid;gap:5px;min-width:0;font-size:12px}
 .controls input,.controls select{font:inherit;font-size:13px;color:var(--dc-text);border:1px solid var(--dc-border-strong);background:var(--dc-surface,#fff);box-sizing:border-box;min-width:0;width:100%;border-radius:7px;padding:6px;height:34px;text-overflow:ellipsis}
 .controls :disabled{color:var(--dc-text-2);background:var(--dc-surface-soft)}
-.picker,.draft{border:1px solid var(--dc-border);border-radius:10px;overflow:hidden}
-summary{padding:13px 15px;cursor:pointer;font-weight:650;color:var(--dc-text);list-style:none}
-summary::-webkit-details-marker{display:none}
-summary span{font-size:12px;margin-left:auto;font-weight:500;color:var(--dc-text-2)}
-details[open] summary svg:last-child{transform:rotate(180deg)}
-.options{padding:0 14px 10px}
-.options input{border:1px solid var(--dc-border-strong);border-radius:7px;padding:8px;flex:1;min-width:115px;font:inherit;color:var(--dc-text)}
-.fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));max-height:240px;overflow:auto;padding:0 10px 12px;gap:4px}
-.fields label{cursor:pointer;display:flex;align-items:center;gap:9px;padding:8px 4px;overflow-wrap:anywhere;border-radius:8px;font-size:12px}
-.fields label:hover{background:var(--dc-surface-soft)}
-.fields input{accent-color:var(--dc-primary)}
-.fields code{display:block;color:var(--dc-text);font-size:13px;margin-bottom:3px}
 .actions{padding:8px 12px}.actions b{color:var(--dc-text)}.actions span{margin-right:auto;font-size:12px}
 pre,code{font-family:var(--dc-mono)}
 pre{padding:16px;color:#e0efff;background:#122738;font-size:13px;margin:0;line-height:1.7;overflow:auto;max-height:420px;white-space:pre-wrap;overflow-wrap:anywhere}

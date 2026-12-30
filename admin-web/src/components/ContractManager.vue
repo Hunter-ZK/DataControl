@@ -8,6 +8,8 @@ import { cardinalities, contractFields, cycles, fieldLabel, partitions, stateNam
   type ContractAsset, type GrainContract, type GrainDraft, type JoinCandidate, type JoinDraft } from '@/api/metadataContracts'
 import { usePageRecheck } from '@/composables/usePageRecheck'
 import { containsSensitiveInput, metadataWarning } from '@/utils/metadataInput'
+import { formatsFor } from '@/utils/scopedSqlDraft'
+import { kindLabels } from '@/utils/fieldUsage'
 import { registry, type Choice, type Register } from '../metadataContracts'
 
 const props=defineProps<{unit:OrganizationDetail}>()
@@ -16,9 +18,23 @@ const api=computed(()=>registry(props.unit.id,department.value))
 const state=ref<Register>(),source=computed(()=>state.value?.asset),current=computed(()=>state.value?.contract)
 const history=computed(()=>state.value?.history||[])
 const tab=ref<'grain'|'join'|'review'>('grain')
-const draft=ref<GrainDraft>(),join=ref<JoinDraft>(),target=ref<ContractAsset>(),right=ref<GrainContract|null>()
+const categories=Object.entries(kindLabels).filter(([key])=>key!=='unknown')
+const fieldFilter=ref('')
+type EditingGrain=GrainDraft & {fieldKinds:Record<string,string>;dateFormats:Record<string,string>}
+const draft=ref<EditingGrain>(),join=ref<JoinDraft>(),target=ref<ContractAsset>(),right=ref<GrainContract|null>()
 const busy=ref(false),error=ref(''),selected=ref<string[]>([]),joinVersion=ref(0)
 const fields=computed(()=>source.value?.fields||[])
+const matchingFields=computed(()=>fields.value.filter(f=>(f.name+' '+(f.label||'')).toLowerCase().includes(fieldFilter.value.toLowerCase())))
+const isDateKey=(id:string)=>draft.value?.businessDate===id || draft.value?.partitionKeys.includes(id)
+function availableFormats(id:string,type:string){
+  const choices:string[]=formatsFor({dataType:type})
+  return draft.value?.businessDate===id ? choices.filter(f=>!['YYYY','MM','DD'].includes(f)) : [...choices,'manual']
+}
+function usageText(version:GrainContract,id:string){
+  const fmt=version.dateFormats?.[id]
+  const kind=version.fieldKinds?.[id] || (version.businessDate===id?'time':version.snapshotMeasures.includes(id)?'measure':'unknown')
+  return [kindLabels[kind as keyof typeof kindLabels], fmt==='manual'?'非日期分区':fmt].filter(Boolean).join(' · ')
+}
 const approved=computed(()=>state.value?.relations.filter(r=>r.status==='approved')||[])
 const pending=computed(()=>history.value.filter(r=>(r.storedStatus||r.status)==='pending'))
 const pendingDataset=computed(()=>pending.value.some(r=>r.kind==='dataset'))
@@ -88,7 +104,9 @@ function edit(){
   if(!source.value)return
   // A stale definition can contain retired field identifiers. Require an explicit re-declaration.
   const v=current.value?.status==='stale'?undefined:current.value
-  draft.value={datasetId:source.value.datasetId,grain:v?.grain||'',source:v?.source||'',
+  fieldFilter.value=''
+  draft.value={fieldKinds:{...v?.fieldKinds},dateFormats:{...v?.dateFormats},partitionDayOffset:v?.partitionDayOffset||0,
+    datasetId:source.value.datasetId,grain:v?.grain||'',source:v?.source||'',
     tableType:v?.tableType||'unknown',keys:[...(v?.keys||[])],unique:v?.unique||false,
     validFrom:v?.validFrom||'',validTo:v?.validTo||null,partitionState:v?.partitionState||'unknown',
     partitionKeys:[...(v?.partitionKeys||[])],requiredPartition:v?.requiredPartition||false,
@@ -125,7 +143,21 @@ function submitGrain(){
   if(ordered.value&&!d.partitionKeys.length){error.value='请选择分区字段并确认先后顺序。';return}
   if(snapshots.value&&(!d.businessDate||d.snapshotCycle==='none')){error.value='快照表需明确业务日期和周期。';return}
   if(d.validTo&&d.validTo<=d.validFrom){error.value='截止日应晚于生效日。';return}
-  void write(()=>api.value.propose({...d,roles,validTo:d.validTo||null},current.value?.version||0),'已提交粒度定义，请另一位管理员复核。')
+  const fieldKinds=Object.fromEntries(Object.entries(d.fieldKinds).filter(([,v])=>v))
+  const dateFormats:Record<string,string>={}
+  for(const f of fields.value.filter(f=>isDateKey(f.id))){
+    const fmt=d.dateFormats[f.id]||(f.type.trim().toUpperCase()==='DATE'?'DATE':'')
+    if(!fmt||!availableFormats(f.id,f.type).includes(fmt)){
+      fieldFilter.value=f.name
+      error.value='请核对 '+f.name+' 的存储格式。'
+      return
+    }
+    dateFormats[f.id]=fmt
+  }
+  if(d.businessDate)fieldKinds[d.businessDate]='time'
+  for(const id of d.snapshotMeasures)fieldKinds[id]='measure'
+  const partitionDayOffset=!ordered.value||d.partitionKeys.includes(d.businessDate||'') ? 0 : d.partitionDayOffset||0
+  void write(()=>api.value.propose({...d,roles,fieldKinds,dateFormats,partitionDayOffset,validTo:d.validTo||null},current.value?.version||0),'已提交粒度定义，请另一位管理员复核。')
 }
 function nominate(row:JoinCandidate){
   reset()
@@ -233,14 +265,15 @@ usePageRecheck(()=>{if(!busy.value&&!draft.value&&!join.value)return read(source
             <dt>时间口径</dt><dd>{{ tableTypes[current.tableType] }} · {{ fieldLabel(source,current.businessDate) }} · 周期{{ cycles[current.snapshotCycle] }}</dd>
             <template v-if="current.tableType==='history'"><dt>有效时间窗</dt><dd>{{ fieldLabel(source,current.windowStart) }} 至 {{ fieldLabel(source,current.windowEnd) }}</dd></template>
             <dt>物理分区</dt><dd>{{ partitions[current.partitionState] }}<template v-if="current.partitionKeys.length"> · {{ contractFields(source,current.partitionKeys) }} · {{ current.requiredPartition?'必填':'选填' }}</template></dd>
+            <dt v-if="current.partitionDayOffset">分区日期</dt><dd v-if="current.partitionDayOffset">统计日偏移 {{current.partitionDayOffset}} 天</dd>
             <dt>期末度量</dt><dd>{{ contractFields(source,current.snapshotMeasures) }}</dd>
             <dt>去重字段</dt><dd>{{ contractFields(source,current.distinctKeys) }}</dd>
             <dt>来源与有效期</dt><dd>{{ current.source }} · {{ term(current) }}</dd>
             <dt>责任人</dt><dd>{{ actor(current.authorId) }} 提交 · {{ actor(current.reviewerId) }} 复核</dd>
           </dl>
           <details><summary>字段与业务角色 · {{ fields.length }} 列</summary>
-            <div class="scroll"><table><thead><tr><th>字段</th><th>类型</th><th>标准编号</th><th>业务角色</th></tr></thead>
-              <tbody><tr v-for="f in fields" :key="f.id"><td>{{ fieldLabel(source,f.id) }}</td><td>{{ f.type }}</td><td>{{ f.standardNo||'—' }}</td><td>{{ current.roles[f.id]||'未登记' }}</td></tr></tbody>
+            <div class="scroll"><table><thead><tr><th>字段</th><th>类型</th><th>标准编号</th><th>用途与格式</th><th>业务角色</th></tr></thead>
+              <tbody><tr v-for="f in fields" :key="f.id"><td>{{ fieldLabel(source,f.id) }}</td><td>{{ f.type }}</td><td>{{ f.standardNo||'—' }}</td><td>{{usageText(current,f.id)}}</td><td>{{ current.roles[f.id]||'未登记' }}</td></tr></tbody>
             </table></div>
           </details>
         </template>
@@ -256,7 +289,7 @@ usePageRecheck(()=>{if(!busy.value&&!draft.value&&!join.value)return read(source
           <label>生效日<input v-model="draft.validFrom" required type="date"></label>
           <label>截止日（不含，可留空）<input v-model="draft.validTo" type="date"></label>
           <label>记录组织方式<select v-model="draft.tableType" @change="updateType"><option v-for="(label,key) in tableTypes" :key="key" :value="key">{{ label }}</option></select></label>
-          <label>业务日期<select v-model="draft.businessDate" :required="snapshots"><option :value="null">待确认</option><option v-for="f in fields" :key="f.id" :value="f.id">{{ fieldLabel(source,f.id) }}</option></select></label>
+          <label>统计日期字段<select v-model="draft.businessDate" :required="snapshots"><option :value="null">待确认</option><option v-for="f in fields" :key="f.id" :value="f.id">{{ fieldLabel(source,f.id) }}</option></select></label>
           <label v-if="snapshots">快照周期<select v-model="draft.snapshotCycle"><option v-for="(label,key) in cycles" :key="key" :value="key">{{ label }}</option></select></label>
           <template v-if="draft.tableType==='history'">
             <label>有效期起始字段<select v-model="draft.windowStart" required><option :value="null">请选择</option><option v-for="f in fields" :key="f.id" :value="f.id">{{ fieldLabel(source,f.id) }}</option></select></label>
@@ -264,12 +297,28 @@ usePageRecheck(()=>{if(!busy.value&&!draft.value&&!join.value)return read(source
           </template>
           <label>物理分区<select v-model="draft.partitionState" @change="updatePartition"><option v-for="(label,key) in partitions" :key="key" :value="key">{{ label }}</option></select></label>
         </div>
-        <h4>字段角色与联合键</h4>
+        <h4>字段用途、角色与联合键</h4>
+        <p>用途说明如何分析字段，角色区分同类字段的含义，例如报送机构和开户机构。先选择统计日期、勾选分区，再逐列确认存储格式。日期偏移只作用于分区。</p>
+        <label>查找字段<input v-model.trim="fieldFilter" type="search" placeholder="字段名或中文名"></label>
         <p>物理主键仅作提示。业务键、去重字段和快照度量都需登记角色，跨表关联按角色复核。</p>
         <div class="scroll">
-          <table><thead><tr><th>字段</th><th>业务角色</th><th>业务键</th><th>去重</th><th v-if="snapshots">度量</th><th v-if="ordered">分区</th></tr></thead>
-            <tbody><tr v-for="f in fields" :key="f.id">
+          <table><thead><tr><th>字段</th><th>用途与存储格式</th><th>业务角色</th><th>业务键</th><th>去重</th><th v-if="snapshots">度量</th><th v-if="ordered">分区</th></tr></thead>
+            <tbody><tr v-for="f in matchingFields" :key="f.id">
               <td>{{ fieldLabel(source,f.id) }} <small v-if="f.primaryKey">物理主键</small></td>
+              <td>
+                <span v-if="draft.businessDate===f.id">时间 · 统计日期</span>
+                <span v-else-if="draft.snapshotMeasures.includes(f.id)">指标（时点度量）</span>
+                <select v-else v-model="draft.fieldKinds[f.id]" :aria-label="f.name+' 字段用途'">
+                  <option :value="undefined">待归类</option><option v-for="[key,label] in categories" :key="key" :value="key">{{label}}</option>
+                </select>
+                <template v-if="isDateKey(f.id)">
+                  <span v-if="f.type.trim().toUpperCase()==='DATE' && !draft.dateFormats[f.id]"> · DATE</span>
+                  <select v-else v-model="draft.dateFormats[f.id]" :aria-label="f.name+' 存储格式'" required>
+                    <option :value="undefined" disabled>登记格式</option>
+                    <option v-for="fmt in availableFormats(f.id,f.type)" :key="fmt" :value="fmt">{{fmt==='manual'?'非日期分区':fmt}}</option>
+                  </select>
+                </template>
+              </td>
               <td><input v-model.trim="draft.roles[f.id]" :aria-label="f.name+' 业务角色'" :placeholder="needsRole(f.id)?'必填':'选填'" maxlength="40" :required="needsRole(f.id)"></td>
               <td><input v-model="draft.keys" :aria-label="f.name+' 业务键'" type="checkbox" :value="f.id"></td>
               <td><input v-model="draft.distinctKeys" :aria-label="f.name+' 去重'" type="checkbox" :value="f.id"></td>
@@ -280,6 +329,9 @@ usePageRecheck(()=>{if(!busy.value&&!draft.value&&!join.value)return read(source
         </div>
         <label class="inline"><input v-model="draft.unique" type="checkbox">已根据业务定义确认联合键唯一</label>
         <template v-if="ordered">
+          <label v-if="draft.partitionKeys.length && !draft.partitionKeys.includes(draft.businessDate||'')">分区日期相对统计日偏移天数（次日填 1，前日填 -1）
+            <input v-model.number="draft.partitionDayOffset" type="number" min="-31" max="31" step="1" required>
+          </label>
           <label class="inline"><input v-model="draft.requiredPartition" type="checkbox">查询时必须指定分区</label>
           <div v-for="(id,i) in draft.partitionKeys" :key="id" class="line">
             <span>{{ i+1 }}. {{ fieldLabel(source,id) }}</span>
@@ -368,7 +420,8 @@ usePageRecheck(()=>{if(!busy.value&&!draft.value&&!join.value)return read(source
             <p>分区 {{ partitions[r.partitionState] }} {{ r.partitionKeys.length?contractFields(source,r.partitionKeys):'' }} {{ r.requiredPartition?'必填':'' }}</p>
             <p v-if="r.tableType==='history'">有效期 {{ fieldLabel(source,r.windowStart) }} 至 {{ fieldLabel(source,r.windowEnd) }}</p>
             <p>度量 {{ contractFields(source,r.snapshotMeasures) }} · 去重 {{ contractFields(source,r.distinctKeys) }}</p>
-            <details><summary>核对字段角色</summary><div v-for="(role,id) in r.roles" :key="id">{{ fieldLabel(source,String(id)) }} · {{ role }}</div></details>
+            <p v-if="r.partitionDayOffset">分区日期相对统计日偏移 {{r.partitionDayOffset}} 天</p>
+            <details><summary>核对字段用途、格式与角色</summary><div v-for="f in fields" :key="f.id">{{fieldLabel(source,f.id)}} · {{usageText(r,f.id)}} · {{r.roles[f.id]||'未登记角色'}}</div></details>
           </template>
           <template v-else>
             <p>{{ cardinalities[r.cardinality] }} · 同日对齐 · 保留并汇总左侧 · 空值不匹配</p>

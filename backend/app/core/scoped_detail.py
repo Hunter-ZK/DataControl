@@ -4,6 +4,8 @@ import os
 from sqlalchemy import func, select
 
 from backend.app.core import access_policy
+from backend.app.core.field_usage import field_usage
+from backend.app.core.reference_registry import current_codes
 from backend.app.core.scoped_lineage import field_links
 from backend.app.core.scoped_events import IMPORT_EVENT, classify, local_time
 from backend.app.db.models import ChangeLog, Favorite
@@ -19,6 +21,8 @@ def project(db, actor, row, allowed):
         from backend.app.demo_detail import CODES
         codes = CODES
     cols = sorted(row.columns, key=lambda c: (c.ordinal_no, c.asset_id))
+    codes = current_codes(db, actor, key, codes)
+    profile, roles = field_usage(db, row, cols, demo)
     links = field_links(db, allowed, key)
     changes = db.scalars(select(ChangeLog).where(ChangeLog.dataset_id == key)
                          .order_by(ChangeLog.change_date.desc(), ChangeLog.id.desc()).limit(51)).all()
@@ -50,7 +54,8 @@ def project(db, actor, row, allowed):
             "changes": history[:50], "changesTruncated": len(changes) > 50 or len(history) > 50,
             "fieldLinks": links[:200], "fieldLinksTruncated": len(links) > 200,
             "favorited": db.get(Favorite, (actor.id, "TABLE", key)) is not None,
-            "columns": [{"assetId": c.asset_id, "ordinalNo": c.ordinal_no, "columnName": c.column_name,
+            "queryProfile": profile,
+            "columns": [{**roles.get(c.asset_id, {}), "assetId": c.asset_id, "ordinalNo": c.ordinal_no, "columnName": c.column_name,
                          "isPrimaryKey": c.is_primary_key,
                          "cnName": c.cn_name, "unit": c.unit, "standardNo": c.standard_no, "codeTableNo": c.code_table_no,
                          "codeValues": [{"value": k, "name": v} for k, v in codes.get(c.code_table_no, ())],

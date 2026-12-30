@@ -356,6 +356,7 @@ async function validate(){
     const latest=await scopedAssetApi.detail(prior.assetId)
     if(id!==detailVersion)return false
     if(latest.assetId===prior.assetId && latest.status==='ONLINE' && prior.status==='ONLINE'
+      && JSON.stringify(latest.queryProfile)===JSON.stringify(prior.queryProfile)
       && latest.tableName===prior.tableName && JSON.stringify(latest.columns)===JSON.stringify(prior.columns))return true
     ElMessage.warning('字段有更新，请核对新版后再操作。')
     await openAsset(prior.assetId,false)

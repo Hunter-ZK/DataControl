@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, ref, type App } from 'vue'
 import type { ScopedDatasetDetail } from '@/api/client'
 import ScopedSqlTemplates from '@/components/ScopedSqlTemplates.vue'
+import { dateBindings, normalizeDay } from '@/utils/fieldUsage'
 import { scopedSqlDraft, type ScopedDraftOptions } from '@/utils/scopedSqlDraft'
 
 const row: ScopedDatasetDetail = {
@@ -16,14 +17,14 @@ describe('scoped SQL templates', () => {
   it('projects registered fields in ordinal order and keeps the non-returning filter in all templates', () => {
     for (const kind of ['fields', 'missing', 'duplicates'] as const) {
       const sql = scopedSqlDraft(row, ['b','t'], kind)
-      expect(sql.indexOf('"stat_date"')).toBeLessThan(sql.indexOf('"balance"'))
-      expect(sql).toContain('FROM "dws"."loan"\nWHERE 1 = 0')
+      expect(sql.indexOf('`stat_date`')).toBeLessThan(sql.indexOf('`balance`'))
+      expect(sql).toContain('FROM `dws`.`loan`\nWHERE 1 = 0')
       expect(sql).not.toContain('余额')
       expect(sql.split(';')).toHaveLength(2)
     }
     expect(scopedSqlDraft(row,['b'],'fields')).not.toContain('stat_date')
     expect(scopedSqlDraft(row,['b'],'missing')).toContain('WHEN COUNT(*) = 0 THEN NULL')
-    expect(scopedSqlDraft(row,['b'],'duplicates')).toContain('GROUP BY "balance"\nHAVING COUNT(*) > 1')
+    expect(scopedSqlDraft(row,['b'],'duplicates')).toContain('GROUP BY `balance`\nHAVING COUNT(*) > 1')
   })
 
   it('keeps one fail-closed predicate and uses type-safe date and partition expressions', () => {
@@ -84,6 +85,8 @@ describe('authorized draft delivery', () => {
     const target = document.createElement('div')
     document.body.appendChild(target)
     const asset = ref(structuredClone(row))
+    asset.value.queryProfile={state:'approved',partitionState:'ordered',requiredPartition:true}
+    Object.assign(asset.value.columns[1],{isBusinessDate:true,partitionOrder:1,dateFormat:'DATE',fieldKind:'time'})
     const readOnly = ref(false)
     const period = ref('2026-10-31')
     const writeText = vi.fn().mockResolvedValue(undefined)
@@ -119,7 +122,8 @@ describe('authorized draft delivery', () => {
     await nextTick()
     const sql = target.querySelector('pre')!.textContent
     expect(sql).toContain('missing_1')
-    expect(sql).not.toContain('stat_date')
+    expect(sql!.split('FROM')[0]).not.toContain('stat_date')
+    expect(sql!.match(/AND `stat_date`/g)).toHaveLength(1)
     button('复制 SQL').click()
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(sql))
     button('下载 SQL').click()
@@ -135,15 +139,14 @@ describe('authorized draft delivery', () => {
     expect(target.querySelector('button')).toBeNull()
   })
 
-  it('requires explicit binding, applies the reporting day and resets every option on table changes', async () => {
+  it('binds approved metadata without user selectors and resets on table changes', async () => {
     const validate = vi.fn().mockResolvedValue(true)
     const { target, change, button, writeText, asset } = mount(validate)
-    expect(target.querySelector('pre')!.textContent).not.toContain('2026-10-31')
-    asset.value.columns.push({ ...row.columns[1], assetId:'p', columnName:'dt', dataType:'CHAR(8)', ordinalNo:3 })
+    expect(target.querySelector('pre')!.textContent).toContain('2026-10-31')
+    expect(target.querySelector('[aria-label="SQL 方言"],[aria-label="统计日期字段"],[aria-label="分区字段"]')).toBeNull()
+    asset.value.columns[1].partitionOrder=null
+    asset.value.columns.push({ ...row.columns[1], assetId:'p', columnName:'dt', dataType:'CHAR(8)', ordinalNo:3,partitionOrder:1,dateFormat:'YYYYMMDD' })
     await nextTick()
-    await change('SQL 方言', 'hive')
-    await change('统计日期字段', 't')
-    await change('分区字段', 'p')
     await change('附加筛选字段', 'b')
     await change('筛选条件', 'nonzero')
     const sql = target.querySelector('pre')!.textContent
@@ -153,25 +156,60 @@ describe('authorized draft delivery', () => {
     button('复制 SQL').click()
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(sql))
     expect(validate).toHaveBeenCalledOnce()
-    asset.value.assetId = 'other'
+    asset.value = {...row,assetId:'other'}
     await nextTick()
-    expect(target.querySelector('pre')!.textContent).toContain('ANSI SQL')
+    expect(target.querySelector('pre')!.textContent).toContain('MaxCompute')
     expect(target.querySelector('pre')!.textContent).not.toContain('AND ')
   })
 
   it('revokes a pending copy when the reporting context changes and blocks an unbound date', async () => {
     let resolve!: (result: boolean) => void
-    const {button, change, period, writeText, target} = mount(() => new Promise<boolean>(done => { resolve = done }))
-    await change('统计日期字段', 't')
+    const {button, period, writeText, target} = mount(() => new Promise<boolean>(done => { resolve = done }))
     button('复制 SQL').click()
     period.value = ''
     await nextTick()
     resolve(true)
     await nextTick()
     expect(writeText).not.toHaveBeenCalled()
-    await change('统计日期字段', 't')
-    expect(target.querySelector('pre')).toBeNull()
-    expect(target.querySelector('[role="alert"]')!.textContent).toContain('请选择有效的统计日')
+    expect(target.querySelector('pre')!.textContent).toContain('仅供结构核对')
+    expect(button('复制 SQL').disabled).toBe(true)
+    expect(target.querySelector('[role="alert"]')!.textContent).toContain('输入统计日')
+    const input=target.querySelector<HTMLInputElement>('input[type=text][aria-label=统计日]')!
+    for(const value of ['20260229','20260228']){
+      input.value=value
+      input.dispatchEvent(new Event('input'))
+      await nextTick()
+      expect(button('复制 SQL').disabled).toBe(value.endsWith('29'))
+    }
+    expect(target.querySelector('pre')!.textContent).toContain("CAST('2026-02-28' AS DATE)")
+  })
+
+  it('paginates wide tables, selects across page boundaries and isolates a literal legacy field',async()=>{
+    const {asset,target,button}=mount(async()=>true)
+    asset.value.columns=[...asset.value.columns,...Array.from({length:600},(_,i)=>({...row.columns[0],
+      assetId:'x'+i,ordinalNo:3+i,fieldKind:'measure' as const,columnName:'amount_'+i})),
+      {...row.columns[0],assetId:'historic',columnName:'rate%growth',ordinalNo:603}]
+    await nextTick()
+    expect(target.textContent).toContain('已排除 1 列')
+    expect(target.querySelector('pre')!.textContent).not.toContain('rate%growth')
+    target.querySelector('summary')!.click()
+    await vi.waitFor(()=>expect(target.querySelectorAll('input[type=checkbox]')).toHaveLength(12))
+    button('下一页').click()
+    await nextTick()
+    const search=target.querySelector<HTMLInputElement>('input[type=search]')!
+    search.value='amount_599, amount_0'
+    search.dispatchEvent(new Event('input'))
+    await nextTick()
+    button('仅保留匹配项').click()
+    await nextTick()
+    const sql=target.querySelector('pre')!.textContent!
+    expect(sql).toContain('`amount_0`,\n  `amount_599`')
+    expect(sql).not.toContain('`amount_1`')
+    expect(sql).toContain('AND `stat_date`')
+    asset.value.queryProfile!.state='withdrawn'
+    await nextTick()
+    expect(button('下载 SQL').disabled).toBe(true)
+    expect(target.querySelector('pre')!.textContent).not.toContain('AND `stat_date`')
   })
 
   it('invalidates a pending permission check when fields change', async () => {
@@ -185,4 +223,25 @@ describe('authorized draft delivery', () => {
     expect(target.textContent).toContain('renamed')
     expect(writeText).not.toHaveBeenCalled()
   })
+})
+
+it('projects date parts across year-end only inside the approved effective interval',()=>{
+  expect(normalizeDay('20240229')).toBe('2024-02-29')
+  expect(normalizeDay('2023-02-29')).toBe('')
+  const table:ScopedDatasetDetail={...row,queryProfile:{state:'approved',validFrom:'2026-01-01',validTo:'2027-01-01',
+    partitionState:'ordered',partitionDayOffset:1,requiredPartition:true},columns:[
+    {...row.columns[1],isBusinessDate:true,dateFormat:'DATE'},
+    ...['YYYY','MM','DD'].map((fmt,i)=>({...row.columns[1],assetId:'k'+i,columnName:'key_'+i,ordinalNo:2+i,
+      dataType:i===2?'BIGINT':'STRING',partitionOrder:i+1,dateFormat:fmt}))]}
+  const date=dateBindings(table,'20261231')
+  expect(date.warning).toBe('')
+  expect(scopedSqlDraft(table,['t'],'fields',date.options)).toContain(
+    "AND `key_0` = '2027'\n  AND `key_1` = '01'\n  AND `key_2` = 1")
+  expect(dateBindings(table,'20270101').warning).toContain('有效期')
+  table.columns[1].dateFormat='manual'
+  expect(dateBindings(table,'20261231').warning).toContain('非日期分区')
+  table.columns[1].dateFormat=null
+  expect(dateBindings(table,'20261231').warning).toContain('格式缺失')
+  table.queryProfile!.state='missing'
+  expect(dateBindings(table,'20261231').warning).toContain('尚未核准')
 })

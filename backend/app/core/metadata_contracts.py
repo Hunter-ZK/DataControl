@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import and_, func, or_, select, update
 
 from backend.app.core import access_policy, agent_evidence, agent_policy, auth_sessions
+from backend.app.core.inventory_history import record
 from backend.app.db.application_models import KnowledgeEpoch
 from backend.app.db.metadata_contract_models import MetadataContract as Record
 from backend.app.db.models import Column, Dataset, TableLineage, User
@@ -60,7 +61,12 @@ class Spec(BaseModel):
 class DatasetSpec(Spec):
     grain: Label
     keys: Annotated[list[FieldId], Field(min_length=1, max_length=32)]
-    roles: dict[FieldId, Role] = Field(max_length=128)
+    roles: dict[FieldId, Role] = Field(max_length=2048)
+    fieldKinds: dict[FieldId, Literal["dimension", "measure", "identifier", "time", "attribute", "technical"]] = Field(
+        default_factory=dict, max_length=2048)
+    dateFormats: dict[FieldId, Literal["DATE", "YYYY-MM-DD", "YYYYMMDD", "YYYYMM", "YYYY", "MM", "DD", "manual"]] = Field(
+        default_factory=dict, max_length=33)
+    partitionDayOffset: int = Field(default=0, ge=-31, le=31, strict=True)
     unique: bool = Field(strict=True)
     tableType: Literal["snapshot", "incremental", "history", "dimension", "unknown"]
     partitionState: Literal["ordered", "none", "unknown"]
@@ -82,6 +88,16 @@ class DatasetSpec(Spec):
             raise ValueError("已知分区必须按顺序指定分区字段。")
         if self.requiredPartition and not self.partitionKeys:
             raise ValueError("必填分区需先登记有序分区字段。")
+        if not set(self.dateFormats) <= set(self.partitionKeys) | {self.businessDate}:
+            raise ValueError("仅可给统计日或分区登记存储格式。")
+        if self.businessDate and self.dateFormats.get(self.businessDate) in {"manual", "YYYY", "MM", "DD"}:
+            raise ValueError("统计日期需明确完整的日期或年月格式。")
+        if self.partitionDayOffset and (not self.partitionKeys or self.businessDate in self.partitionKeys):
+            raise ValueError("统计日期兼作分区时不能设置日期偏移。")
+        if self.fieldKinds.get(self.businessDate, "time") != "time":
+            raise ValueError("统计日期应归为时间字段。")
+        if any(self.fieldKinds.get(k, "measure") != "measure" for k in self.snapshotMeasures):
+            raise ValueError("已登记的时点度量应归为指标字段。")
         if self.tableType == "snapshot" and (not self.businessDate or self.snapshotCycle == "none"):
             raise ValueError("快照需明确业务日期和周期。")
         if self.tableType != "snapshot" and (self.snapshotCycle != "none" or self.snapshotMeasures):
@@ -135,8 +151,23 @@ def _safe_labels(values):
 
 
 def _ids(payload):
-    keys = set(payload["roles"]) | set(payload["partitionKeys"])
+    keys = set(payload["roles"]) | set(payload["partitionKeys"]) | set(payload.get("fieldKinds", {}))
     return keys | {payload[k] for k in ("windowStart", "windowEnd", "businessDate") if payload.get(k)}
+
+
+def dataset_digest(body, asset, fields):
+    ids = _ids(body)
+    if not ids <= fields.keys():
+        raise HTTPException(404, UNAVAILABLE)
+    if any(not re.match(r"^(?:tinyint|smallint|int|bigint|decimal|double|float|numeric|integer|real|number)\b",
+                        fields[i].data_type, re.I) for i in body["snapshotMeasures"]):
+        raise HTTPException(422, "时点度量需使用已登记的数值字段。")
+    from backend.app.core.field_usage import validate_formats
+    validate_formats(body, fields)
+    def registered(f):
+        return (f.asset_id, f.dataset_id, f.column_name, f.cn_name, f.data_type, f.standard_no,
+                f.code_table_no, f.is_primary_key, f.biz_definition, f.unit)
+    return _stamp(body, asset, [registered(fields[i]) for i in sorted(ids)])
 
 
 def _key(row):
@@ -213,14 +244,7 @@ class Catalog:
 
     def _dataset_digest(self, body):
         key = body["datasetId"]
-        fields = self.fields[key]
-        ids = _ids(body)
-        if not ids <= fields.keys():
-            raise HTTPException(404, UNAVAILABLE)
-        if any(not re.match(r"^(?:tinyint|smallint|int|bigint|decimal|double|float|numeric|integer|real|number)\b",
-                            fields[i].data_type, re.I) for i in body["snapshotMeasures"]):
-            raise HTTPException(422, "时点度量需使用已登记的数值字段。")
-        return _stamp(body, tuple(self.assets[key]), [tuple(fields[i]) for i in sorted(ids)])
+        return dataset_digest(body, tuple(self.assets[key]), self.fields[key])
 
     def clauses(self, key):
         """Bound the timeline first. A withdrawn successor must not revive an older clause."""
@@ -471,6 +495,9 @@ def decide(db, tenant, department, uid, ids, action):
                 raise HTTPException(403, "提交人不得复核自己的版本。")
             if row.status != "pending" or action == "approve" and not catalog.fresh(row):
                 raise HTTPException(409, CHANGED)
+    affected = [row.dataset_id for row in rows if row.kind == "dataset" and action in {"approve", "revoke"}]
+    if affected:
+        record(db, affected, "baseline")
     now = auth_sessions.now()
     for row in rows:
         if action == "revoke":
@@ -486,6 +513,8 @@ def decide(db, tenant, department, uid, ids, action):
         db.execute(update(KnowledgeEpoch).where(KnowledgeEpoch.id == 1)
                    .values(revision=KnowledgeEpoch.revision + 1))
     db.flush()
+    if affected:
+        record(db, affected, action, at=now)
 
 
 def for_ticket(db, ticket, period, focus=None):
@@ -547,6 +576,9 @@ def seed_demo(db):
             keys=[fields[k] for k in keys], roles={fields[k]: role for k, role in roles.items()},
             unique=True, tableType="snapshot", partitionState="ordered", partitionKeys=[fields["stat_date"]],
             requiredPartition=True, businessDate=fields["stat_date"], snapshotCycle=cycle,
+            fieldKinds={fields[k]: ("measure" if k == "green_balance" else "time" if k == "stat_date"
+                                   else "dimension") for k in roles},
+            dateFormats={fields["stat_date"]: "DATE"},
             distinctKeys=[fields["org_id"]], snapshotMeasures=[fields["green_balance"]],
             source="合成演示字典 · 绿色贷款 2026 年版，去重对象为报送机构", **dates), "dataset")
     for target, kind, evidence in (("demo-green-daily", "join", "合成演示核对规程 · 月末与日终同日核对"),

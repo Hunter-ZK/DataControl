@@ -313,6 +313,10 @@ def seed_directory(db, password_hash: str) -> dict:
             title = f"{topic.title} · {label}"
             if layer == "DWS" or variant == "quarterly":
                 grain += " × " + topic.detail
+            if key == "demo-loan":
+                grain += " × 合同期限档次"
+                extra += (Field("loan_term_band", "合同期限档次", "按原始合同期限划分短期、中长期等类别，区别于剩余期限。"),
+                          Field("pt_month", "归档月份分区", "与统计日同月，按六位年月 YYYYMM 存储。", "STRING"))
             entries.append(_data(key, table, title, COMMON + topic.fields + extra, layer, grain,
                                  title + "。" + topic.rule, topic.code))
         for src, dst in (("raw", "clean"), ("clean", "daily"), ("daily", "monthly"),

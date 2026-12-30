@@ -4,24 +4,25 @@ import { safeIdentifier } from './assetExport'
 export type ScopedDraftKind = 'fields' | 'missing' | 'duplicates'
 export const dialects = { ansi: 'ANSI SQL', maxcompute: 'MaxCompute', hive: 'Hive', postgres: 'PostgreSQL' } as const
 export type Dialect = keyof typeof dialects
-export type DateFormat = 'DATE' | 'YYYY-MM-DD' | 'YYYYMMDD' | 'YYYYMM'
+export type DateFormat = 'DATE' | 'YYYY-MM-DD' | 'YYYYMMDD' | 'YYYYMM' | 'YYYY' | 'MM' | 'DD'
 export type Predicate = 'isNull' | 'notNull' | 'zero' | 'nonzero' | 'positive'
 export interface ScopedDraftOptions {
   dialect?: Dialect
   day?: string
   businessDate?: { fieldId: string; format: DateFormat }
   partition?: { fieldId: string; format: DateFormat }
+  partitions?: { fieldId: string; format: DateFormat; day: string }[]
   condition?: { fieldId: string; predicate: Predicate }
 }
 
-export function formatsFor(col?: ScopedColumn): DateFormat[] {
+export function formatsFor(col?: Pick<ScopedColumn,'dataType'>): DateFormat[] {
   const type = col?.dataType?.trim().toUpperCase() || ''
   if (type === 'DATE') return ['DATE']
-  if (/^(?:INTEGER|INT|BIGINT|INT4|INT8)$/.test(type)) return ['YYYYMMDD', 'YYYYMM']
+  if (/^(?:INTEGER|INT|BIGINT|INT4|INT8)$/.test(type)) return ['YYYYMMDD', 'YYYYMM', 'YYYY', 'MM', 'DD']
   const match = /^(?:STRING|TEXT|CHAR|VARCHAR|VARCHAR2|CHARACTER VARYING)(?:\((\d+)\))?$/.exec(type)
   if (!match) return []
   const size = match[1] ? Number(match[1]) : Infinity
-  return (['YYYY-MM-DD', 'YYYYMMDD', 'YYYYMM'] as const).filter(fmt => fmt.length <= size)
+  return (['YYYY-MM-DD', 'YYYYMMDD', 'YYYYMM', 'YYYY', 'MM', 'DD'] as const).filter(fmt => fmt.length <= size)
 }
 
 const predicates = [
@@ -64,7 +65,7 @@ export function scopedSqlDraft(row: ScopedDatasetDetail, ids: string[], kind: Sc
   }
   const selected = row.columns.filter(c => selection.has(c.assetId)).sort((a, b) => a.ordinalNo - b.ordinalNo)
   if (selected.length !== ids.length) throw new Error('所选字段有变，请重新选择。')
-  const dialect = options.dialect ?? 'ansi'
+  const dialect = options.dialect ?? 'maxcompute'
   if (typeof dialect !== 'string' || !Object.prototype.hasOwnProperty.call(dialects, dialect)) {
     throw new Error('请选择支持的 SQL 方言。')
   }
@@ -82,10 +83,10 @@ export function scopedSqlDraft(row: ScopedDatasetDetail, ids: string[], kind: Sc
     used.add(fieldId)
     return col
   }
-  for (const binding of [options.businessDate, options.partition]) {
+  for (const binding of [options.businessDate, options.partition, ...(options.partitions || [])]) {
     if (!binding) continue
     const col = resolve(binding.fieldId)
-    const day = options.day || ''
+    const day = 'day' in binding ? String(binding.day) : options.day || ''
     if (!validDay(day)) throw new Error('请选择有效的统计日。')
     const formats = formatsFor(col)
     if (!formats.includes(binding.format)) throw new Error('请选择与字段类型匹配的日期格式。')
@@ -93,9 +94,10 @@ export function scopedSqlDraft(row: ScopedDatasetDetail, ids: string[], kind: Sc
     if (binding.format === 'DATE') {
       literal = backticks ? "CAST('" + day + "' AS DATE)" : "DATE '" + day + "'"
     } else {
-      const date = binding.format === 'YYYY-MM-DD' ? day : day.replace(/-/g, '').slice(0, binding.format.length)
+      const date = binding.format === 'YYYY-MM-DD' ? day
+        : binding.format === 'MM' ? day.slice(5, 7) : binding.format === 'DD' ? day.slice(8) : day.replace(/-/g, '').slice(0, binding.format.length)
       const numeric = /^(?:INTEGER|INT|BIGINT|INT4|INT8)$/i.test(col.dataType.trim())
-      literal = numeric ? date : "'" + date + "'"
+      literal = numeric ? String(Number(date)) : "'" + date + "'"
     }
     source.push('  AND ' + quote(col.columnName) + ' = ' + literal)
   }

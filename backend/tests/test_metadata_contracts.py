@@ -246,3 +246,46 @@ def test_batch_approval_is_atomic_and_checks_every_fingerprint(pilot):
     with factory() as db:
         assert [db.get(Record, key).status for key in ids] == ["approved", "approved"]
         assert db.get(KnowledgeEpoch, 1).revision == 2
+
+
+def test_field_roles_formats_and_projection_follow_approval_and_drift(pilot):
+    from backend.app.core.field_usage import field_usage
+    from backend.app.db.models import Dataset
+    c, factory, actor = pilot
+    actor[0] = "manager"
+    with factory() as db:
+        original = db.scalar(select(Record).where(Record.kind == "dataset", Record.dataset_id == "demo-green"))
+        body = json.loads(original.payload) | {"baseVersion": 1}
+        table = db.get(Dataset, "demo-green")
+        date_id, measure = body["businessDate"], body["snapshotMeasures"][0]
+        profile, fields = field_usage(db, table, table.columns, False)
+        assert profile["state"] == "approved" and fields[date_id]["partitionOrder"] == 1
+        assert fields[date_id]["isBusinessDate"] and fields[date_id]["dateFormat"] == "DATE"
+        assert fields[body["keys"][1]]["fieldKind"] == "dimension"
+        assert fields[measure]["snapshotMeasure"] and fields[measure]["fieldKind"] == "measure"
+        unregistered = db.get(Dataset, "demo-loan")
+        missing, unknown = field_usage(db, unregistered, unregistered.columns, False)
+        assert missing["state"] == "missing"
+        assert all(not f["isBusinessDate"] and f["fieldKind"] == "unknown" for f in unknown.values())
+    for bad in ({"fieldKinds": {date_id: "dimension"}}, {"fieldKinds": {measure: "time"}},
+                {"dateFormats": {measure: "YYYYMM"}}, {"dateFormats": {date_id: "YYYY"}},
+                {"dateFormats": {date_id: "YYYYMMDD"}}, {"partitionDayOffset": 1},
+                {"fieldKinds": {"unknown-column": "dimension"}}):
+        assert c.post(ADMIN + "/datasets", json=body | bad).status_code in {404, 422}
+    org = body["keys"][1]
+    changed = body | {"fieldKinds": {**body["fieldKinds"], org: "identifier"}}
+    version = get(c.post(ADMIN + "/datasets", json=changed))
+    with factory() as db:
+        table = db.get(Dataset, "demo-green")
+        assert field_usage(db, table, table.columns, False)[1][org]["fieldKind"] == "dimension"
+    actor[0] = "policy_checker"
+    get(c.post(ADMIN + "/decisions", json={"ids": [version["id"]], "action": "approve"}))
+    with factory() as db:
+        table = db.get(Dataset, "demo-green")
+        profile, fields = field_usage(db, table, table.columns, False)
+        assert profile["version"] == 2 and fields[org]["fieldKind"] == "identifier"
+        db.get(Column, org).cn_name = "机构已换版"
+        db.flush()
+        stale, unknown = field_usage(db, table, table.columns, True)
+        assert stale["state"] == "stale"
+        assert all(not f["isBusinessDate"] and f["fieldKind"] == "unknown" for f in unknown.values())

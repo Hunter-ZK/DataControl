@@ -71,6 +71,10 @@ def _tables(db):
         for variant, layer, _, _, extra in VARIANTS:
             key = "demo-" + topic.code + ("" if variant == "monthly" else "-" + variant)
             names = {f"{key}-{i}": f.name for i, f in enumerate(COMMON + topic.fields + extra)}
+            # Older verified desktop editions lack both of the new optional sample fields.
+            if key == "demo-loan" and key in tables and len(tables[key].columns) == len(names) + 2:
+                for name in ("loan_term_band", "pt_month"):
+                    names[f"{key}-{len(names)}"] = name
             expected[key] = ("a", "s", f"{layer}_{topic.code.upper()}_{variant.upper()}", names)
     if {key: identity(table) for key, table in tables.items()} != expected:
         raise RuntimeError("样本结构与已知版本不符，原样本未改动。")
@@ -112,6 +116,8 @@ def _seed_lineage(db, tables):
         keys[clean] = None
         keys[daily] = keys[monthly] = keys[quarterly] = (
             ("stat_date", "org_id", "client_region", "currency", *dims) if dims else None)
+        if monthly == "demo-loan" and "loan_term_band" in columns[monthly]:
+            keys[monthly] = (*keys[monthly], "loan_term_band")
         keys[report] = ("stat_date", "org_id", "form_code", "item_code")
         keys[check] = ("stat_date", "org_id", "check_code")
         # Only declared source pairs in the same sample topic qualify. The

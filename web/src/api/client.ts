@@ -791,7 +791,16 @@ export interface ScopedDataset {
   matchedFields?: { assetId: string; columnName: string; cnName: string | null }[]
 }
 interface ScopedPage { data: ScopedDataset[]; total?: number; nextOffset?: number | null }
+export type FieldKind = 'dimension'|'measure'|'identifier'|'time'|'attribute'|'technical'|'unknown'
+export interface QueryProfile {
+  state:'approved'|'demo'|'stale'|'withdrawn'|'missing'
+  version?: number|null; validFrom?:string|null; validTo?:string|null
+  partitionState?:'ordered'|'none'|'unknown'|null; requiredPartition?:boolean|null
+  partitionDayOffset?:number|null; snapshotCycle?:string|null
+}
 export interface ScopedColumn {
+  fieldKind?:FieldKind; businessRole?:string|null; businessKey?:boolean; isBusinessDate?:boolean
+  partitionOrder?:number|null; dateFormat?:string|null; snapshotMeasure?:boolean
   assetId:string; columnName:string; cnName:string|null; dataType:string; description:string|null; ordinalNo:number
   isPrimaryKey?: boolean | null
   bizDefinition?:string; unit?:string; standardNo?:string; codeTableNo?:string; codeValues?:{value:string;name:string}[]
@@ -799,6 +808,7 @@ export interface ScopedColumn {
 export interface ScopedFieldEnd {id:string;datasetId:string;table:string;column:string}
 export interface ScopedFieldLink {source:ScopedFieldEnd;target:ScopedFieldEnd;evidence:string;relationType?:'DIRECT'|'DERIVED'|'UNKNOWN'}
 export interface ScopedDatasetDetail extends ScopedDataset {
+  queryProfile?:QueryProfile
   columns:ScopedColumn[];tags?:{code:string;name:string}[];changes?:Record<string,unknown>[];changesTruncated?:boolean
   fieldLinks?:ScopedFieldLink[];fieldLinksTruncated?:boolean
   favorited?:boolean; bizDefinition?:string; grain?:string

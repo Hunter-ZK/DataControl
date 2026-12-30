@@ -2,7 +2,6 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { planApi, type ContractExplorer } from '@/api/contractPlans'
 import { cardinalities, contractFields, fieldLabel, term } from '@/api/metadataContracts'
-import { today } from '@/api/scopedReports'
 import { useCapabilities } from '@/api/portalCapabilities'
 import { permits } from '@/api/guidance'
 import { usePageRecheck } from '@/composables/usePageRecheck'
@@ -14,7 +13,7 @@ const visible=computed(()=>access.value.available && access.value.v2 && access.v
   && permits(access.value,'technical') && permits(access.value,'lineage'))
 const draft=computed(()=>access.value.associationPlans &&
   ['draft','sql_generate','sql_validate'].every(key=>permits(access.value,key)))
-const day=ref(props.period||today()), data=ref<ContractExplorer>(), busy=ref(false), failure=ref(false)
+const day=computed(()=>props.period||''), data=ref<ContractExplorer>(), busy=ref(false), failure=ref(false)
 let epoch=0
 async function inspect(){
   const token=++epoch
@@ -28,14 +27,13 @@ async function inspect(){
   }catch{if(epoch===token)failure.value=true}
   finally{if(epoch===token)busy.value=false}
 }
-watch(()=>props.period,p=>{day.value=p||today()})
 watch([visible,day,()=>props.assetId],inspect,{immediate:true,flush:'sync'})
 usePageRecheck(inspect)
 onBeforeUnmount(()=>{epoch++})
 </script>
 <template>
   <section v-if="visible" class="contracts">
-    <header><b>已审核的关联条件</b><label>统计日 <input type="date" v-model="day"/></label>
+    <header><b>已审核的关联条件</b><span v-if="day">统计日 {{day}}</span>
       <button v-if="data?.relations.length && data.contract" @click="emit('plan',day)">
         {{draft?'按此表和统计日生成关联草案':'进入关联核对'}} →
       </button>
@@ -55,7 +53,7 @@ onBeforeUnmount(()=>{epoch++})
       </article>
       <span v-if="!data.relations.length">该日未查到已审核且可见的关联条件。加工血缘不能直接作为关联键。</span>
     </template>
-    <span v-else>请选择统计日。</span>
+    <span v-else>请在上方填写有效统计日。</span>
   </section>
 </template>
 <style scoped>

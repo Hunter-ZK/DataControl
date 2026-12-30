@@ -1,4 +1,7 @@
-export interface ExportColumn {
+import type { ScopedColumn } from '@/api/client'
+
+export interface ExportColumn extends Pick<ScopedColumn,'fieldKind'|'businessRole'|'businessKey'|'isBusinessDate'|
+  'partitionOrder'|'dateFormat'|'snapshotMeasure'|'isPrimaryKey'> {
   columnName: string
   dataType: string
   ordinalNo?: number
