@@ -44,7 +44,7 @@ it('links a business and a period to distinct tables and their history by stable
     expect(host.textContent).toContain('1 张表缺首次登记凭证')
     expect(host.textContent).toContain('共修订 2 次')
     click('.business .changed.row-bar')
-    await vi.waitFor(()=>expect(onRange).toHaveBeenLastCalledWith({...initialRange,catalog:'green'}))
+    await vi.waitFor(()=>expect(onRange).toHaveBeenLastCalledWith({...initialRange,catalog:'green',kind:'changed',offset:0}))
     expect(get).toHaveBeenLastCalledWith('/scoped/overview',expect.objectContaining({
       params:{...initialRange,catalog:'green',kind:'changed',limit:10,offset:0}
     }))
@@ -56,6 +56,24 @@ it('links a business and a period to distinct tables and their history by stable
     await nextTick()
     expect(host.querySelector<HTMLButtonElement>('button.primary')?.disabled).toBe(true)
     expect(get).toHaveBeenCalledTimes(2)
+  }finally{app.unmount()}
+})
+
+it('restores the business, filter and page from a table and retries if that page no longer exists',async()=>{
+  const empty=response()
+  empty.data.data.items=[]
+  const get=vi.spyOn(http,'get').mockResolvedValueOnce(empty).mockResolvedValueOnce(response())
+  const selection={...initialRange,catalog:'green',kind:'changed' as const,offset:10}
+  const host=document.createElement('div')
+  const onRange=vi.fn()
+  const app=createApp(ScopedOverview,{initialRange:selection,onRange})
+  app.mount(host)
+  try{
+    await vi.waitFor(()=>expect(host.textContent).toContain('月度汇总'))
+    expect(get.mock.calls.map(([,config])=>config?.params)).toEqual([
+      {...selection,limit:10},{...selection,limit:10,offset:0}
+    ])
+    expect(onRange).toHaveBeenLastCalledWith({...selection,offset:0})
   }finally{app.unmount()}
 })
 

@@ -19,7 +19,7 @@
             </div>
             <button v-if="agent.available && keyword.trim()" class="ask" @click="navigate('agent',{q:keyword.trim(),period})"><Sparkles :size="15"/>向 DataAgent 提问</button>
           </div>
-          <section v-if="results.length" class="search-suggestions"
+          <section v-if="pendingPreview" class="search-suggestions"
             aria-label="资产检索结果" aria-live="polite">
             <div class="result-heading">
               <b>快速匹配</b>
@@ -27,8 +27,8 @@
               <button class="link" aria-label="关闭检索结果" @click="clearResults"><X :size="16"/></button>
             </div>
             <p v-if="searching" class="dc-empty">正在检索数据资产…</p>
-            <p v-else-if="searchError" class="dc-empty" role="alert">检索暂时不可用，请稍后重试。</p>
-            <p v-else-if="!results.length" class="dc-empty">没有匹配的资产或当前生效的口径。请调整关键词或变更统计日期。</p>
+            <p v-else-if="searchError" class="dc-empty" role="alert">快速匹配暂不可用，按回车可分类型检索。</p>
+            <p v-else-if="!results.length" class="dc-empty">快捷预览暂无匹配。按回车继续搜索标准、码表和统计制度。</p>
             <button v-for="row in results" :key="row.type + row.id"
               class="row-action suggest-item" @click="open(row)">
               <AssetIcon :type="row.type" :size="19"/>
@@ -198,6 +198,7 @@ const hot = computed(() => {
 function format(value?:number) { return typeof value === 'number' ? value.toLocaleString() : '—' }
 
 const results = ref<Result[]>([])
+const pendingPreview = ref(false)
 const searching = ref(false)
 const searchError = ref(false)
 const datasetTotal = ref(0)
@@ -207,6 +208,7 @@ let pending: AbortController | undefined
 function clearResults() {
   window.clearTimeout(debounce)
   pending?.abort()
+  pendingPreview.value = false
   searching.value = searchError.value = false
   results.value = []
 }
@@ -232,6 +234,7 @@ async function lookup() {
   const limit = 3
   const controller = new AbortController()
   pending = controller
+  pendingPreview.value = true
   searching.value = true
   try {
     const [datasets, items, indicators] = await Promise.all([

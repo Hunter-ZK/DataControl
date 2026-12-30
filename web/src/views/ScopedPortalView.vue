@@ -15,7 +15,7 @@
       </div>
     </template>
     <DiscoverySearch v-else-if="page==='search' && !request.assetId && !request.tableResults" :key="navId"
-      :initial="request" :metrics-enabled="!!user.metricsEnabled" @remember="rememberList" @navigate="navigate"/>
+      :initial="request" :metrics-enabled="user.metricsEnabled!==false" @remember="rememberList" @navigate="navigate"/>
     <ScopedCatalog :metrics-enabled="!!user.metricsEnabled" v-else-if="page==='assets' || page==='search'" :key="navId" :mode="page"
       :context="request" :initial-query="request.q" :initial-asset="request.assetId" :initial-catalog="request.catalog"
       @remember="rememberList" @detail-state="rememberTab" @leave-detail="returnFromDetail"
@@ -33,7 +33,7 @@
         :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate" :run-id="request.runId" :dataset-id="request.datasetId" :initial-query="request.q"/>
       <div v-else class="dc-page dc-container"><p class="dc-empty">当前环境尚未开放智能问数。</p></div>
     </template>
-    <OverviewView v-else-if="page==='overview'" scoped-portal :initial-range="request.overviewRange"
+    <OverviewView v-else-if="page==='overview'" :key="navId" scoped-portal :initial-range="request.overviewRange"
       @range="(value: NavigationRequest['overviewRange'])=>rememberList({...request,overviewRange:value})" @catalog="code=>navigate('assets',{catalog:code})"
       @asset="(id:string)=>navigate('assets',{assetId:id,detailTab:'changes'})"/>
     <template v-else-if="page==='profile'">

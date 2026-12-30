@@ -1,6 +1,7 @@
 import { House, Inbox, Star, ChartNoAxesCombined, ListOrdered, BarChart3, BookOpenCheck, Database, Files, Search, Sparkles, UserRound } from 'lucide-vue-next'
 import type { MetricDays, MetricFrequency, MetricView, TimeBehavior } from './metricLibrary'
 import type { WorkspaceRequest } from './scopedReports'
+import type { OverviewSelection } from './assetOverview'
 
 export const sections = {
   home: { label: '首页', icon: House },
@@ -35,7 +36,7 @@ export interface NavigationRequest extends WorkspaceRequest {
   withinDept?: string
   reportView?: 'items'|'forms'
   tableResults?: boolean
-  overviewRange?: {from:string;to:string;catalog?:string}
+  overviewRange?: OverviewSelection
   assetId?: string
   fieldId?: string
   detailTab?: string

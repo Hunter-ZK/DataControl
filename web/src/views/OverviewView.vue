@@ -18,9 +18,9 @@ import { RouterLink } from 'vue-router'
 import { assetApi } from '@/api/client'
 import AssetIcon from '@/components/AssetIcon.vue'
 import ScopedOverview from '@/components/ScopedOverview.vue'
-import type { OverviewRange } from '@/api/assetOverview'
-const props=defineProps<{scopedPortal?:boolean;initialRange?:OverviewRange}>()
-const emit=defineEmits<{catalog:[code:string];asset:[id:string];range:[range:OverviewRange]}>()
+import type { OverviewSelection } from '@/api/assetOverview'
+const props=defineProps<{scopedPortal?:boolean;initialRange?:OverviewSelection}>()
+const emit=defineEmits<{catalog:[code:string];asset:[id:string];range:[range:OverviewSelection]}>()
 const error=ref(false)
 const data=reactive<any>({tableCount:0,columnCount:0,metricCount:0,codeTableCount:0,standardCount:0,wordRootCount:0,statSystemCount:0,layers:[],topCatalogs:[]})
 function fmt(v:number){return Number(v||0).toLocaleString()}

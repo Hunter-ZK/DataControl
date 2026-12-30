@@ -2,18 +2,19 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ArrowUpRight, CalendarDays, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-vue-next'
 import { calendarRange, chartBuckets, fetchOverview, pageSize,
-  type AssetOverview, type ChangeKind, type OverviewRange } from '@/api/assetOverview'
+  type AssetOverview, type ChangeKind, type OverviewRange, type OverviewSelection } from '@/api/assetOverview'
 import { usePageRecheck } from '@/composables/usePageRecheck'
 
-const props=defineProps<{initialRange?:OverviewRange}>()
-const emit=defineEmits<{catalog:[code:string];asset:[id:string];range:[range:OverviewRange]}>()
+const props=defineProps<{initialRange?:OverviewSelection}>()
+const emit=defineEmits<{catalog:[code:string];asset:[id:string];range:[range:OverviewSelection]}>()
 const presets=[{key:7,label:'近 7 天'},{key:30,label:'近 30 天'},{key:'month',label:'本月'},{key:'last',label:'上月'}] as const
 const types={active:'有动态',added:'新增',changed:'变更',missing:'缺首次登记凭证'} as const
-const range=ref<OverviewRange>(props.initialRange || calendarRange(30))
+const {kind:initialKind='active',offset:initialOffset=0,...initialDates}=props.initialRange || (calendarRange(30) as OverviewSelection)
+const range=ref<OverviewRange>(initialDates)
 const draft=ref({...range.value})
-const kind=ref<ChangeKind>('active')
+const kind=ref<ChangeKind>(initialKind)
 const report=ref<AssetOverview>()
-const offset=ref(0)
+const offset=ref(initialOffset)
 const loading=ref(false)
 const error=ref('')
 const list=ref<HTMLElement>()
@@ -58,7 +59,7 @@ async function load(next=range.value, filter:ChangeKind=kind.value, start=offset
     kind.value=filter
     offset.value=start
     report.value=value
-    emit('range',{...next})
+    emit('range',{...next,kind:filter,offset:start})
     if(focusList){
       await nextTick()
       if(!controller.signal.aborted)list.value?.focus()
@@ -93,7 +94,7 @@ function latest(){
   draft.value={...range.value,from:report.value.lastKnown.slice(0,8)+'01',to:report.value.lastKnown}
   submit()
 }
-onMounted(()=>void load())
+onMounted(()=>void load(range.value,kind.value,offset.value,kind.value!=='active' || offset.value>0))
 onBeforeUnmount(()=>pending?.abort())
 usePageRecheck(()=>{report.value=undefined;return load()})
 </script>
