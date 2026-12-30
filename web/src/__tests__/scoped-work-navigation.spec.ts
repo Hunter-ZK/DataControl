@@ -14,7 +14,10 @@ const mockTask:WorkDetail={
 function mount(capabilities:string[], asOf?:string){
   vi.spyOn(http,'get').mockImplementation(async path=>({data:{code:'OK',data:path.endsWith('/status')?
     {v2:true,available:true,model:false,work:true,capabilities}:[]}}))
-  vi.spyOn(workApi,'list').mockResolvedValue([mockTask,{...mockTask,id:'second',question:'另一条任务',status:'awaiting_input'}])
+  vi.spyOn(workApi,'list').mockImplementation(async (_offset,bucket)=>{
+    const pending:WorkDetail={...mockTask,id:'second',question:'另一条任务',status:'awaiting_input'}
+    return {code:'OK',data:bucket==='todo'?[pending]:[mockTask,pending],nextOffset:null}
+  })
   vi.spyOn(workApi,'detail').mockResolvedValue(mockTask)
   document.body.append(host)
   app=createApp(ScopedAgentPanel,{initialWork:true,initialWorkId:mockTask.id,asOf})
@@ -22,7 +25,7 @@ function mount(capabilities:string[], asOf?:string){
   app.mount(host)
 }
 afterEach(()=>{app.unmount();host.remove();vi.restoreAllMocks()})
-it('通知中的任务经身份和详情接口复核后打开，本页筛选不混入其他状态',async()=>{
+it('通知中的任务经身份和详情接口复核后打开，筛选请求带上待处理状态',async()=>{
   mount(['guidance','technical','task'])
   await vi.waitFor(()=>expect(host.querySelector('.workspace h3')?.textContent).toBe(mockTask.question),{timeout:4000})
   expect(workApi.detail).toHaveBeenCalledWith(mockTask.id)
@@ -30,6 +33,7 @@ it('通知中的任务经身份和详情接口复核后打开，本页筛选不�
   host.querySelectorAll<HTMLButtonElement>('.job-filters button')[1].click()
   await vi.waitFor(()=>expect(host.querySelectorAll('.job')).toHaveLength(1))
   expect(host.querySelector('.job')?.textContent).toContain('另一条任务')
+  expect(workApi.list).toHaveBeenLastCalledWith(0,'todo',undefined)
   host.querySelector<HTMLButtonElement>('nav button')!.click()
   await vi.waitFor(()=>expect(host.querySelector('.welcome')).not.toBeNull())
 })

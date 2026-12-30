@@ -325,6 +325,10 @@ def _view(db, row, identity, *, detail=True, after=0, cache=None):
             "updatedAt": row.updated_at.isoformat() + "Z"}
     if agent_policy.enabled() and not stale:
         agent_evidence.clean(row.question)
+    if source:
+        data["sourceTable"] = source["table"]
+        if report := source.get("report"):
+            data["reportBinding"] = {k: report[k] for k in ("reportCode", "position", "name", "version")}
     if detail:
         events = db.scalars(select(WorkEvent).where(WorkEvent.task_id == row.id, WorkEvent.seq > after,
                                                    WorkEvent.seq <= row.version).order_by(WorkEvent.seq))
@@ -340,7 +344,7 @@ def _view(db, row, identity, *, detail=True, after=0, cache=None):
     return data
 
 
-def list_tasks(db, user, limit=30, offset=0, *, reminders=False):
+def _history(db, user):
     require_enabled()
     identity = _identity(db, user.id, lock=True, actor=user)
     stmt = (select(Work).join(AssetScope, AssetScope.dataset_id == Work.dataset_id)
@@ -350,6 +354,11 @@ def list_tasks(db, user, limit=30, offset=0, *, reminders=False):
                              AssetScope.department_id == Work.department_id, Dataset.status == "ONLINE",
                              Dataset.owner_tenant_id == Work.tenant_id)
                       .order_by(Work.updated_at.desc(), Work.id))
+    return stmt, identity
+
+
+def list_tasks(db, user, limit=30, offset=0, *, reminders=False):
+    stmt, identity = _history(db, user)
     if reminders:
         # Filter before pagination, so recent completed runs cannot crowd
         # out pending ones. Still revalidate each visible task in _view.
@@ -359,6 +368,40 @@ def list_tasks(db, user, limit=30, offset=0, *, reminders=False):
     if reminders:
         return [{key: item[key] for key in ("id", "kind", "status", "revision", "updatedAt")} for item in items]
     return items
+
+
+def history_page(db, user, bucket, kind, limit, offset):
+    """Filter by *live* state, including completed rows that no longer have valid evidence.
+
+    The cursor counts inspected rows. Limit one request to 50 authorized checks so a
+    long, sparse history never pins a policy lock for a full scan.
+    """
+    groups = {"active": ("queued", "running"), "done": ("completed",),
+              "todo": ("awaiting_input", "awaiting_review", "failed", "stale"),
+              "cancelled": ("cancelled",)}
+    stmt, identity = _history(db, user)
+    if kind:
+        stmt = stmt.where(Work.kind == kind)
+    if bucket == "todo":
+        # A previously completed task may require a new review after dictionary changes.
+        stmt = stmt.where(Work.status != "cancelled")
+    elif bucket != "all":
+        stmt = stmt.where(Work.status.in_(groups[bucket]))
+    batch = db.scalars(stmt.offset(offset).limit(51)).all()
+    cache, rows = {}, []
+    cursor = None
+    for i, row in enumerate(batch):
+        if i == 50:
+            cursor = offset + i
+            break
+        item = _view(db, row, identity, detail=False, cache=cache)
+        if bucket != "all" and item["status"] not in groups[bucket]:
+            continue
+        if len(rows) == limit:
+            cursor = offset + i
+            break
+        rows.append(item)
+    return {"code": "OK", "data": rows, "nextOffset": cursor}
 
 
 def get(db, user, task_id, after=0):

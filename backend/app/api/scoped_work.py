@@ -63,7 +63,11 @@ def envelope(data):
 
 @router.get("")
 def list_owned(limit: int = Query(30, ge=1, le=50), offset: int = Query(0, ge=0, le=100_000),
-               user: User = Depends(get_current_user), db: Session = Depends(get_db), reminders: bool = False):
+               user: User = Depends(get_current_user), db: Session = Depends(get_db), reminders: bool = False,
+               bucket: Literal["all", "active", "todo", "done", "cancelled"] | None = None,
+               kind: Literal["extraction", "sql_diff"] | None = None):
+    if not reminders and (bucket or kind):
+        return work_queue.history_page(db, user, bucket or "all", kind, limit, offset)
     return envelope(work_queue.list_tasks(db, user, limit, offset, reminders=reminders))
 
 

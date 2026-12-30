@@ -1,11 +1,14 @@
 import { http } from './client'
 
 export type WorkKind = 'extraction' | 'sql_diff'
+export type WorkBucket = 'all' | 'active' | 'todo' | 'done' | 'cancelled'
 export type WorkAction = 'approve' | 'revise' | 'cancel' | 'retry'
 export type WorkState = 'queued' | 'running' | 'awaiting_input' | 'awaiting_review' | 'completed' | 'failed' | 'cancelled' | 'stale'
 export interface WorkSummary {
   id: string
   datasetId: string
+  sourceTable?: string
+  reportBinding?: {reportCode:string;position:string;name:string;version:number}
   question: string
   kind: WorkKind
   status: WorkState
@@ -52,8 +55,9 @@ const base = '/scoped/work'
 export const workApi = {
   reminders: async (offset:number) =>
     (await http.get<Envelope<WorkReminder[]>>(base, { params: { offset, limit: 21, reminders:true } })).data.data,
-  list: async (offset = 0) =>
-    (await http.get<Envelope<WorkSummary[]>>(base, { params: { offset, limit: 11 } })).data.data,
+  list: async (offset = 0, bucket:WorkBucket='all', kind?:WorkKind) =>
+    (await http.get<Envelope<WorkSummary[]> & {nextOffset:number|null}>(base,
+      { params: { offset, bucket, kind, limit: 10 } })).data,
   detail: async (id: string) =>
     (await http.get<Envelope<WorkDetail>>(base + '/' + encodeURIComponent(id))).data.data,
   create: async (body: NewWork) =>

@@ -3,13 +3,13 @@
     <header class="workspace-head">
       <span class="workspace-icon"><PanelsTopLeft :size="23"/></span>
       <div>
-        <h2>任务成果工作区</h2>
-        <p>仅核对已授权元数据。草案由本人复核，不执行 SQL。</p>
+        <h2>任务与成果</h2>
+        <p>待处理任务需补充或复核。已复核成果可重新核验并导出。</p>
       </div>
-      <el-button v-if="enabled" type="primary" :icon="Plus" :disabled="busy" @click="createView">新建任务</el-button>
+      <el-button v-if="enabled" type="primary" :icon="Plus" :disabled="busy" @click="createView()">新建任务</el-button>
     </header>
     <div v-if="(!enabled || checking) && busy" role="status" class="layout skeleton">
-      <aside><h3>历史任务</h3><i/><i/><i/></aside>
+      <aside><h3>我的任务</h3><i/><i/><i/></aside>
       <div class="workspace"><p>正在核验任务与可见范围…</p><i/><i/><i/></div>
     </div>
     <p v-if="error" role="alert" class="warning">{{ error }}
@@ -17,23 +17,29 @@
     </p>
     <div v-if="enabled && !checking" class="layout">
       <aside>
-        <header><h3>历史任务</h3><el-button link type="primary" :icon="RefreshCw" :disabled="busy" @click="refresh">刷新</el-button></header>
-        <div v-if="items.length" class="job-filters" role="group" aria-label="筛选本页任务">
-          <button v-for="(label,value) in filters" :key="value" :aria-pressed="filter===value" :disabled="busy" @click="filter=value">
-            {{label}} {{counts[value]}}
-          </button>
+        <header><h3>我的任务</h3><el-button link type="primary" :icon="RefreshCw" :disabled="busy" @click="refresh">刷新</el-button></header>
+        <div class="job-filters" role="group" aria-label="按办理状态筛选全部任务">
+          <button v-for="(label,value) in filters" :key="value" :aria-pressed="filter===value" :disabled="busy"
+            @click="chooseFilter(value)">{{label}}</button>
         </div>
-        <p v-if="!items.length" class="empty-list">创建任务后，可在这里查看进度和复核结果。</p>
-        <p v-else-if="!shown.length" class="empty-list">本页没有对应任务。</p>
-        <button v-for="entry in shown" :key="entry.id" class="job" :disabled="busy"
+        <label class="type-filter">任务类型
+          <select v-model="category" :disabled="busy" @change="chooseFilter(filter)">
+            <option value="">全部类型</option>
+            <option v-for="(name,key) in kinds" :key="key" :value="key">{{name}}</option>
+          </select>
+        </label>
+        <p v-if="!items.length" class="empty-list">{{busy?'正在核验…':nextPage!==null?'这一批没有匹配项，可继续查看下一页。':
+          filter==='done'?'暂无有效成果。本人复核通过且依据仍有效的任务会出现在这里。':'当前范围暂无任务。'}}</p>
+        <button v-for="entry in items" :key="entry.id" class="job" :disabled="busy"
           :aria-current="entry.id===task?.id ? 'true' : undefined" @click="open(entry.id)">
           <strong :title="entry.question"><component :is="entry.kind==='sql_diff' ? Code2 : FileText" :size="16"/>
             <span>{{entry.question}}</span></strong>
+          <span v-if="entry.sourceTable" class="job-source">{{entry.sourceTable}} · 第 {{entry.revision}} 版</span>
           <span class="job-status" :data-state="entry.status"><i/>{{ stateLabel(entry.kind,entry.status) }}<time :datetime="entry.updatedAt">{{ shortDate(entry.updatedAt) }}</time></span>
         </button>
-        <footer v-if="offset || items.length>10">
-          <el-button size="small" :disabled="busy || !offset" @click="history(offset-10)">上一页</el-button>
-          <el-button size="small" :disabled="busy || items.length<=10" @click="history(offset+10)">下一页</el-button>
+        <footer v-if="previousPages.length || nextPage!==null">
+          <el-button size="small" :disabled="busy || !previousPages.length" @click="history(false)">上一页</el-button>
+          <el-button size="small" :disabled="busy || nextPage===null" @click="history(true)">下一页</el-button>
         </footer>
       </aside>
       <div class="workspace" :key="task?.id || 'new'">
@@ -49,14 +55,20 @@
             <span v-if="task.period"><CalendarDays :size="15"/>统计日 {{ task.period }}</span>
             <span>更新于 {{ format(task.updatedAt) }}</span>
           </div>
+          <div v-if="task.sourceTable" class="source-proof">
+            <span>来源表 <code>{{task.sourceTable}}</code></span>
+            <span v-if="task.reportBinding">{{task.reportBinding.reportCode}} · {{task.reportBinding.position}} · {{task.reportBinding.name}} v{{task.reportBinding.version}}</span>
+            <span v-else>独立选表，未绑定报送表项</span>
+          </div>
           <p v-if="task.error" class="warning">{{ task.error }}</p>
           <p v-if="active" role="status">执行器会在后台领取任务，进度自动更新。离开后可从历史任务继续。</p>
           <template v-if="task.result && !editing">
             <header>
-              <h4><FileCheck2 :size="17"/>核对结论</h4>
+              <h4><FileCheck2 :size="17"/>{{ task.kind==='extraction'?'字段定位核对单':'SQL 结构差异核对单' }}</h4>
               <el-button v-if="agentScope && task.kind==='extraction' && task.status==='completed' && task.result.reviewScope==='fields_only' && task.result.sqlExecuted===false && period && (!task.period || task.period===period)"
                 link type="primary" :disabled="busy" @click="emit('collect',{kind:'work',id:task.id,period,version:task.version})">加入需求单</el-button>
-              <el-button link type="primary" :disabled="busy" @click="copyResult">复制核对结果</el-button>
+              <el-button link type="primary" :disabled="busy" @click="deliver(false)">复制核对结果</el-button>
+              <el-button v-if="task.status==='completed'" type="primary" plain :disabled="busy" @click="deliver(true)">重验并导出成果</el-button>
             </header>
             <small v-if="copyNotice" role="status">{{copyNotice}}</small>
             <p class="summary">{{ task.result.summary }}</p>
@@ -73,6 +85,7 @@
               <header><strong><Code2 :size="17"/>SQL 草案</strong><small>仅供复核 · 未执行</small></header>
               <pre>{{ task.result.sql }}</pre>
             </div>
+            <p v-if="task.kind==='sql_diff'">共 {{task.result.differences.length}} 处结构差异。需另行验证两份查询的结果是否等价。</p>
             <div v-if="task.result.differences.length" class="scroll">
               <table><thead><tr><th>差异位置</th><th>原查询</th><th>新查询</th></tr></thead>
                 <tbody><tr v-for="diff in task.result.differences" :key="diff.stage">
@@ -80,7 +93,7 @@
                 </tr></tbody>
               </table>
             </div>
-            <h4><Columns3 :size="17"/>字段映射</h4>
+            <h4><Columns3 :size="17"/>{{task.kind==='extraction'?'字段映射':'涉及字段'}}</h4>
             <div class="scroll">
               <table><thead><tr><th>物理字段</th><th>名称</th><th>类型</th><th>单位</th></tr></thead>
                 <tbody><tr v-for="field in task.result.mappings" :key="field.field">
@@ -96,7 +109,18 @@
           </template>
         </template>
 
-        <form v-if="!task || editing" @submit.prevent="save()">
+        <section v-if="!task && !creating" class="work-start">
+          <h3>{{ filter==='done'?'我的已复核成果':'选择任务继续办理' }}</h3>
+          <p>{{filter==='done'?'打开一项成果，核对统计日、版本和来源，导出前系统会重新校验权限与依据。':'从任务列表查看进度，补充字段或复核结论。资料发生变化时，原成果需要重新核对。'}}</p>
+          <div class="output-options">
+            <button :disabled="busy" type="button" @click="createView('extraction')"><Columns3 :size="20"/><b>字段定位核对单</b>
+              <span>整理来源表、字段映射和依据，标出取数前还需确认的条件。</span><strong>新建字段定位 →</strong></button>
+            <button :disabled="busy" type="button" @click="createView('sql_diff')"><Code2 :size="20"/><b>SQL 结构差异核对单</b>
+              <span>对照同一张表的两版查询，定位过滤、分组和汇总逻辑的变化。</span><strong>新建差异诊断 →</strong></button>
+          </div>
+          <p>仅处理已授权元数据。不会执行 SQL 或生成包含业务明细的报表。</p>
+        </section>
+        <form v-if="(!task && creating) || editing" @submit.prevent="save()">
           <template v-if="!task">
             <h3>新建任务</h3>
             <p>选择核对方式与授权来源表，提交后可从历史任务继续处理。</p>
@@ -193,6 +217,7 @@ import { today } from '@/api/scopedReports'
 import { http, scopedAssetApi, type ScopedDatasetDetail, type ScopedDataset } from '@/api/client'
 import { workApi, type WorkAction, type WorkDetail, type WorkSummary, type WorkKind, type WorkState } from '@/api/scopedWork'
 
+import { renderWorkArtifact } from '@/utils/workArtifact'
 import type { Reference } from '@/api/extractionSpec'
 
 const emit=defineEmits<{collect:[entry:Reference]}>()
@@ -208,17 +233,12 @@ function stateLabel(kind:WorkKind,status:WorkState){
 }
 const copyNotice=ref('')
 const items = ref<WorkSummary[]>([])
-const filters={all:'本页',todo:'待处理',done:'已复核'}
+const filters={all:'全部',todo:'待处理',active:'执行中',done:'成果',cancelled:'已取消'}
 const filter=ref<keyof typeof filters>('all')
-const visiblePage=computed(()=>items.value.slice(0,10))
-const bucket=(item:WorkSummary)=>['awaiting_input','awaiting_review','failed','stale'].includes(item.status)
-  ?'todo':item.status==='completed'?'done':undefined
-const counts=computed(()=>({
-  all:visiblePage.value.length,
-  todo:visiblePage.value.filter(item=>bucket(item)==='todo').length,
-  done:visiblePage.value.filter(item=>bucket(item)==='done').length,
-}))
-const shown=computed(()=>visiblePage.value.filter(item=>filter.value==='all'||bucket(item)===filter.value))
+const category=ref<WorkKind|''>('')
+const creating=ref(false)
+const nextPage=ref<number|null>(null)
+const previousPages=ref<number[]>([])
 const nextAction:Record<WorkState,string>={
   awaiting_input:'补充任务所需字段，再提交修订。',
   awaiting_review:'核对结果和依据后，在下方确认复核或修订输入。',
@@ -260,6 +280,7 @@ let timer: number | undefined
 let previous: { body: string; key: string } | undefined
 
 function reset() {
+  creating.value=false
   ++query
   copyNotice.value=''
   task.value = asset.value = undefined
@@ -325,15 +346,28 @@ async function run(fn: (ticket: number) => Promise<void>) {
 }
 
 async function page(at: number, ticket: number) {
-  const rows = await workApi.list(at)
+  const result = await workApi.list(at,filter.value,category.value||undefined)
   if (ticket!==generation) return
-  if(at!==offset.value)filter.value='all'
-  items.value = rows
+  items.value = result.data
+  nextPage.value=result.nextOffset
   enabled.value = true
   offset.value = at
+  if(!at)previousPages.value=[]
 }
-function history(at: number) {
-  return run(ticket => page(at,ticket))
+function chooseFilter(value:keyof typeof filters){
+  filter.value=value
+  items.value=[]
+  if(!creating.value && !editing.value)reset()
+  return run(ticket=>page(0,ticket))
+}
+function history(forward:boolean) {
+  const target=forward?nextPage.value:previousPages.value[previousPages.value.length-1]
+  if(target==null)return
+  const stack=forward?[...previousPages.value,offset.value]:previousPages.value.slice(0,-1)
+  return run(async ticket=>{
+    await page(target,ticket)
+    if(ticket===generation)previousPages.value=stack
+  })
 }
 function refresh() {
   return run(async ticket => {
@@ -406,9 +440,12 @@ function unlink() {
   question.value = before.value = after.value = ''
   void search('')
 }
-function createView() {
+function createView(type:WorkKind='extraction') {
   filter.value='all'
+  category.value=''
   reset()
+  creating.value=true
+  kind.value=type
   return run(async ticket => {
     await page(0,ticket)
     if (ticket!==generation || !props.datasetId) return
@@ -433,7 +470,10 @@ function show(row: WorkDetail) {
   task.value = row
   editing.value = false
   linked.value = false
-  items.value = items.value.map(item => item.id===row.id ? row : item)
+  const belongs = filter.value==='all' || (filter.value==='done' ? row.status==='completed'
+    :filter.value==='todo' ? ['stale','awaiting_input','awaiting_review','failed'].includes(row.status)
+    :filter.value==='active' ? ['queued','running'].includes(row.status) : row.status==='cancelled')
+  items.value=items.value.flatMap(item=>item.id!==row.id?[item]:belongs?[row]:[])
   if (row.status==='stale') {
     asset.value = undefined
     fields.value = []
@@ -468,32 +508,32 @@ function key(body: unknown) {
   if (!previous || previous.body!==content) previous = { body: content, key: crypto.randomUUID() }
   return previous.key
 }
-function copyResult(){
+function deliver(download:boolean){
   const prior=task.value
   if(!prior?.result)return
   return run(async ticket=>{
-    // Never copy a cached proposal. Recheck its live permissions, version and evidence first.
     const current=await workApi.detail(prior.id)
     if(ticket!==generation)return
-    show(current)
-    if(!current.result || current.version!==prior.version || current.status!==prior.status){
-      error.value='记录或依据已变化，未复制。请重新核对。'
+    let text:string
+    try{text=renderWorkArtifact(prior,current,download)}
+    catch{
+      if(current.id===prior.id)show(current)
+      else reset()
+      error.value='记录或依据已变化，未交付。请重新核对。'
       return
     }
-    const result=current.result
-    const lines=[kinds[current.kind]+' · '+stateLabel(current.kind,current.status)+' · 未执行 SQL',
-      result.summary, ...result.mappings.map(f=>f.field+' · '+f.name)]
-    if(current.kind==='extraction'){
-      lines.push('仅核对字段定位，不具备取数条件。')
-      if(result.reviewChecklist?.length) lines.push(...result.reviewChecklist.map(c=>c.label+' · '+c.gap+
-        (c.reference?' · 口径参考 '+c.reference:'')))
-      else lines.push('度量、日期、单位、过滤、去重、汇总与空值规则均未落实。')
+    show(current)
+    if(download){
+      const url=URL.createObjectURL(new Blob(['\uFEFF',text],{type:'text/plain;charset=utf-8'}))
+      const link=document.createElement('a')
+      link.href=url
+      link.download=(current.kind==='extraction'?'字段定位':'SQL结构差异')+'_核对单_'+current.id.slice(0,8)+'_v'+current.revision+'.txt'
+      try{link.click();copyNotice.value='已生成带版本和复核依据的核对单。'}
+      finally{setTimeout(()=>URL.revokeObjectURL(url),1000)}
+      return
     }
-    for(const d of result.differences)lines.push(d.stage+' · '+d.before+' → '+d.after)
-    if(result.sql)lines.push('单表投影草案 · 未执行',result.sql)
-    lines.push(...result.evidence)
     try{
-      await navigator.clipboard.writeText(lines.join('\n'))
+      await navigator.clipboard.writeText(text)
       if(ticket===generation)copyNotice.value='已复制带复核范围的结果。'
     }catch{
       if(ticket===generation)copyNotice.value='浏览器未允许复制，请手动选择核对内容。'
@@ -525,7 +565,11 @@ function save(action?: WorkAction) {
 
 watch(() => [props.datasetId,props.columnName,props.itemId,props.period,props.agentScope], async (_,prior) => {
   const initialId=!prior && props.initialWorkId
-  if(!initialId)return createView()
+  if(!initialId){
+    if(props.datasetId)return createView()
+    reset()
+    return run(ticket=>page(0,ticket))
+  }
   // A notification supplies only an id. Always retrieve the current authorized detail.
   await run(async ticket=>{
     await page(0,ticket)
@@ -579,6 +623,17 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.work-start{padding:16px 0}
+.output-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:14px;margin:20px 0}
+.output-options button{cursor:pointer;display:grid;padding:20px;background:white;color:var(--dc-primary);gap:11px;border:1px solid var(--dc-border);border-radius:12px;text-align:left;font:inherit}
+.output-options button:hover{background:var(--dc-primary-soft);border-color:var(--dc-primary)}
+.output-options b{font-size:16px;color:var(--dc-text)}
+.output-options span,.source-proof,.type-filter,.job-source{font-size:13px;line-height:1.6;color:var(--dc-text-2)}
+.source-proof,.type-filter{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px}
+.type-filter{margin:10px 6px}
+.type-filter select{font:inherit;color:inherit;flex:1;padding:5px;background:white;border:1px solid var(--dc-border);border-radius:6px}
+.job-source{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
 .field-search{display:flex;gap:8px;align-items:center;min-width:0}
 .field-search .el-input{min-width:0}
 .work{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;overflow-wrap:anywhere;border:1px solid var(--dc-border);border-radius:16px;box-shadow:var(--dc-shadow-sm)}

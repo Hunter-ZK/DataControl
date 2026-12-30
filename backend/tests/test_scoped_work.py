@@ -388,3 +388,44 @@ def test_field_review_has_seven_explicit_gaps_even_after_approval(setup):
         assert [c["label"] for c in checks] == ["度量", "日期", "单位", "过滤", "去重", "汇总", "空值"]
         assert all(c["gap"] for c in checks) and checks[1]["reference"] == "2026-09-30"
         assert checks[2]["reference"] == "万元"
+
+
+def test_artifact_collection_rechecks_completed_items_before_delivery(setup):
+    client, peer, split, factory = setup
+    job = ok(client.post(URL, json=body()))
+    assert work.run_once(factory) == "awaiting_review"
+    review = ok(client.get(URL + "/" + job["id"]))
+    assert not ok(client.get(URL, params={"bucket": "done"}))
+    ok(change(client, review, "approve"))
+    other = ok(client.post(URL, json=body(fields=[])))
+    running = ok(client.post(URL, json=body()))
+    query = {"bucket": "done", "limit": 1, "kind": "extraction"}
+    records = ok(client.get(URL, params=query))
+    assert len(records) == 1 and records[0]["id"] == job["id"]
+    assert records[0]["sourceTable"] == "loans" and "result" not in records[0]
+    assert ok(client.get(URL, params={"bucket": "active"}))[0]["id"] == running["id"]
+    assert ok(client.get(URL, params={"bucket": "todo"}))[0]["id"] == other["id"]
+    assert not ok(client.get(URL, params=query | {"kind": "sql_diff"}))
+    assert not ok(peer.get(URL, params=query))
+    assert split.get(URL, params=query).status_code == 403
+    with factory() as db:
+        db.get(Column, "field1").cn_name = "已修改"
+        db.commit()
+    assert not ok(client.get(URL, params=query))
+    stale = ok(client.get(URL, params={"bucket": "todo"}))
+    assert len(stale) == 3 and all(x["status"] == "stale" and "sourceTable" not in x for x in stale)
+    assert all(x["question"] == "原任务依据已变化" for x in stale)
+
+
+def test_history_cursor_skips_non_matching_tasks_and_keeps_scope(setup):
+    client, _, _, _ = setup
+    ids = {ok(client.post(URL, json=body(fields=[])))["id"] for _ in range(3)}
+    ok(client.post(URL, json=body()))
+    seen = set()
+    cursor = 0
+    for _ in range(3):
+        page = client.get(URL, params={"bucket": "todo", "limit": 1, "offset": cursor}).json()
+        seen.add(page["data"][0]["id"])
+        cursor = page["nextOffset"]
+    assert cursor is None and seen == ids
+    assert client.get(URL, params={"bucket": "published"}).status_code == 422
