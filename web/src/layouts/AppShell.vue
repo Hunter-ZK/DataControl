@@ -63,6 +63,13 @@
             </template>
             <span v-else class="crumb" aria-current="page">{{sections[portal].label}}</span>
           </nav>
+          <nav v-else-if="!portal && (route.name==='catalog'||route.name==='dataset')" aria-label="面包屑" class="portal-path">
+            <RouterLink to="/">首页</RouterLink><ChevronRight :size="14"/>
+            <template v-if="route.name==='dataset'">
+              <RouterLink :to="catalogPath">数据集目录</RouterLink><ChevronRight :size="14"/>
+            </template>
+            <span class="crumb" aria-current="page">{{route.meta.title}}</span>
+          </nav>
           <template v-else>
             <template v-if="portal">
               <span class="section-name">{{sectionName}}</span><ChevronRight class="crumb-arrow" :size="15"/>
@@ -203,6 +210,10 @@ function navigate(page: Section, request:NavigationRequest={}){
 function switchAccount(){window.location.assign('/__demo/roles')}
 const router = useRouter()
 const route = useRoute()
+const catalogPath=computed(()=>{
+  const previous=String(window.history.state?.back||'')
+  return route.name==='dataset' && /^\/catalog(?:\?|$)/.test(previous)?previous:'/catalog'
+})
 const mobileNavOpen=ref(false)
 const navCollapsed=ref(false)
 const isMac=typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
@@ -408,8 +419,8 @@ onBeforeUnmount(() => {clearTimeout(lookupTimer); window.removeEventListener('ke
  .command-results button code{color:var(--dc-text-2);font-size:12px;}
  .command-results button small{margin-left:auto;color:var(--dc-text-3);font-size:12px;}
 .portal-path{display:flex;align-items:center;gap:8px;color:#8597ad;white-space:nowrap}
-.portal-path button{font:inherit;font-size:14px;color:#486182;cursor:pointer;padding:6px 0;border:0;background:none}
-.portal-path button:hover,.catalog-breadcrumb button:hover{text-decoration:underline;color:var(--dc-primary)}
-@media(max-width:680px){.portal-path button:first-child,.portal-path svg:nth-child(2){display:none}}
-@media(max-width:520px){.portal-path:has(button:nth-child(3)) :is(.crumb,svg){display:none}}
+.portal-path :is(button,a){font:inherit;font-size:14px;color:#486182;cursor:pointer;padding:6px 0;border:0;background:none}
+.portal-path :is(button,a):hover{text-decoration:underline;color:var(--dc-primary)}
+@media(max-width:680px){.portal-path :is(button,a):first-child,.portal-path svg:nth-child(2){display:none}}
+@media(max-width:520px){.portal-path:has(:is(button,a):nth-child(3)) :is(.crumb,svg){display:none}}
 </style>
