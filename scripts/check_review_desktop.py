@@ -110,6 +110,62 @@ async def verify_discovery(clients):
                all(n["column"] == "stat_date" for n in r["nodes"]) for r in fields)
 
 
+async def verify_product(clients):
+    """Check cross-page decisions against the same fresh, authorized desktop data."""
+    base, reader = "/api/v1/scoped/", clients["reader"]
+
+    async def read(path, **params):
+        response = await reader.get(base + path, params=params)
+        return response.raise_for_status().json()["data"]
+
+    period = "2026-09-30"
+    candidates = {m["code"]: m for m in await read("metrics", q="存款余额", period=period)}
+    assert candidates["DEPOSIT_AVG"]["timeBehavior"] == "AVERAGE"
+    for code, outcome in (("DEPOSIT_END", "AGGREGATE"), ("DEP_Q", "REJECT")):
+        metric = candidates[code]
+        assert metric["timeBehavior"] == "SNAPSHOT"
+        need = dict(period=period, versionId=metric["versionId"], frequency="MONTH", dimensions=["机构"],
+                    geography="机构所在地", unit="元")
+        result = await reader.post(base + "metrics/" + metric["id"] + "/assess", json=need)
+        assert result.raise_for_status().json()["data"][0]["decision"] == outcome
+
+    standards = await read("references/standards", q="DC-ORG_REGION")
+    assert standards[0]["key"] == "DC-ORG_REGION"
+    for term in ("CNY", "人民币"):
+        codes = await read("references/codes", q=term)
+        assert codes[0]["key"] == "DC-CURRENCY" and codes[0]["valueMatches"] == 1
+
+    period = "2026-11-30"
+    # Keep the six discovery panels in sync with their actual API envelopes.
+    for path, term in (("datasets", "绿色贷款"), ("metrics", "存款余额"),
+                       ("reports/items", "地区贷款余额"), ("references/definitions", "地区贷款余额"),
+                       ("references/standards", "DC-ORG_REGION"), ("references/codes", "CNY")):
+        params = {"q": term, "limit": 4}
+        if path in ("metrics", "reports/items", "references/definitions"):
+            params["period"] = period
+        result = (await reader.get(base + path, params=params)).raise_for_status().json()
+        assert len(result["data"]) == min(4, result["total"]) > 0, path
+    source = (await read("references/definitions", q="地区贷款余额", period=period))[0]
+    rows = await read("references/clauses", period=period, key=source["key"],
+                      departmentId=source["departmentId"], limit=50)
+    assert {("M01", "客户所在地"), ("Q01", "机构所在地")} <= {
+        (r["reportCode"], r["geography"]) for r in rows}
+    done = await read("work", bucket="done", kind="extraction")
+    assert done and all(t["status"] == "completed" and t["sourceTable"] for t in done)
+    artifact = await read("work/" + done[0]["id"])
+    assert artifact["result"]["mappings"] and artifact["result"]["sqlExecuted"] is False
+    assert any(t["status"] == "awaiting_review" for t in await read("work", bucket="todo"))
+
+    dates = {"from": "2026-12-01", "to": "2026-12-31"}
+    overview = await read("overview", **dates)
+    groups = overview["catalogs"]
+    keys = ("tables", "fields", "added", "changed", "changes", "active")
+    assert tuple(sum(row[key] for row in groups) for key in keys) == (184, 1898, 30, 48, 53, 70)
+    assert overview["total"] == 70
+    changed = await read("overview", catalog="green", kind="changed", **dates)
+    assert changed["total"] == 3 and all(row["catalog"] == "green" for row in changed["items"])
+
+
 async def verify_plans(clients):
     """Exercise the public review endpoints on the disposable fresh sample only."""
     from backend.app.core.metadata_contracts import JoinSpec
@@ -168,6 +224,7 @@ async def exercise(sample, *, fresh):
         assert sorted(re.findall(r'data-role="(\w+)"', selector)) == sorted(clients)
         if fresh:
             await verify_discovery(clients)
+            await verify_product(clients)
             await verify_plans(clients)
         portal, inbox = "/api/v1/scoped/corrections", "/api/v1/admin/organization/corrections"
         reader, staff = clients["reader"], clients["maintainer"]
@@ -223,7 +280,8 @@ def main():
             process.join()
             if process.exitcode:
                 raise SystemExit(f"Desktop check failed in {function.__name__} ({home.name})")
-    print("PASS: 0032 upgrade, fresh sample, logins, search, lineage, reviewed joins and corrections (in-process ASGI)")
+    print("PASS: upgrade, fresh sample, logins, discovery, reuse, references, work, overview, "
+          "lineage, reviewed joins and corrections (in-process ASGI)")
 
 
 if __name__ == "__main__":

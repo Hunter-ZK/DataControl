@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 
 const first = {
-  itemId:'m', versionId:'vm', version:1, topic:'信贷', reportCode:'M01', reportName:'地区月报',
+  departmentId:'a1', itemId:'m', versionId:'vm', version:1, topic:'信贷', reportCode:'M01', reportName:'地区月报',
   itemCode:'LOAN', formVersion:'2026', position:'C2', name:'地区贷款余额', definition:'期末余额合计',
   geography:'开户地', unit:'元', grain:'地区', aggregation:'加总', sourceTitle:'统计制度',
   sourceClause:'第八条', datasetId:'A', tableName:'test.loan', columnName:'balance', validFrom:'2026-01-01',
@@ -93,6 +93,15 @@ test('historical results are read-only and revocation clears details before copy
   await expect(page.getByText(/历史依据仅供复核/)).toBeVisible()
   expect(requests.find(r => r.path.endsWith('/items/m'))?.params.get('asOf')).toBe(new Date('2026-01-01T09:00').toISOString())
   await expect(page.getByRole('button',{name:'提交纠错'})).toHaveCount(0)
+  await click('追溯统计制度')
+  await expect(page.getByLabel('查找制度')).toHaveValue(first.sourceTitle)
+  await expect(page.getByRole('region',{name:'制度引用关系'})).toContainText(first.sourceClause)
+  const lookup=requests.filter(r=>r.path.endsWith('/references/clauses')).at(-1)?.params
+  expect(lookup?.get('departmentId')).toBe(first.departmentId)
+  expect(lookup?.get('asOf')).toBe(new Date('2026-01-01T09:00').toISOString())
+  await page.getByRole('button',{name:'查看报送专题 信贷'}).click()
+  await expect(page.getByPlaceholder('全部专题')).toHaveValue('信贷')
+  await expect(page.getByLabel('记录截止时间')).toHaveValue('2026-01-01T09:00')
   await click('重置')
   await click('查看 Q01 · LOAN')
   await expect(page.getByText('期末余额合计')).toBeVisible()

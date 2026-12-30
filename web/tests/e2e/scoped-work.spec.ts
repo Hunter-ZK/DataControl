@@ -12,7 +12,7 @@ test('choose a table, clarify fields, review a draft, clear it on revocation', a
     events: [{seq:1, status:'awaiting_input', at, message:'请补充字段'}],
   }
   const draft = {
-    summary: '已核对金额字段', sqlExecuted: false, evidence: ['演练表依据'], differences: [],
+    summary: '已核对金额字段', reviewScope: 'fields_only', sqlExecuted: false, evidence: ['演练表依据'], differences: [],
     steps: ['检查单位'], mappings: [{name:'金额', field:'amount', type:'INT'}],
   }
   let created = false, revoked = false
@@ -52,7 +52,9 @@ test('choose a table, clarify fields, review a draft, clear it on revocation', a
   })
   await page.goto('/scoped/assets')
   const click = (name:string) => page.getByRole('button',{name,exact:true}).click()
-  await click('Data Agent')
+  await page.getByRole('navigation',{name:'主导航'}).getByRole('link',{name:'任务与成果'}).click()
+  await expect(page).toHaveURL(/\/scoped\/work$/)
+  await click('新建任务')
   await page.getByLabel('任务名称').fill(job.question)
   await page.locator('#work-source').click()
   await page.getByRole('option',{name:/地区贷款表/}).click()
@@ -63,6 +65,8 @@ test('choose a table, clarify fields, review a draft, clear it on revocation', a
   await click('提交修订')
   await expect(page.getByText('演练表依据')).toBeVisible({timeout:8000})
   await expect(page.getByRole('region',{name:'取数缺项'})).toContainText('度量、日期、单位、过滤、去重、汇总与空值')
+  const exportResult = page.getByRole('button',{name:'重验并导出成果'})
+  await expect(exportResult).toHaveCount(0)
   await click('确认字段定位已复核')
   await expect(page.locator('.work .dc-chip')).toHaveText('字段定位已复核')
   expect(inputs.map(x => [x.action,x.version,x.fields])).toEqual([
@@ -72,12 +76,25 @@ test('choose a table, clarify fields, review a draft, clear it on revocation', a
   await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{
     value:{writeText:async(s:string)=>{document.body.dataset.copied=s}},
   }))
+  const done = page.waitForRequest(request=>{
+    const url = new URL(request.url())
+    return url.pathname.endsWith('/work') && url.searchParams.get('bucket')==='done'
+  })
+  await click('成果')
+  await done
+  await page.getByRole('button',{name:/核对地区金额.*字段定位已复核/}).click()
   await click('复制核对结果')
-  await expect(page.locator('body')).toHaveAttribute('data-copied',/字段定位已复核 · 未执行 SQL[\s\S]*度量、日期、单位、过滤/)
+  await expect(page.locator('body')).toHaveAttribute('data-copied',/字段定位核对单 · 本人已复核[\s\S]*第 2 版[\s\S]*未执行 SQL[\s\S]*amount · 金额 · INT[\s\S]*度量、日期、单位、过滤[\s\S]*演练表依据/)
+  const download=page.waitForEvent('download')
+  const recheck=page.waitForResponse(r=>r.url().endsWith('/work/review'))
+  await exportResult.click()
+  expect((await recheck).ok()).toBeTruthy()
+  expect((await download).suggestedFilename()).toBe('字段定位_核对单_review_v2.txt')
   revoked=true
   await click('刷新')
   await expect(page.getByText(/需要同一部门/)).toBeVisible()
   await expect(page.getByText('演练表依据')).toHaveCount(0)
+  await expect(exportResult).toHaveCount(0)
 })
 
 test('stale task can be cancelled without restoring its fields or evidence', async ({page})=>{

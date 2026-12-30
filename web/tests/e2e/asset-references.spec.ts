@@ -11,7 +11,7 @@ async function directory(page: Page) {
   const table = { assetId:'A', tableName:'ads.loan', bizName:'信贷月报', layerCode:'ADS', status:'ONLINE' }
   const item = {
     ...reference, itemId:'m', versionId:'v1', version:1, datasetId:'A', columnId:'C',
-    position:'C03', reportCode:'M01', itemCode:'LOAN', reportName:'信贷月报', clause:'第七条 按币种汇总。',
+    topic:'信贷统计', position:'C03', reportCode:'M01', itemCode:'LOAN', reportName:'信贷月报', clause:'第七条 按币种汇总。',
     name:'贷款余额', validFrom:'2025-01-01', validTo:null, underReview:true, formVersion:'2025',
   }
   const policy = '信贷统计办法'
@@ -51,12 +51,21 @@ test('标准与码表反查到字段详情，返回后保留条件，撤权后�
   const { seen, withdraw } = await directory(page)
   await page.goto('/scoped/standards')
   await expect(page.locator('.references .detail h2')).toHaveText('S-CURRENCY')
+  await page.getByLabel('字段特征').selectOption('coded')
+  await expect.poll(()=>seen.some(u=>u.pathname.endsWith('/standards') && u.searchParams.get('feature')==='coded')).toBeTruthy()
   await page.getByRole('button',{name:'码表 C01'}).click()
   await expect(page.getByRole('heading',{name:'码值与含义'})).toBeVisible()
   await expect(page.locator('.value-list')).toContainText('美元')
   await page.getByLabel('筛选码值').fill('cny')
   await expect(page.locator('.value-list')).toContainText('人民币')
   await expect(page.locator('.value-list')).not.toContainText('美元')
+  await page.getByText('批量核对编码或含义',{exact:true}).click()
+  await page.getByLabel('待核对的编码或含义').fill('USD,人民币,cny')
+  const checks=page.locator('.bulk li')
+  await expect(checks).toHaveCount(3)
+  await expect(checks.nth(0)).toContainText('USD · 美元')
+  await expect(checks.nth(1)).toContainText('CNY · 人民币')
+  await expect(checks.nth(2)).toContainText('本码表未匹配')
   await page.getByLabel('筛选绑定字段').fill('ads.loan')
   await page.getByLabel('筛选绑定字段').press('Enter')
   await expect.poll(()=>seen.some(u=>u.pathname.endsWith('/bindings') && u.searchParams.get('q')==='ads.loan'
@@ -86,6 +95,12 @@ test('制度按统计日和截止时间查条款，进入引用表项沿用已�
   await expect(page.locator('.clause-items')).toContainText('正在核定')
   const cutoff = seen.find(u=>u.pathname.endsWith('/references/clauses') && u.searchParams.has('asOf'))
   expect(cutoff?.searchParams.get('key')).toBe('信贷统计办法')
+  await page.getByRole('button',{name:'按专题查条款'}).click()
+  await expect(page.getByRole('heading',{name:/报送专题 · 信贷统计/})).toBeVisible()
+  await expect(page.locator('.clause-items')).toContainText('第七条')
+  const byTopic=seen.find(u=>u.pathname.endsWith('/references/clauses') && u.searchParams.get('groupBy')==='topic')
+  expect(byTopic?.searchParams.get('period')).toBe('2025-09-30')
+  expect(byTopic?.searchParams.get('asOf')).toBe(cutoff?.searchParams.get('asOf'))
   await page.getByLabel('统计日期').fill('2025-12-01')
   const detail=page.waitForRequest(req=>new URL(req.url()).pathname.endsWith('/reports/items/m'))
   await page.getByRole('button',{name:/查看表项/}).click()
@@ -93,6 +108,7 @@ test('制度按统计日和截止时间查条款，进入引用表项沿用已�
   expect(params.get('period')).toBe('2025-09-30')
   expect(params.get('asOf')).toBe(cutoff?.searchParams.get('asOf'))
   await page.goBack()
+  await expect(page.getByRole('button',{name:'按专题查条款'})).toHaveAttribute('aria-pressed','true')
   await expect(page.getByLabel('查找制度')).toHaveValue('第七条')
   await expect(page.getByLabel('统计日期')).toHaveValue('2025-09-30')
   await expect(page.locator('.clause')).toContainText('第七条')
