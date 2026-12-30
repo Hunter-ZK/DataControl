@@ -4,13 +4,14 @@ from datetime import date
 from itertools import chain, groupby
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy import and_, case, func, literal, select, union_all
 from sqlalchemy.orm import Session
 
 from backend.app.api.assets import get_db
 from backend.app.api.auth import get_current_user
-from backend.app.api.scoped_assets import query
+from backend.app.api.scoped_assets import query, scope
+from backend.app.core import inventory_ledger
 from backend.app.core.scoped_events import IMPORT_EVENT, classify, local_time
 from backend.app.db.models import Catalog, ChangeLog, Column, Dataset, User
 from backend.app.db.organization_models import OrganizationAudit
@@ -129,3 +130,20 @@ def overview(start: Annotated[date, Query(alias="from")], end: Annotated[date, Q
         "layers": [{"code": k, "total": n} for k, n in sorted(layers.items())],
         "trend": [trend[d] for d in sorted(trend)], "lastKnown": latest,
         "items": rows[offset:offset + limit], "total": len(rows)}}
+
+
+@router.get("/overview/history")
+def historical_overview(start: Annotated[date, Query(alias="from")], end: Annotated[date, Query(alias="to")],
+                        user: Annotated[User, Depends(get_current_user)], db: Annotated[Session, Depends(get_db)],
+                        catalog: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+                        kind: inventory_ledger.Selection = "events",
+                        offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=50)] = 10):
+    member = scope(db, user)
+    return {"code": "OK", "data": inventory_ledger.ledger(db, user, member, start, end, catalog, kind, offset, limit)}
+
+
+@router.get("/overview/history/{point_id}")
+def history_detail(point_id: Annotated[str, Path(min_length=1, max_length=36)], period: date,
+                   user: Annotated[User, Depends(get_current_user)], db: Annotated[Session, Depends(get_db)]):
+    member = scope(db, user)
+    return {"code": "OK", "data": inventory_ledger.inspect_point(db, user, member, point_id, period)}

@@ -16,6 +16,7 @@ from backend.app.api.assets import get_db
 from backend.app.api.auth import get_current_user
 from backend.app.core import access_policy, account_management, agent_policy, auth_sessions, scoped_permissions as policy
 from backend.app.core.security import hash_password
+from backend.app.core.inventory_history import record
 from backend.app.db.application_models import AuditLog
 from backend.app.db.models import Dataset, User
 from backend.app.db.organization_models import (
@@ -343,6 +344,7 @@ def assign_asset(tenant_id: str, body: AssignAsset, actor: User = Depends(get_cu
         raise HTTPException(409, "Dataset name conflicts within this workspace") from None
     db.add(AssetScope(dataset_id=body.datasetId, tenant_id=tenant_id, department_id=body.departmentId))
     audit(db, actor, "DATASET_SCOPE_ASSIGNED", body.datasetId, tenant_id)
+    record(db, [body.datasetId], "assign")
     commit(db)
     return result({"assigned": True})
 

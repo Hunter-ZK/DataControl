@@ -32,6 +32,7 @@
     <AccountPasswordForm v-if="currentAdmin.mustChangePassword" @changed="changed"/>
     <template v-else-if="scoped">
       <CorrectionsView v-if="tab==='corrections'" :key="currentAdmin.id"/>
+      <InventoryAdmin v-else-if="tab==='inventory'" :key="currentAdmin.id"/>
       <ScopedKnowledgeView v-else-if="tab==='knowledge'" @section="section=$event"/>
       <OrganizationView v-else-if="tab==='organization'" @section="section=$event"/>
       <p v-else role="status">当前账户没有可用的管理权限，请重新登录。</p>
@@ -40,7 +41,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, defineAsyncComponent } from 'vue'
 import { Layers3, LogOut, ChevronRight, PanelLeft, ShieldCheck } from 'lucide-vue-next'
 import { ElMessage } from 'element-plus'
 import { authApi } from '@/api/client'
@@ -53,6 +54,7 @@ import OrganizationView from './OrganizationView.vue'
 import AdminWorkbenchView from './AdminWorkbenchView.vue'
 import '../management.css'
 
+const InventoryAdmin=defineAsyncComponent(()=>import('../components/InventoryAdmin.vue'))
 const router=useRouter(), chosen=ref(''), section=ref(''), compact=ref(false)
 const scoped=computed(()=>currentAdmin.value?.scopedPilot || currentAdmin.value?.role==='SCOPED')
 const areas=computed(()=>{
@@ -63,6 +65,7 @@ const areas=computed(()=>{
     options.push({key:'organization',title:'组织与权限'})
   if(user.role==='SCOPED' && user.knowledgeManage)options.push({key:'knowledge',title:'业务知识'})
   if(user.role==='SCOPED' && user.correctionManage===true)options.push({key:'corrections',title:'资产纠错'})
+  if(user.role==='SCOPED' && user.inventoryManage===true)options.push({key:'inventory',title:'目录归类与快照'})
   return options
 })
 const tab=computed({
@@ -73,7 +76,7 @@ const name=computed(()=>currentAdmin.value?.displayName || currentAdmin.value?.u
 const role=computed(()=>{
   const user=currentAdmin.value
   if(user?.role==='ADMIN')return '平台管理员'
-  if(tab.value==='corrections')return '数据维护员'
+  if(tab.value==='corrections'||tab.value==='inventory')return '数据维护员'
   if(tab.value==='knowledge')return '业务知识治理'
   if(user?.orgManage)return '单位管理员'
   return '管理账户'

@@ -33,7 +33,7 @@
         :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate" :run-id="request.runId" :dataset-id="request.datasetId" :initial-query="request.q"/>
       <div v-else class="dc-page dc-container"><p class="dc-empty">当前环境尚未开放智能问数。</p></div>
     </template>
-    <OverviewView v-else-if="page==='overview'" :key="navId" scoped-portal :initial-range="request.overviewRange"
+    <OverviewView v-else-if="page==='overview'" :key="navId" scoped-portal :initial-range="request.overviewRange" @navigate="navigate"
       @range="(value: NavigationRequest['overviewRange'])=>rememberList({...request,overviewRange:value})" @catalog="code=>navigate('assets',{catalog:code})"
       @asset="(id:string)=>navigate('assets',{assetId:id,detailTab:'changes'})"/>
     <template v-else-if="page==='profile'">

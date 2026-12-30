@@ -16,13 +16,14 @@ from backend.app.db.organization_models import AssetScope as Scope
 TABLE = {
     "table_name": "表名", "biz_name": "业务名称", "workspace_code": "工作空间", "layer_code": "数仓分层",
     "catalog": "业务目录", "status": "状态", "biz_definition": "定义", "stat_caliber": "统计口径",
-    "grain": "数据粒度", "update_freq": "更新频率", "contract": "核准版本",
+    "grain": "数据粒度", "update_freq": "更新频率", "contract": "规则登记版本",
+    "partitionState": "分区状态", "requiredPartition": "分区必填", "partitionDayOffset": "分区偏移天数",
 }
 FIELD = {
     "column_name": "字段名", "cn_name": "中文名", "data_type": "类型", "ordinal_no": "序号",
     "is_primary_key": "主键", "unit": "单位", "standard_no": "标准", "code_table_no": "码表",
     "biz_definition": "字段含义", "role": "业务角色", "businessDate": "统计日期", "format": "日期格式",
-    "partition": "分区顺序",
+    "partition": "分区顺序", "businessKey": "业务键", "snapshotMeasure": "时点度量",
 }
 
 
@@ -35,20 +36,31 @@ def _label(code, name):
 
 
 def _snapshot(row, catalog, declaration):
-    data = {k: getattr(row, k) for k in TABLE if k not in {"catalog", "contract"}}
+    data = {k: getattr(row, k) for k in TABLE if hasattr(row, k)}
     data["catalog"] = _label(row.catalog_code, catalog)
     spec = json.loads(declaration.payload) if declaration else {}
     if declaration:
-        data["contract"] = "v" + str(declaration.version)
+        state = {"ordered": "已登记", "none": "无分区", "unknown": "待核实"}
+        data.update(contract="v" + str(declaration.version), partitionState=state.get(spec.get("partitionState")),
+                    requiredPartition=spec.get("requiredPartition"), partitionDayOffset=spec.get("partitionDayOffset", 0))
     partitions = spec.get("partitionKeys", [])
     names, formats = spec.get("fieldKinds", {}), spec.get("dateFormats", {})
+    roles = {"dimension": "维度字段", "measure": "指标字段", "time": "时间字段", "attribute": "属性字段",
+             "identifier": "标识字段", "technical": "技术字段"}
     fields = {}
     for col in row.columns:
         key = col.asset_id
         entry = fields[key] = {k: getattr(col, k) for k in FIELD if hasattr(col, k)}
         if spec:
-            entry.update(role=names.get(key), businessDate=spec.get("businessDate") == key,
-                         format=formats.get(key), partition=partitions.index(key) + 1 if key in partitions else None)
+            business = spec.get("businessDate") == key
+            measure = key in spec.get("snapshotMeasures", [])
+            kind = names.get(key) or ("time" if business else "measure" if measure else None)
+            fmt = formats.get(key)
+            if not fmt and (business or key in partitions) and col.data_type.strip().upper() == "DATE":
+                fmt = "DATE"
+            entry.update(role=roles.get(kind), businessDate=business, format="手动输入" if fmt == "manual" else fmt,
+                         businessKey=key in spec.get("keys", []), snapshotMeasure=measure,
+                         partition=partitions.index(key) + 1 if key in partitions else None)
     return {"table": data, "fields": fields}
 
 

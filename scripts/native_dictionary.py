@@ -27,6 +27,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import selectinload
 
 from backend.app.core import access_policy, scoped_permissions as policy, shared_login_limit
+from backend.app.core.inventory_history import origin_catalog, record
 from backend.app.db.application_models import AuditLog, KnowledgeEpoch
 from backend.app.db.lineage_models import ColumnLineage
 from backend.app.db.models import Catalog, Column, Dataset, User
@@ -289,11 +290,14 @@ def _existing(db, spec, digest, catalog):
     if len(rows) != len(keys) or sorted(org) != expected or sorted(central) != expected:
         raise Refused("namespace_or_audit_conflict")
     by_key = {t.key: t for t in spec.tables}
+    # A separately audited classification move keeps the immutable intake evidence.
+    moved = set(db.scalars(select(Dataset.asset_id).where(Dataset.asset_id.in_([r.asset_id for r, _ in rows]),
+                                                         origin_catalog(spec.tenantId, spec.departmentId))))
     for row, scope in rows:
         table = by_key.get((row.workspace_code, row.table_name))
         actual = sorted((c.ordinal_no, c.column_name, c.cn_name, c.data_type, c.is_primary_key) for c in row.columns)
         if (not table or not scope or scope.tenant_id != spec.tenantId or scope.department_id != spec.departmentId
-                or row.catalog_code != catalog or row.status != "ONLINE" or row.layer_code != table.layerCode
+                or (row.catalog_code != catalog and row.asset_id not in moved) or row.status != "ONLINE" or row.layer_code != table.layerCode
                 or row.biz_name != table.bizName or actual != [
                     (n, c.columnName, c.cnName, c.dataType, c.isPrimaryKey) for n, c in enumerate(table.columns, 1)]):
             raise Refused("existing_metadata_changed")
@@ -330,7 +334,7 @@ def _create(db, spec, digest, code, catalog):
                              dst_column_id=target, task_name=_link_task(digest),
                              evidence="CONFIRMED", relation_type=kind))
     _audit(db, spec, IMPORT, digest, digest)
-    db.flush()
+    record(db, [row.asset_id for row in rows], "register")
 
 
 def _profile():

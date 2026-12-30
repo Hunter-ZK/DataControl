@@ -1,6 +1,6 @@
 <template>
   <ScopedOverview v-if="scopedPortal" :initial-range="initialRange" @catalog="emit('catalog',$event)"
-    @range="emit('range',$event)" @asset="emit('asset',$event)"/>
+    @range="emit('range',$event)" @asset="emit('asset',$event)" @navigate="(s,r)=>emit('navigate',s,r)"/>
   <div v-else class="dc-page"><div class="dc-container">
     <section class="dc-page-head"><div><span class="dc-eyebrow">DATA OVERVIEW</span><h1 class="dc-title">数据资产概览</h1><p class="dc-subtitle">从资产规模、数仓分层和业务目录查看整体数据资产情况。</p></div></section>
     <el-alert v-if="error" title="资产概览暂时不可用，请稍后刷新。" type="error" :closable="false" />
@@ -13,6 +13,7 @@
   </div></div>
 </template>
 <script setup lang="ts">
+import type { NavigationRequest, Section } from '@/api/portalNavigation'
 import { onMounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { assetApi } from '@/api/client'
@@ -20,7 +21,7 @@ import AssetIcon from '@/components/AssetIcon.vue'
 import ScopedOverview from '@/components/ScopedOverview.vue'
 import type { OverviewSelection } from '@/api/assetOverview'
 const props=defineProps<{scopedPortal?:boolean;initialRange?:OverviewSelection}>()
-const emit=defineEmits<{catalog:[code:string];asset:[id:string];range:[range:OverviewSelection]}>()
+const emit=defineEmits<{catalog:[code:string];asset:[id:string];range:[range:OverviewSelection];navigate:[section:Section,request:NavigationRequest]}>()
 const error=ref(false)
 const data=reactive<any>({tableCount:0,columnCount:0,metricCount:0,codeTableCount:0,standardCount:0,wordRootCount:0,statSystemCount:0,layers:[],topCatalogs:[]})
 function fmt(v:number){return Number(v||0).toLocaleString()}

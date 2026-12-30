@@ -2,7 +2,7 @@ import { http } from './client'
 
 export interface OverviewRange { from:string; to:string; catalog?:string }
 export type ChangeKind = 'active' | 'added' | 'changed' | 'missing'
-export interface OverviewSelection extends OverviewRange {kind?: ChangeKind; offset?: number}
+export interface OverviewSelection extends OverviewRange {kind?: ChangeKind; offset?: number; history?: import('./inventoryHistory').HistorySelection}
 interface CatalogActivity {
   code:string; name:string; pending:boolean; tables:number; fields:number
   added:number; changed:number; active:number; changes:number; missing:number; unknown:number

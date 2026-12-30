@@ -1,15 +1,20 @@
 <script setup lang="ts">
+import type { NavigationRequest, Section } from '@/api/portalNavigation'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ArrowUpRight, CalendarDays, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-vue-next'
 import { calendarRange, chartBuckets, fetchOverview, pageSize,
   type AssetOverview, type ChangeKind, type OverviewRange, type OverviewSelection } from '@/api/assetOverview'
 import { usePageRecheck } from '@/composables/usePageRecheck'
 
+import InventoryHistory from './InventoryHistory.vue'
+
 const props=defineProps<{initialRange?:OverviewSelection}>()
-const emit=defineEmits<{catalog:[code:string];asset:[id:string];range:[range:OverviewSelection]}>()
+const emit=defineEmits<{catalog:[code:string];asset:[id:string];range:[range:OverviewSelection];navigate:[section:Section,request:NavigationRequest]}>()
 const presets=[{key:7,label:'近 7 天'},{key:30,label:'近 30 天'},{key:'month',label:'本月'},{key:'last',label:'上月'}] as const
 const types={active:'有动态',added:'新增',changed:'变更',missing:'缺首次登记凭证'} as const
-const {kind:initialKind='active',offset:initialOffset=0,...initialDates}=props.initialRange || (calendarRange(30) as OverviewSelection)
+const {kind:initialKind='active',offset:initialOffset=0,history:initialHistory,...initialDates}=props.initialRange || (calendarRange(30) as OverviewSelection)
+const historical=ref(!!initialHistory)
+const remembered=ref<OverviewSelection|undefined>(props.initialRange)
 const range=ref<OverviewRange>(initialDates)
 const draft=ref({...range.value})
 const kind=ref<ChangeKind>(initialKind)
@@ -94,9 +99,26 @@ function latest(){
   draft.value={...range.value,from:report.value.lastKnown.slice(0,8)+'01',to:report.value.lastKnown}
   submit()
 }
-onMounted(()=>void load(range.value,kind.value,offset.value,kind.value!=='active' || offset.value>0))
+function switchMode(history:boolean){
+  if(historical.value===history)return
+  pending?.abort()
+  report.value=undefined
+  loading.value=false
+  historical.value=history
+  if(!history){
+    if(remembered.value?.history){
+      const {from,to}=remembered.value
+      range.value={from,to}
+      draft.value={from,to}
+      kind.value='active'
+      offset.value=0
+    }
+    void load()
+  }else remembered.value={from:range.value.from,to:range.value.to}
+}
+onMounted(()=>{if(!historical.value)void load(range.value,kind.value,offset.value,kind.value!=='active' || offset.value>0)})
 onBeforeUnmount(()=>pending?.abort())
-usePageRecheck(()=>{report.value=undefined;return load()})
+usePageRecheck(()=>{if(!historical.value){report.value=undefined;return load()}})
 </script>
 
 <template>
@@ -104,10 +126,18 @@ usePageRecheck(()=>{report.value=undefined;return load()})
     <header class="dc-page-head">
       <div>
         <h1 class="dc-title">数据概览</h1>
-        <p class="dc-subtitle">查看当前授权的在线表，以及这些表在所选期间的元数据登记与修订。</p>
+        <p v-if="historical" class="dc-subtitle">按变更发生时的业务目录核对期初、期末存量，追溯字段差异和潜在影响。</p>
+        <p v-else class="dc-subtitle">查看当前授权的在线表，以及这些表在所选期间的元数据登记与修订。</p>
       </div>
-      <button class="link" @click="emit('catalog',range.catalog || '')">进入资产目录 <ArrowUpRight :size="16"/></button>
+      <button class="link" @click="emit('catalog',historical?'':range.catalog || '')">进入资产目录 <ArrowUpRight :size="16"/></button>
     </header>
+    <nav class="overview-modes" aria-label="概览口径">
+      <button :aria-pressed="!historical" @click="switchMode(false)">当前资产动态</button>
+      <button :aria-pressed="historical" @click="switchMode(true)">历史快照与影响</button>
+    </nav>
+    <InventoryHistory v-if="historical" :initial="remembered" @range="value=>{remembered=value;emit('range',value)}"
+      @asset="emit('asset',$event)" @navigate="(s,r)=>emit('navigate',s,r)"/>
+    <template v-else>
     <form class="dc-card filters" @submit.prevent="submit">
       <label><CalendarDays :size="17"/>统计期间
         <input type="date" aria-label="开始日期" v-model="draft.from" required/>
@@ -241,9 +271,12 @@ usePageRecheck(()=>{report.value=undefined;return load()})
         </footer>
       </section>
     </template>
+    </template>
   </div></div>
 </template>
 <style scoped>
+.overview-modes{display:flex;gap:6px;margin:0 0 14px}
+.manager .overview-modes button[aria-pressed=true]{background:#e5eeff;color:#144ea2;border-color:#adc8fa;font-weight:650}
 .manager{font-size:14px;font-variant-numeric:tabular-nums}
 .manager button,.manager input,.manager select{font:inherit;color:inherit;border:1px solid var(--dc-border);background:white;padding:7px 12px;border-radius:8px;min-height:36px}
 .manager button{cursor:pointer;display:inline-flex;align-items:center;gap:5px}

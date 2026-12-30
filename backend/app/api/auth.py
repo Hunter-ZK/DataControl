@@ -41,7 +41,7 @@ def _admin_allowed(db, user):
         member = scoped_permissions.active_membership(db, user.id)
         return bool(member and (scoped_permissions.allowed_in(db, user.id, member.tenant_id, "org:manage")
                                 or scoped_permissions.knowledge_departments(db, user.id)
-                                or scoped_permissions.correction_departments(db, user.id)))
+                                or scoped_permissions.inventory_departments(db, user.id)))
     return allowed(user.role, "admin:access")
 
 
@@ -49,10 +49,12 @@ def _identity(db, user):
     member = db.get(Membership, user.id) if user.role == "SCOPED" else None
     org_manage = bool(member and scoped_permissions.allowed_in(db, user.id, member.tenant_id, "org:manage"))
     knowledge_manage = bool(member and scoped_permissions.knowledge_departments(db, user.id))
+    inventory = bool(member and scoped_permissions.inventory_departments(db, user.id))
     return {"id": user.id, "username": user.username, "displayName": user.display_name,
             "orgManage": org_manage, "knowledgeManage": knowledge_manage,
             "correctionsEnabled": bool(member and access_policy.corrections_enabled()),
-            "correctionManage": bool(member and scoped_permissions.correction_departments(db, user.id)),
+            "correctionManage": inventory and access_policy.corrections_enabled(),
+            "inventoryManage": inventory,
             "role": user.role, "tenantId": member.tenant_id if member else None,
             "mustChangePassword": bool(member and member.must_change_password),
             "scopedPilot": access_policy.scoped_pilot(), "metricsEnabled": access_policy.metrics_enabled()}

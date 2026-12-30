@@ -14,6 +14,7 @@ from backend.app.api.agent_metadata import router as agent_metadata_router
 from backend.app.api.scoped_guidance import router as scoped_guidance_router
 from backend.app.api.scoped_metrics import router as scoped_metrics_router, admin_router as metric_admin_router
 from backend.app.api.scoped_references import router as scoped_references_router
+from backend.app.api import inventory_admin, metric_cases, scoped_registry
 from backend.app.api.scoped_reports import router as scoped_reports_router
 from backend.app.api.scoped_reports import admin_router as scoped_reports_admin_router
 from backend.app.api.scoped_work import router as scoped_work_router
@@ -150,6 +151,11 @@ app.include_router(agent_metadata_router)
 app.include_router(scoped_guidance_router)
 app.include_router(scoped_reports_router)
 app.include_router(scoped_references_router)
+app.include_router(scoped_registry.router)
+app.include_router(scoped_registry.admin_router)
+app.include_router(metric_cases.router)
+app.include_router(metric_cases.admin_router)
+app.include_router(inventory_admin.router)
 app.include_router(scoped_metrics_router)
 app.include_router(metric_admin_router)
 app.include_router(scoped_reports_admin_router)

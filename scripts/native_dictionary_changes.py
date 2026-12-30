@@ -23,6 +23,7 @@ from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import selectinload
 
 from backend.app.core import access_policy, scoped_permissions as policy
+from backend.app.core.inventory_history import origin_catalog, record
 from backend.app.db.application_models import AuditLog, KnowledgeEpoch
 from backend.app.db.lineage_models import ColumnLineage
 from backend.app.db.models import Catalog, ChangeLog, Column, CommonSqlDataset, Dataset, Metric, TableLineage, User
@@ -145,7 +146,7 @@ def _auth(db, spec, login_id, observed, write):
 def _scoped(spec):
     return (select(Dataset).join(AssetScope, AssetScope.dataset_id == Dataset.asset_id)
             .where(Dataset.owner_tenant_id == spec.tenantId, AssetScope.tenant_id == spec.tenantId,
-                   AssetScope.department_id == spec.departmentId, Dataset.catalog_code == "dict_" + spec.departmentId)
+                   AssetScope.department_id == spec.departmentId, origin_catalog(spec.tenantId, spec.departmentId))
             .options(selectinload(Dataset.columns)).execution_options(populate_existing=True))
 
 
@@ -388,11 +389,15 @@ def _reverse(db, spec, digest):
 def _apply(db, spec, reverse, plan, epoch, before):
     receipt = {"fileSha256": plan["fileSha256"], "planSha256": _hash(plan),
                "countsBefore": _counts(db, spec), "counts": plan["counts"], "records": {}, "afterHashes": {}}
+    edits = [e["datasetId"] for e in plan["items"] if e["action"] not in ("create", "unchanged")]
+    record(db, edits, "baseline")
     for entry in plan["items"]:
         did = entry["datasetId"]
         if entry["action"] != "unchanged":
             receipt["records"][did] = _write(db, spec, entry, reverse)
         receipt["afterHashes"][did] = _hash(entry["after"])
+    record(db, edits, "reverse" if reverse else "change")
+    record(db, [e["datasetId"] for e in plan["items"] if e["action"] == "create"], "register")
     if receipt["records"] and db.scalar(epoch) <= before:
         raise Refused("knowledge_revision_not_advanced")
     _verify(db, spec, receipt, reverse)

@@ -145,9 +145,13 @@ def agent_sources(db, user_id, tenant_id, department_id):
             for key, role, permission in db.execute(stmt)]
 
 
-def correction_departments(db, user_id):
-    if not access_policy.corrections_enabled():
+def inventory_departments(db, user_id):
+    if not access_policy.scoped_pilot():
         return set()
     entries = set(grants(db, user_id))
     return {department for department, permission in entries
             if department and permission == "asset:maintain" and (department, "asset:read") in entries}
+
+
+def correction_departments(db, user_id):
+    return inventory_departments(db, user_id) if access_policy.corrections_enabled() else set()
