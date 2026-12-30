@@ -4,7 +4,8 @@
       <h2>指标口径对照 <span>{{ period }} · {{ rows.length }} 项</span></h2>
       <button class="link" type="button" @click="emit('close')"><ArrowLeft :size="15"/>继续选指标</button>
     </header>
-    <div class="switch">
+    <p v-if="source">已带入「{{source.title}}」的目标条件。请按当前统计日重新核对并说明选用与排除理由。</p>
+    <div class="switch" v-if="rows.length>1">
       <span>{{ differences.length ? '重点核对 ' + differences.map(x=>x.label).slice(0,4).join('、') : '展示项一致，仍需核对业务含义。' }}</span>
       <label><input type="checkbox" v-model="onlyDifferences"/>只看口径差异（{{ differences.length }}）</label>
     </div>
@@ -83,6 +84,8 @@
       </section>
     </form>
     <p v-else class="review">所选指标均无可核验的当期结果，请先查看计算依赖或待核定原因。</p>
+    <MetricCaseSubmission v-if="checks.length && submittedTarget" :choices="checks" :target="submittedTarget"
+      :source="source" @mine="emit('mine')"/>
   </section>
 </template>
 
@@ -94,8 +97,11 @@ import { behaviors, frequencies, metricApi, resultKey, useNotes, type Metric, ty
 import { isConflict, isUnavailable } from '@/api/scopedReports'
 import { containsSensitiveInput, metadataWarning } from '@/utils/metadataInput'
 
-const props=defineProps<{rows:Metric[];period:string}>()
-const emit=defineEmits<{open:[id:string];close:[];stale:[]}>()
+import MetricCaseSubmission from './MetricCaseSubmission.vue'
+import type { CaseTarget, CaseTemplate } from '@/api/metricCases'
+
+const props=defineProps<{rows:Metric[];period:string;source?:CaseTemplate}>()
+const emit=defineEmits<{open:[id:string];close:[];stale:[];mine:[]}>()
 const fields: [string,(m:Metric)=>string][]=[
   ['时间属性', m=>behaviors[m.timeBehavior]+' · '+useNotes[m.timeBehavior]],
   ['指标定义', m=>m.definition],
@@ -119,6 +125,12 @@ const dimensions=computed(()=>[...new Set(eligible.value.flatMap(m=>m.results.fl
 const blankGoal=()=>({behavior:'' as TimeBehavior|'',frequency:'' as MetricFrequency|'',unit:'',geography:'',
   dims:[] as string[],extra:'',total:false})
 const goal=ref(blankGoal())
+if(props.source){
+  const t=props.source.target
+  goal.value={behavior:t.timeBehavior,frequency:t.frequency,unit:t.unit,geography:t.geography,
+    dims:t.dimensions.filter(d=>dimensions.value.includes(d)),total:!t.dimensions.length,
+    extra:t.dimensions.filter(d=>!dimensions.value.includes(d)).join('、')}
+}
 const target=computed(()=>[...new Set([...goal.value.dims,...goal.value.extra.split(/[,，、]/).map(x=>x.trim()).filter(Boolean)])])
 const ready=computed(()=>!!(goal.value.behavior && goal.value.frequency && goal.value.unit.trim() && goal.value.geography.trim() &&
   (goal.value.total ? !target.value.length : target.value.length)))
@@ -140,12 +152,14 @@ function toggle(dim:string){
 const labels={DIRECT:'可直接复用',AGGREGATE:'需要汇总',REVIEW:'需要复核',REJECT:'不可复用'}
 type Check={metric:Metric;note:string;decisions:MetricDecision[]}
 const checks=ref<Check[]>([])
+const submittedTarget=ref<CaseTarget>()
 const busy=ref(false), error=ref('')
 let request:AbortController|undefined
 function clear(){
   request?.abort()
   request=undefined
   checks.value=[]
+  submittedTarget.value=undefined
   busy.value=false
   error.value=''
 }
@@ -177,7 +191,10 @@ async function assess(){
         !metric.results.every(c=>mapped.has(resultKey(c))))throw new Changed()
       return {metric,note:'',decisions:metric.results.map(c=>mapped.get(resultKey(c))!)}
     }))
-    if(!signal.aborted)checks.value=all
+    if(!signal.aborted){
+      checks.value=all
+      submittedTarget.value={...need,timeBehavior:behavior}
+    }
   } catch(cause) {
     if(signal.aborted)return
     clear()

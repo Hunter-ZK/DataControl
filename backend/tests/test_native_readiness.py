@@ -61,7 +61,8 @@ def _capacity(mixed):
 
 def _recovery():
     names = sorted(evidence.SCHEMA_TABLES)
-    assert len(names) == 68 and "biz_metadata_correction" in names
+    assert len(names) == 71
+    assert {"biz_metadata_correction", "biz_reference_version", "biz_metric_case", "biz_inventory_point"} <= set(names)
     tables = {name: _digest(name) for name in names}
     return dict(sourceHost="s1", targetHost="s2", recoverySeconds=1800, lostSeconds=300,
                 sourceTables=tables, targetTables=tables.copy(), postBackupApprovals=["a"], replayedApprovals=["a"],

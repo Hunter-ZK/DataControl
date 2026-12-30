@@ -39,8 +39,8 @@
         </button>
         <span v-if="selected.length===1">还可跨检索选取，切换统计日后清空。</span>
         <button class="link" @click="clearSelection">清空</button>
-        <button type="button" class="primary" :disabled="selected.length<2 || dirty" @click="compare">
-          {{ comparing?'重新核对版本':'对比口径与复用条件' }}
+        <button type="button" class="primary" :disabled="!selected.length || dirty" @click="compare">
+          {{ comparing?'重新核对版本':selected.length===1?'核对并登记案例':'对比口径与复用条件' }}
         </button>
       </section>
       <section v-if="error" class="dc-card notice" role="alert">
@@ -157,8 +157,10 @@
           </aside>
         </div>
       </template>
-      <MetricSelection v-else-if="comparing && selected.length>=2" :rows="selected" :period="applied.period"
-        @close="comparing=false" @open="open" @stale="stale"/>
+      <MetricSelection v-else-if="comparing && selected.length>=1" :rows="selected" :period="applied.period"
+        :source="fromCase" @mine="showMine" @close="comparing=false" @open="open" @stale="stale"/>
+      <MetricCases v-else-if="view==='cases' && !metricId" :period="applied.period" :mine="ownCases" :dirty="dirty"
+        @compare="prepareCase" @open="open" @browse="switchView('search')"/>
       <div v-else-if="!metricId" class="layout browse">
         <MetricDirectory :view="view" :discovery="discovery" :topics="topics" :system="applied.systemCode"
           :topic="view==='search' ? applied.topic : undefined" @select="selectTopic"/>
@@ -166,7 +168,7 @@
           <template v-if="view==='search' && page">
             <header class="list-head">
               <h2>{{ applied.topic || systemName || '全部指标' }} <small>{{ page.total }} 项</small></h2>
-              <span>统计日 {{ applied.period }} · 勾选 2–3 项可对比口径，按同一需求核对复用条件</span>
+              <span>统计日 {{ applied.period }} · 勾选 1–3 项，对比口径、核对复用条件并登记案例</span>
             </header>
             <div class="facets">
               <div class="kinds" role="group" aria-label="指标类型">
@@ -242,7 +244,7 @@
             <div v-else class="dc-empty"><p>此统计日及授权范围内没有匹配的已发布指标。</p></div>
           </template>
           <MetricActivity v-else-if="view!=='search' && discovery" :ranking="view==='rankings'"
-            :period="applied.period" :system-name="systemName" :days="days" :items="discovery[view]"
+            :period="applied.period" :system-name="systemName" :days="days" :items="view==='rankings'?discovery.rankings:discovery.recent"
             @open="open" @set-days="changeDays" @browse="switchView('search')"/>
           <p v-if="discoveryFailed" class="warning" role="status">
             业务体系和访问记录暂时不可用。<button class="link" @click="load()">重新获取</button>
@@ -262,6 +264,8 @@ import MetricActivity from './MetricActivity.vue'
 import MetricDirectory from './MetricDirectory.vue'
 import MetricHistory from './MetricHistory.vue'
 import MetricSelection from './MetricSelection.vue'
+import MetricCases from './MetricCases.vue'
+import type { CaseDetails, CaseTemplate } from '@/api/metricCases'
 import { usePageRecheck } from '@/composables/usePageRecheck'
 import MetricResults from './MetricResults.vue'
 import { behaviors, useNotes, frequencies, metricApi, metricKinds, type Metric, type MetricKind, type MetricPage,
@@ -284,6 +288,7 @@ function monthEnd() {
 }
 const views = [
   {key:'search',label:'指标检索',icon:Search},
+  {key:'cases',label:'复用案例',icon:BookOpen},
   {key:'rankings',label:'访问排名',icon:ListOrdered},
   {key:'recent',label:'最近访问',icon:History},
 ] as const
@@ -306,21 +311,40 @@ const systemName = computed(()=>discovery.value?.systems.find(s=>s.code===applie
 const offset = ref(Math.max(0, (initial.metricPage || 1)-1)*limit)
 const page = ref<MetricPage>()
 const metric = ref<Metric>()
-const loading = ref(false), error = ref('')
+// Avoid mounting and immediately aborting a case search before the initial permission check.
+const loading = ref(view.value==='cases'), error = ref('')
 const selected = ref<Metric[]>([])
 const comparing = ref(false)
+const fromCase=ref<CaseTemplate>()
+const ownCases=ref(false)
+function showMine(){
+  ownCases.value=true
+  switchView('cases')
+}
+function prepareCase(row:CaseDetails){
+  if(!row.canCompare || dirty.value || row.period!==applied.value.period)return
+  clearSelection()
+  fromCase.value={id:row.id,target:row.target,title:row.title,scope:row.scope}
+  view.value='search'
+  period.value=applied.value.period
+  search.value=''
+  applied.value={period:row.period}
+  void load(0,false,true,row.candidates)
+}
 function picked(m:Metric){return selected.value.some(item=>item.id===m.id)}
 function toggleSelection(row:Metric){
+  fromCase.value=undefined
   comparing.value=false
   if(picked(row))selected.value=selected.value.filter(item=>item.id!==row.id)
   else if(selected.value.length<3)selected.value.push(row)
 }
 function clearSelection(){
+  fromCase.value=undefined
   selected.value=[]
   comparing.value=false
 }
 function compare(){
-  if(dirty.value || selected.value.length<2)return
+  if(dirty.value || !selected.value.length)return
   void load(offset.value,false,true)
 }
 const results = ref<HTMLElement>(), profile = ref<HTMLElement>()
@@ -390,6 +414,7 @@ function lastMonth() {
 function switchView(next: MetricView) {
   if (view.value===next) return
   clearSelection()
+  if(next!=='cases')ownCases.value=false
   view.value=next
   void load()
 }
@@ -461,11 +486,11 @@ async function discover(signal:AbortSignal) {
 
 let active: AbortController | undefined
 let restore = initial.listFocus
-async function load(start=offset.value, focus=false, compareNow=false) {
+async function load(start=offset.value, focus=false, compareNow=false, candidates?:CaseDetails['candidates']) {
   active?.abort()
   active = new AbortController()
   const signal = active.signal
-  const anchors = selected.value.map(({id,versionId})=>({id,versionId}))
+  const anchors = candidates ?? selected.value.map(({id,versionId})=>({id,versionId}))
   comparing.value=false
   loading.value = true
   error.value = ''
@@ -492,7 +517,7 @@ async function load(start=offset.value, focus=false, compareNow=false) {
           m.validFrom>day || (m.validTo && m.validTo<=day) ||
           found?.data.some(r=>r.id===m.id && r.versionId!==m.versionId)))return stale()
       selected.value=checked
-      comparing.value=compareNow && checked.length>=2
+      comparing.value=compareNow && checked.length>=1
       if (found && !found.data.length && start > 0) return void load(0,focus,compareNow)
       discovery.value=directory
       if (!directory && !found) discoveryFailed.value=true
@@ -694,7 +719,7 @@ footer span{margin-right:auto}
   .toolbar{gap:12px}
 }
 @container metrics (max-width:720px){
-  .views{width:100%;max-width:405px}
+  .views{width:100%;max-width:460px;flex-wrap:wrap}
   .views button{justify-content:center;gap:5px;flex:1;padding:8px 6px;font-size:13px}
   .selects{gap:5px}
   select{font-size:13px;padding:5px 3px}
@@ -729,6 +754,7 @@ footer span{margin-right:auto}
 }
 @container metrics (max-width:370px){
   .views button svg{display:none}
+  .views button{flex:1 0 40%}
   .dc-subtitle{font-size:13px}
   .kinds button{padding-inline:5px}
   .tabs{gap:8px}

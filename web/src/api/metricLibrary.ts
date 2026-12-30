@@ -44,6 +44,7 @@ export interface Metric extends RelatedMetric {
   systemCode?: string
   systemName?: string
   departmentName?: string
+  departmentId?: string
   matchReasons?: string[]
   versionId: string
   version: number
@@ -79,7 +80,7 @@ export interface MetricQuery {
   timeBehavior?: TimeBehavior
   hasResult?: 'yes' | 'no'
 }
-export type MetricView = 'search' | 'rankings' | 'recent'
+export type MetricView = 'search' | 'rankings' | 'recent' | 'cases'
 export type MetricDays = 7 | 30
 export interface MetricSystem {
   code: string
