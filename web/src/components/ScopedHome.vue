@@ -8,7 +8,7 @@
           <form class="hero-search" role="search" @submit.prevent="submitSearch">
             <Search :size="20" aria-hidden="true"/>
             <input v-model="keyword" @input="suggest" @keydown.esc="clearResults" maxlength="128"
-              placeholder="搜索数据集、字段、指标或报表名称"
+              placeholder="搜表与字段、指标、报表项、标准、码表或制度"
               aria-label="数据资产检索与 DataAgent 统一入口"/>
             <kbd aria-hidden="true">{{shortcut}}</kbd>
             <button type="submit" class="search-primary">检索资产 <ArrowRight :size="16"/></button>
@@ -19,27 +19,23 @@
             </div>
             <button v-if="agent.available && keyword.trim()" class="ask" @click="navigate('agent',{q:keyword.trim(),period})"><Sparkles :size="15"/>向 DataAgent 提问</button>
           </div>
-          <section v-if="submitted || results.length" :class="submitted ? 'home-search-results' : 'search-suggestions'"
+          <section v-if="results.length" class="search-suggestions"
             aria-label="资产检索结果" aria-live="polite">
             <div class="result-heading">
-              <b>{{submitted ? '资产检索结果' : '相关资产'}}</b>
+              <b>快速匹配</b>
               <span v-if="!searching && !searchError">{{ datasetTotal }} 张表 · {{ reportMatches }} 个表项<template v-if="metricMatches!==undefined"> · {{metricMatches}} 个指标</template></span>
               <button class="link" aria-label="关闭检索结果" @click="clearResults"><X :size="16"/></button>
             </div>
             <p v-if="searching" class="dc-empty">正在检索数据资产…</p>
             <p v-else-if="searchError" class="dc-empty" role="alert">检索暂时不可用，请稍后重试。</p>
             <p v-else-if="!results.length" class="dc-empty">没有匹配的资产或当前生效的口径。请调整关键词或变更统计日期。</p>
-            <button v-for="row in results" :key="row.type + row.id" :class="submitted ? 'result-card' : 'suggest-item'"
-              class="row-action" @click="open(row)">
+            <button v-for="row in results" :key="row.type + row.id"
+              class="row-action suggest-item" @click="open(row)">
               <AssetIcon :type="row.type" :size="19"/>
-              <span><b>{{row.name}}</b><code>{{row.meta}}</code><small v-if="submitted">{{row.detail}}</small></span>
+              <span><b>{{row.name}}</b><code>{{row.meta}}</code><small v-if="row.detail">{{row.detail}}</small></span>
               <ArrowUpRight :size="16"/>
             </button>
-            <div v-if="submitted" class="see-more">
-              <button class="link" @click="navigate('search',{ q: keyword.trim() })">完整资产检索 <ArrowUpRight :size="14"/></button>
-              <button v-if="metricsEnabled" class="link" @click="navigate('metrics',{q:keyword.trim(),period})">完整指标检索 <ArrowUpRight :size="14"/></button>
-              <button class="link" @click="navigate('reports',{ q: keyword.trim(), period })">按统计日期查口径 <ArrowUpRight :size="14"/></button>
-            </div>
+            <div class="see-more"><button class="link" @click="submitSearch">查看所有类型的检索结果 <ArrowUpRight :size="14"/></button></div>
           </section>
         </div>
       </section>
@@ -58,7 +54,7 @@
         </button>
         <button class="capability" @click="navigate('standards')">
           <span class="cap-icon cap-cyan"><BookOpenCheck :size="23"/></span>
-          <span><b>标准规范</b><small>查定义、码值和制度</small></span><ChevronRight :size="19"/>
+          <span><b>数据标准</b><small>核对字段定义与引用差异</small></span><ChevronRight :size="19"/>
         </button>
       </section>
       <div class="workspace-grid">
@@ -202,7 +198,6 @@ const hot = computed(() => {
 function format(value?:number) { return typeof value === 'number' ? value.toLocaleString() : '—' }
 
 const results = ref<Result[]>([])
-const submitted = ref(false)
 const searching = ref(false)
 const searchError = ref(false)
 const datasetTotal = ref(0)
@@ -212,17 +207,16 @@ let pending: AbortController | undefined
 function clearResults() {
   window.clearTimeout(debounce)
   pending?.abort()
-  searching.value = submitted.value = searchError.value = false
+  searching.value = searchError.value = false
   results.value = []
 }
 function suggest() {
   clearResults()
-  if (keyword.value.trim()) debounce = window.setTimeout(() => lookup(false), 250)
+  if (keyword.value.trim()) debounce = window.setTimeout(() => lookup(), 250)
 }
 function submitSearch() {
   clearResults()
-  if (!keyword.value.trim()) return navigate('search')
-  void lookup(true)
+  navigate('search',{q:keyword.value.trim(),period})
 }
 function quick(term: string) {
   keyword.value = term
@@ -233,12 +227,11 @@ function open(row: Result) {
   else if(row.type==='METRIC') navigate('metrics',{period,metricId:row.id})
   else navigate('reports',{period, itemId: row.id})
 }
-async function lookup(full:boolean) {
+async function lookup() {
   const q = keyword.value.trim()
-  const limit = full ? 5 : 3
+  const limit = 3
   const controller = new AbortController()
   pending = controller
-  submitted.value = full
   searching.value = true
   try {
     const [datasets, items, indicators] = await Promise.all([

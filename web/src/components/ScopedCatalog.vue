@@ -51,7 +51,7 @@
     <div class="dc-container">
       <header class="dc-page-head catalog-head">
         <div class="catalog-heading">
-          <h1 v-if="searchView" class="dc-title">资产检索</h1>
+          <h1 v-if="searchView" class="dc-title">表与字段检索</h1>
           <h1 v-else class="dc-title" aria-label="部门授权数据资产">资产目录</h1>
           <span v-if="!busy && total!==undefined" class="result-note" aria-live="polite">
             {{applied ? '“'+applied+'”匹配' : '当前范围共有'}} {{total}} 张授权表
@@ -64,8 +64,8 @@
           <button class="reset-btn" type="button" @click="clearFilters">重置</button>
         </form>
         <button class="explore-link" @click="switchView">
-          <component :is="searchView ? FolderTree : Search" :size="16"/>
-          {{searchView ? '按业务目录浏览' : '切换到资产检索'}} <ArrowUpRight :size="15"/>
+          <Search :size="16"/>
+          {{searchView ? '返回全局检索' : '跨类型检索'}} <ArrowUpRight :size="15"/>
         </button>
       </header>
       <section v-if="searchView" class="search-hero">
@@ -309,7 +309,7 @@ const emit = defineEmits<{
   unavailable:[]
 }>()
 const backLabel=computed(()=>({favorites:'返回我的收藏',profile:'返回个人中心',home:'返回首页',table:'返回上一张表',
-  metrics:'返回指标库',codes:'返回码表',standards:'返回数据标准',reports:'返回报送查询',results:'返回检索结果'})[props.context?.returnTo||'results'])
+  overview:'返回数据概览',metrics:'返回指标库',codes:'返回码表',standards:'返回数据标准',reports:'返回报送查询',results:'返回检索结果'})[props.context?.returnTo||'results'])
 const searchView = computed(()=>props.mode==='search')
 const catalogs = ref<Catalog[]>([]), layers = ref<Layer[]>([])
 const catalog = ref(''), layer = ref(''), treeKeyword = ref('')
@@ -471,7 +471,7 @@ function search(){
   void load(0)
 }
 function switchView(){
-  emit('navigate',searchView.value?'assets':'search',{q:q.value.trim(),catalog:catalog.value})
+  emit('navigate','search',{q:q.value.trim(),period:props.context?.period})
 }
 function chooseCatalog(code:string){
   catalog.value=code
@@ -528,7 +528,7 @@ async function loadSection(section:Section,append=false){
 
 async function openAsset(asset:string,notify=true,complete=true,field?:string,detailTab?:string){
   if(asset && notify && complete){
-    if(!full.value)emit('remember',{q:applied.value,catalog:catalog.value,listLayer:layer.value,
+    if(!full.value)emit('remember',{q:applied.value,period:props.context?.period,tableResults:searchView.value,catalog:catalog.value,listLayer:layer.value,
       listCompact:compact.value,listOffset:offset.value,listFocus:asset})
     const {asOf,period,originItemId,originVersionId,datasetId}=props.context||{}
     emit('navigate',props.mode,{assetId:asset,fieldId:field,detailTab,asOf,period,originItemId,originVersionId,datasetId})

@@ -8,7 +8,7 @@ export const sections = {
   work: { label: '任务与成果', icon: Inbox },
   agent: { label: 'Data Agent', icon: Sparkles },
   reports: { label: '报送专题', icon: Files },
-  search: { label: '资产检索', icon: Search },
+  search: { label: '全局检索', icon: Search },
   assets: { label: '资产目录', icon: Database, type: 'TABLE' },
   metrics: { label: '指标库', icon: ChartNoAxesCombined, type: 'METRIC' },
   definitions: { label: '统计制度', icon: BookOpenCheck, type: 'STAT_SYSTEM' },
@@ -30,10 +30,16 @@ export interface NavigationRequest extends WorkspaceRequest {
   metricHasResult?: 'yes'|'no'
   metricKind?: 'BASE'|'DERIVED'|'COMPOSITE'
   catalog?: string
+  referenceKey?: string
+  referenceDept?: string
+  withinDept?: string
+  reportView?: 'items'|'forms'
+  tableResults?: boolean
+  overviewRange?: {from:string;to:string;catalog?:string}
   assetId?: string
   fieldId?: string
   detailTab?: string
-  returnTo?: 'results'|'table'|'profile'|'favorites'|'reports'|'home'|'metrics'|'standards'|'codes'
+  returnTo?: 'results'|'table'|'profile'|'favorites'|'reports'|'home'|'metrics'|'standards'|'codes'|'overview'
   listOffset?: number
   listLayer?: string
   listCompact?: boolean
@@ -48,7 +54,7 @@ const group = (title: string, keys: Section[]) => ({
 })
 export const groups = [
   group('工作空间', ['home','agent','reports']),
-  group('数据资产', ['search','assets','metrics']),
+  group('数据资产', ['assets','metrics','overview']),
   group('数据规范', ['standards','codes','definitions']),
-  group('个人空间', ['favorites','work','overview','profile']),
+  group('个人空间', ['favorites','work','profile']),
 ]

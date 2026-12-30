@@ -108,6 +108,7 @@
     </el-dialog>
     <el-dialog v-if="portal" v-model="help" title="使用说明" width="min(520px,94vw)">
       <div class="help-rows">
+        <p><b>全局检索</b>输入关键词后按回车，可同时核对表和字段、指标、报表项、标准、码表和制度。只想按业务及数仓分层浏览，可直接进入资产目录。</p>
         <p><b>找表与字段</b>按 {{ isMac ? '⌘ K' : 'Ctrl K' }} 搜索中文名称或物理字段名。打开资产可查看字段、直接血缘和业务规则。</p>
         <p><b>查报送口径</b>选择统计日期，打开一个表项并设为比较基准，再核对其他表项或另一统计期。</p>
         <p v-if="!access.available || !access.work"><b>带锁的功能</b>{{lockHint}} 可在个人中心查看当前账号的工作权限。</p>
@@ -116,7 +117,7 @@
       </div>
     </el-dialog>
     <el-dialog v-model="commandOpen" destroy-on-close title="快速查找数据资产" width="min(620px,95vw)" class="command-dialog">
-      <el-input v-model="commandQuery" autofocus placeholder="数据集、指标、字段或标准名称"
+      <el-input v-model="commandQuery" autofocus :maxlength="portal?128:undefined" placeholder="数据集、指标、字段或标准名称"
         @input="loadCommandSuggestions" @keydown.enter="openCommandSearch"/>
       <div v-if="availableAssetCommands.length" class="command-asset-actions">
         <div class="command-asset-heading">当前资产 · {{ activeAssetOperations?.label }}</div>
@@ -154,7 +155,7 @@ import { groups as allGroups, sections, type NavigationRequest, type Section } f
 const props=defineProps<{portal?:Section; period?:string; metricsEnabled?:boolean; initial?:string; desktop?: boolean;identity?:{username?:string;displayName?:string}}>()
 const {access,state,refresh}=useCapabilities()
 const groups=computed(()=>allGroups.map(g=>({...g,items:g.items.filter(i=>i.key!=='metrics'||props.metricsEnabled!==false)})))
-const sectionName=computed(()=>allGroups.find(g=>g.items.some(i=>i.key===props.portal))?.title)
+const sectionName=computed(()=>props.portal==='search'?'数据资产':allGroups.find(g=>g.items.some(i=>i.key===props.portal))?.title)
 const locked=(key:Section)=>key==='agent'?!(access.value.available||access.value.work):key==='work'?!access.value.work:false
 const lockText=computed(()=>state.value==='checking'?'核验中':state.value==='error'?'待核验':'未开放')
 const lockHint=computed(()=>state.value==='checking'?'正在核对当前工作权限。':state.value==='error'?'暂时无法确认权限。':'带锁功能未对当前账号开放。')

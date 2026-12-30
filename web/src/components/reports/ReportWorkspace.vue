@@ -131,6 +131,7 @@
         </header>
         <div class="source-links">
           <el-button link type="primary" @click="visitSource(selected)">查看来源表</el-button>
+          <el-button v-if="selected.sourceTitle" link type="primary" @click="visitPolicy(selected)">追溯统计制度</el-button>
           <el-button link type="primary" @click="emit('navigate','reports',sourceContext(selected))">查看影响</el-button>
           <el-button link type="primary" v-if="!applied.asOf && access.available" :disabled="selected.underReview" @click="emit('navigate','agent',{ itemId: selected.itemId, itemVersionId: selected.versionId, period: applied.period })">交给 Data Agent</el-button>
           <el-button link type="primary" v-if="applied.asOf && access.v2 && access.available" :disabled="selected.underReview"
@@ -217,7 +218,7 @@ const focusItem=ref<string>()
 const sheet=ref<Sheet | undefined>(props.initial.sheet)
 const pageSize=computed(()=>sheet.value ? 50 : 30)
 const emit = defineEmits<{
-  navigate: [page: 'reports' | 'agent' | 'metrics', context: WorkspaceRequest & {metricId?:string}]
+  navigate: [page: 'reports' | 'agent' | 'metrics' | 'definitions', context: WorkspaceRequest & {metricId?:string;referenceKey?:string;referenceDept?:string;withinDept?:string}]
   asset: [id: string, context: WorkspaceRequest]
   remember: [context: ReportRequest]
   period: [value: string]
@@ -233,10 +234,18 @@ function sourceContext(row: Report):WorkspaceRequest {
   return { period: applied.value.period, asOf: applied.value.asOf, originItemId: row.itemId,
     originVersionId: row.versionId, datasetId: row.datasetId }
 }
-function visitSource(row: Report) {
+function rememberItem(row: Report) {
   emit('remember', {...applied.value, itemId:row.itemId, resumeOffset:offset.value,
     reportView:forms.value ? 'forms' : 'items', sheet:sheet.value,
     originItemId:row.itemId, originVersionId:row.versionId, originDatasetId:row.datasetId})
+}
+function visitPolicy(row: Report) {
+  rememberItem(row)
+  emit('navigate','definitions',{q:row.sourceTitle.slice(0,128),period:applied.value.period,
+    asOf:applied.value.asOf,referenceKey:row.sourceTitle,referenceDept:row.departmentId,withinDept:row.departmentId})
+}
+function visitSource(row: Report) {
+  rememberItem(row)
   emit('asset', row.datasetId, sourceContext(row))
 }
 const page = ref<ReportPage<Report>>(), offset = ref(0)

@@ -14,6 +14,8 @@
         <ReportWorkspace mode="home" :initial="request" @navigate="navigate"/>
       </div>
     </template>
+    <DiscoverySearch v-else-if="page==='search' && !request.assetId && !request.tableResults" :key="navId"
+      :initial="request" :metrics-enabled="!!user.metricsEnabled" @remember="rememberList" @navigate="navigate"/>
     <ScopedCatalog :metrics-enabled="!!user.metricsEnabled" v-else-if="page==='assets' || page==='search'" :key="navId" :mode="page"
       :context="request" :initial-query="request.q" :initial-asset="request.assetId" :initial-catalog="request.catalog"
       @remember="rememberList" @detail-state="rememberTab" @leave-detail="returnFromDetail"
@@ -31,7 +33,9 @@
         :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate" :run-id="request.runId" :dataset-id="request.datasetId" :initial-query="request.q"/>
       <div v-else class="dc-page dc-container"><p class="dc-empty">当前环境尚未开放智能问数。</p></div>
     </template>
-    <OverviewView v-else-if="page==='overview'" scoped-portal @catalog="code=>navigate('assets',{catalog:code})"/>
+    <OverviewView v-else-if="page==='overview'" scoped-portal :initial-range="request.overviewRange"
+      @range="(value: NavigationRequest['overviewRange'])=>rememberList({...request,overviewRange:value})" @catalog="code=>navigate('assets',{catalog:code})"
+      @asset="(id:string)=>navigate('assets',{assetId:id,detailTab:'changes'})"/>
     <template v-else-if="page==='profile'">
       <ScopedProfile @navigate="navigate" @open="id=>navigate('assets',{assetId:id})" :user="user" :desktop="desktop"/>
       <div v-if="user.correctionsEnabled" class="dc-container"><MyCorrections/></div>
@@ -69,6 +73,7 @@ import AppShell from '@/layouts/AppShell.vue'
 import AccountPasswordForm from '@/components/AccountPasswordForm.vue'
 import ScopedHome from '@/components/ScopedHome.vue'
 
+const DiscoverySearch = defineAsyncComponent(()=>import('@/components/DiscoverySearch.vue'))
 const OverviewView = defineAsyncComponent(()=>import('./OverviewView.vue'))
 const ScopedCatalog = defineAsyncComponent(()=>import('@/components/ScopedCatalog.vue'))
 const ScopedFavorites = defineAsyncComponent(()=>import('@/components/ScopedFavorites.vue'))
@@ -79,7 +84,7 @@ const AgentPanel = agentModule ? defineAsyncComponent(agentModule) : undefined
 const MetricLibrary=defineAsyncComponent(()=>import('@/components/MetricLibrary.vue'))
 const AssetReferences=defineAsyncComponent(()=>import('@/components/AssetReferences.vue'))
 const reference = {
-  reports:{section:'REPORT DIRECTORY',hint:'按统计日期选报表，定位表样中的行列，核对表项口径与来源。'},
+  reports:{section:'REPORT DIRECTORY',hint:'按统计日和专题选报表，定位行列，核对表项口径。打开表项可反查制度条款。'},
 }
 const {refresh,access,state}=provideCapabilities()
 const workTab=ref(false)
@@ -176,7 +181,7 @@ async function navigate(next:Section, context:NavigationRequest={}){
   const id=newKey()
   if(context.assetId) {
     const returnTo=request.value.assetId?'table':(page.value==='profile'||page.value==='favorites')?page.value:
-      page.value==='metrics'||page.value==='standards'||page.value==='codes'?page.value:
+      page.value==='metrics'||page.value==='standards'||page.value==='codes'||page.value==='overview'?page.value:
       request.value.originItemId||context.originItemId?'reports':page.value==='home'?'home':'results'
     context={...context,returnTo}
   }
