@@ -21,7 +21,15 @@
       </div>
       <div class="work">
         <div class="options">
-          <SqlFieldPicker :key="row.assetId" v-model="selection" :columns="columns" :disabled="busy"/>
+          <template v-if="kind==='aggregate'">
+            <p>按勾选的维度和码值分组。必需分组（如原币的币种）自动保留。仅展示已登记的聚合口径。</p>
+            <p v-if="!stats.length" class="warn">此表尚未登记聚合口径。</p>
+            <p v-for="c in stats" :key="c.assetId">
+              <code>{{c.columnName}}</code> · {{aggregation[c.fieldInfo!.aggregation!]}}
+              <span v-if="c.fieldInfo?.weight"> · 权重 {{columns.find(w=>w.assetId===c.fieldInfo?.weight)?.columnName}}</span>
+            </p>
+          </template>
+          <SqlFieldPicker :key="row.assetId+(kind==='aggregate'?'_stats':'')" v-model="chosen" :columns="kind==='aggregate'?candidates:columns" :disabled="busy"/>
           <p v-if="excluded.length" class="warn">列名暂不支持，已排除 {{excluded.length}} 列 · {{excluded.map(c=>c.columnName).join('、')}}</p>
           <div class="controls">
             <label v-if="filterable.length>40">查找附加筛选字段
@@ -53,7 +61,7 @@
           <p v-if="feedback" role="status" class="feedback">{{feedback}}</p>
         </div>
       </div>
-      <p class="notice">保留 <code>1 = 0</code> 时不会取数。请核对统计口径、权限和过滤条件。统计日期决定数据归属，分区限定实际读取的存储范围。</p>
+      <p class="notice">仅生成文本，不执行查询。请核对统计口径、权限和过滤条件。统计日期决定数据归属，分区限定实际读取的存储范围。</p>
       <slot name="associations" :day="normalized"/>
     </template>
   </section>
@@ -62,13 +70,14 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Copy, Download, FileCode2 } from 'lucide-vue-next'
 import type { ScopedDatasetDetail } from '@/api/client'
-import { conditionsFor, scopedSqlDraft, type Predicate, type ScopedDraftKind } from '@/utils/scopedSqlDraft'
+import { aggregateCandidate, conditionsFor, scopedSqlDraft, type Predicate, type ScopedDraftKind } from '@/utils/scopedSqlDraft'
 import { dateBindings, legacyName, normalizeDay, usageLabels } from '@/utils/fieldUsage'
 import SqlFieldPicker from './SqlFieldPicker.vue'
 
 const props = defineProps<{row: ScopedDatasetDetail; period?: string; readOnly?: boolean; validate?: () => Promise<boolean>}>()
 const templates = [
   { kind: 'fields', name: '字段查询', hint: '按字段在表中的顺序生成查询草案。可选取本次核对所需的字段。' },
+  { kind:'aggregate', name:'聚合统计', hint:'加权仅计入指标非空、权重大于零的记录，无有效权重返回 NULL。分组去重人数不能跨组累加。' },
   { kind: 'missing', name: '空值检查', hint: '逐列统计 NULL 数量。没有记录时返回 NULL，空字符串和数字 0 均按非空处理。' },
   { kind: 'duplicates', name: '重复组合检查', hint: '按所选字段组合分组，仅列出重复组合。请先确认业务粒度，同组空值也会合并。' },
 ] as const
@@ -90,6 +99,14 @@ const filterChoices=computed(()=>{
 const normalized=computed(()=>normalizeDay(day.value))
 const binding=computed(()=>dateBindings(props.row,day.value))
 const selection = ref<string[]>([])
+const aggregation={sum:'求和',weighted:'加权平均',distinct:'去重计数',count:'非空计数'}
+const candidates=computed(()=>columns.value.filter(aggregateCandidate))
+const stats=computed(()=>candidates.value.filter(c=>c.fieldInfo?.aggregation))
+const metrics=ref<string[]>([])
+const chosen=computed({
+  get:()=>kind.value==='aggregate'?metrics.value:selection.value,
+  set:(ids:string[])=>{if(kind.value==='aggregate')metrics.value=ids;else selection.value=ids},
+})
 const busy = ref(false)
 const feedback = ref('')
 let revision = 0
@@ -103,19 +120,20 @@ watch([() => props.row.assetId, () => props.row.tableName, () => props.row.statu
   invalidate()
 
   selection.value = props.readOnly ? [] : columns.value.map(c=>c.assetId)
+  metrics.value = stats.value.map(c=>c.assetId)
   kind.value = 'fields'
   day.value = !props.readOnly && bindings.value.length ? props.period || '' : ''
   extra.value = ''
   filterTerm.value = ''
   predicate.value = 'notNull'
 }, { immediate: true, deep: true, flush: 'sync' })
-watch([kind, selection, day, extra, predicate], invalidate, { flush: 'sync', deep: true })
+watch([kind, selection, metrics, day, extra, predicate], invalidate, { flush: 'sync', deep: true })
 onBeforeUnmount(invalidate)
 
 const draft = computed(() => {
   if (props.readOnly) return { text: '', error: '' }
   try {
-    const sql=scopedSqlDraft({...props.row,columns:columns.value}, selection.value, kind.value, {
+    const sql=scopedSqlDraft({...props.row,columns:columns.value}, chosen.value, kind.value, {
       dialect:'maxcompute', ...binding.value.options,
       condition: extra.value ? { fieldId: extra.value, predicate: predicate.value } : undefined,
     })
@@ -192,4 +210,5 @@ p{margin:0;line-height:1.7}
 pre,code{font-family:var(--dc-mono)}
 pre{padding:16px;color:#e0efff;background:#122738;font-size:13px;margin:0;line-height:1.7;overflow:auto;max-height:420px;white-space:pre-wrap;overflow-wrap:anywhere}
 .notice{font-size:12px}.feedback{color:var(--dc-primary-strong)}
+.date input::placeholder{color:#8c99aa;opacity:1}
 </style>

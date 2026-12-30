@@ -1,7 +1,7 @@
 import type { ScopedColumn, ScopedDatasetDetail } from '@/api/client'
 import { safeIdentifier } from './assetExport'
 
-export type ScopedDraftKind = 'fields' | 'missing' | 'duplicates'
+export type ScopedDraftKind = 'fields' | 'missing' | 'duplicates' | 'aggregate'
 export const dialects = { ansi: 'ANSI SQL', maxcompute: 'MaxCompute', hive: 'Hive', postgres: 'PostgreSQL' } as const
 export type Dialect = keyof typeof dialects
 export type DateFormat = 'DATE' | 'YYYY-MM-DD' | 'YYYYMMDD' | 'YYYYMM' | 'YYYY' | 'MM' | 'DD'
@@ -43,6 +43,11 @@ export function validDay(value: string): boolean {
   return Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value
 }
 
+// Unquoted identifiers only. https://help.aliyun.com/en/maxcompute/reserved-words-and-keywords
+const reserved=new Set(('ADD ALL ALTER AND AS ASC BIGINT BOOLEAN BY CASE CAST COLUMN COLUMNS COMMENT CREATE CROSS CURRENT DATA DATABASE DATE DATETIME DECIMAL DELETE DESC DESCRIBE DISTINCT DISTRIBUTE DOUBLE DROP ELSE END EXCEPT EXISTS EXPLAIN EXTERNAL FALSE FLOAT FROM FULL GROUP HAVING IF IN INDEX INSERT INT INTERSECT INTO IS JOIN LATERAL LEFT LIFECYCLE LIKE LIMIT MAP NOT NULL OFFSET ON OR ORDER OUT OUTER OVER OVERWRITE PARTITION PARTITIONED PARTITIONS RANGE REGEXP RIGHT ROW ROWS SCHEMA SELECT SET SHOW SMALLINT SORT STATUS STRING STRUCT TABLE TABLES THEN TIMESTAMP TINYINT TO TRUE TYPE UNION UPDATE USE VIEW WHEN WHERE WHILE WITH').split(' '))
+export const isGroup=(c:ScopedColumn)=>!c.isBusinessDate&&!c.partitionOrder&&(c.fieldKind==='dimension'||c.fieldKind==='code')
+export const aggregateCandidate=(c:ScopedColumn)=>!!c.fieldInfo?.aggregation||isGroup(c)
+
 /** Static review text only. All references must resolve to registered fields. */
 export function scopedSqlDraft(row: ScopedDatasetDetail, ids: string[], kind: ScopedDraftKind,
   options: ScopedDraftOptions = {}): string {
@@ -69,12 +74,19 @@ export function scopedSqlDraft(row: ScopedDatasetDetail, ids: string[], kind: Sc
   if (typeof dialect !== 'string' || !Object.prototype.hasOwnProperty.call(dialects, dialect)) {
     throw new Error('请选择支持的 SQL 方言。')
   }
-  const backticks = dialect === 'maxcompute' || dialect === 'hive'
-  const mark = backticks ? '`' : '"'
-  const quote = (name: string) => mark + name + mark
+  const castDate = dialect === 'maxcompute' || dialect === 'hive'
+  const quote = (name:string) => {
+    if(dialect==='maxcompute'){
+      if(reserved.has(name.toUpperCase()))throw Error(name+' 是 MaxCompute 关键字，无法直接引用。')
+      return name
+    }
+    const mark=dialect==='hive'?String.fromCharCode(96):'"'
+    return mark+name+mark
+  }
   const table = safeIdentifier(row.tableName).split('.').map(quote).join('.')
   const fields = selected.map(c => quote(c.columnName))
-  const source = ['FROM ' + table, 'WHERE 1 = 0']
+  const source = ['FROM ' + table]
+  const where = () => source.length === 1 ? 'WHERE ' : '  AND '
   const used = new Set<string>()
   function resolve(fieldId: string) {
     const col = known.get(fieldId)
@@ -92,25 +104,66 @@ export function scopedSqlDraft(row: ScopedDatasetDetail, ids: string[], kind: Sc
     if (!formats.includes(binding.format)) throw new Error('请选择与字段类型匹配的日期格式。')
     let literal: string
     if (binding.format === 'DATE') {
-      literal = backticks ? "CAST('" + day + "' AS DATE)" : "DATE '" + day + "'"
+      literal = castDate ? "CAST('" + day + "' AS DATE)" : "DATE '" + day + "'"
     } else {
       const date = binding.format === 'YYYY-MM-DD' ? day
         : binding.format === 'MM' ? day.slice(5, 7) : binding.format === 'DD' ? day.slice(8) : day.replace(/-/g, '').slice(0, binding.format.length)
       const numeric = /^(?:INTEGER|INT|BIGINT|INT4|INT8)$/i.test(col.dataType.trim())
       literal = numeric ? String(Number(date)) : "'" + date + "'"
     }
-    source.push('  AND ' + quote(col.columnName) + ' = ' + literal)
+    source.push(where() + quote(col.columnName) + ' = ' + literal)
   }
   if (options.condition) {
     const col = resolve(options.condition.fieldId)
     const filter = conditionsFor(col).find(item => item.id === options.condition!.predicate)
     if (!filter) throw new Error('请选择与字段类型匹配的筛选条件。')
-    source.push('  AND ' + quote(col.columnName) + ' ' + filter.sql)
+    source.push(where() + quote(col.columnName) + ' ' + filter.sql)
   }
-  const intro = '-- ' + dialects[dialect] + ' 只读草案，未执行。1 = 0 阻止取数，须人工核对口径、统计期、权限和必选过滤条件。'
+  const intro = '-- ' + dialects[dialect] + ' 只读草案，未执行。'
   const lines = [intro, 'SELECT']
   if (kind === 'fields') {
     lines.push('  ' + fields.join(',\n  '), ...source)
+  } else if (kind === 'aggregate') {
+    const groups=new Set<string>()
+    const stats:string[]=[]
+    const numeric=(c:ScopedColumn)=>conditionsFor(c).length>2
+    for(const c of selected){
+      const rule=c.fieldInfo,op=rule?.aggregation
+      const name=quote(c.columnName)
+      if(!op){
+        if(!isGroup(c))throw Error(c.columnName+' 未登记聚合口径。')
+        groups.add(name)
+        continue
+      }
+      if(rule.groupBy){
+        const dim=known.get(rule.groupBy)
+        if(!dim||!isGroup(dim)||dim.assetId===c.assetId)throw Error('必要分组字段无效。')
+        groups.add(quote(dim.columnName))
+      }
+      if((op==='sum'||op==='weighted')&&(!numeric(c)||c.fieldKind!=='measure'))throw Error('聚合字段必须是数值指标。')
+      if(op==='sum'&&rule.additive==='不可加')throw Error('不可加指标不能求和。')
+      if(op==='sum'&&(c.snapshotMeasure||rule.additive==='半可加')&&!options.businessDate)
+        throw Error('请先限定统计日，避免跨期汇总余额。')
+      let expr:string
+      if(op==='weighted'){
+        const w=known.get(rule.weight||'')
+        if(!w||!numeric(w)||c===w)throw Error('缺少有效的数值权重字段。')
+        const weight=quote(w.columnName)
+        const valid=name+' IS NOT NULL AND '+weight+' > 0'
+        const total='SUM(CASE WHEN '+valid+' THEN '+weight+' END)'
+        expr='CASE WHEN '+total+' > 0\n    THEN SUM(CASE WHEN '+valid+' THEN '+name+' * '+weight+' END)\n    / '+total+' END'
+      }else if(op==='sum')expr='SUM('+name+')'
+      else if(op==='distinct')expr='COUNT(DISTINCT '+name+')'
+      else if(op==='count')expr='COUNT('+name+')'
+      else throw Error('未登记该聚合方式。')
+      let alias=op+'_'+c.columnName
+      while(names.has(alias.toLowerCase()))alias+='_n'
+      names.add(alias.toLowerCase())
+      stats.push(expr+' AS '+alias)
+    }
+    if(!stats.length)throw Error('请选择已登记聚合口径的指标或计数字段。')
+    lines.push('  '+[...groups,...stats].join(',\n  '),...source)
+    if(groups.size)lines.push('GROUP BY '+[...groups].join(', '))
   } else if (kind === 'missing') {
     const counts = fields.map((field, i) =>
       '  CASE WHEN COUNT(*) = 0 THEN NULL ELSE COUNT(*) - COUNT(' + field + ') END AS missing_' + (i + 1))

@@ -14,20 +14,21 @@ const row: ScopedDatasetDetail = {
 }
 
 describe('scoped SQL templates', () => {
-  it('projects registered fields in ordinal order and keeps the non-returning filter in all templates', () => {
+  it('projects registered fields in ordinal order without placeholder predicates or quoted names', () => {
     for (const kind of ['fields', 'missing', 'duplicates'] as const) {
       const sql = scopedSqlDraft(row, ['b','t'], kind)
-      expect(sql.indexOf('`stat_date`')).toBeLessThan(sql.indexOf('`balance`'))
-      expect(sql).toContain('FROM `dws`.`loan`\nWHERE 1 = 0')
+      expect(sql.indexOf('stat_date')).toBeLessThan(sql.indexOf('balance'))
+      expect(sql).toContain('FROM dws.loan')
+      expect(sql).not.toMatch(/WHERE|1 = 0|\x60/)
       expect(sql).not.toContain('余额')
       expect(sql.split(';')).toHaveLength(2)
     }
     expect(scopedSqlDraft(row,['b'],'fields')).not.toContain('stat_date')
     expect(scopedSqlDraft(row,['b'],'missing')).toContain('WHEN COUNT(*) = 0 THEN NULL')
-    expect(scopedSqlDraft(row,['b'],'duplicates')).toContain('GROUP BY `balance`\nHAVING COUNT(*) > 1')
+    expect(scopedSqlDraft(row,['b'],'duplicates')).toContain('GROUP BY balance\nHAVING COUNT(*) > 1')
   })
 
-  it('keeps one fail-closed predicate and uses type-safe date and partition expressions', () => {
+  it('starts with the first real predicate and uses type-safe date and partition expressions', () => {
     const detail = { ...row, columns: [...row.columns,
       { ...row.columns[1], assetId: 'p', columnName: 'dt', dataType: 'VARCHAR(8)', ordinalNo: 3 }] }
     for (const kind of ['fields','missing','duplicates'] as const) {
@@ -37,8 +38,8 @@ describe('scoped SQL templates', () => {
         partition: { fieldId: 'p', format: 'YYYYMMDD' },
         condition: { fieldId: 'b', predicate: 'positive' },
       })
-      expect(sql).toContain("FROM `dws`.`loan`\nWHERE 1 = 0\n  AND `stat_date` = CAST('2024-02-29' AS DATE)")
-      expect(sql).toContain("AND `dt` = '20240229'\n  AND `balance` > 0")
+      expect(sql).toContain("FROM dws.loan\nWHERE stat_date = CAST('2024-02-29' AS DATE)")
+      expect(sql).toContain("AND dt = '20240229'\n  AND balance > 0")
       expect(sql.split(';')).toHaveLength(2)
     }
     detail.columns[2].dataType = 'BIGINT'
@@ -48,7 +49,7 @@ describe('scoped SQL templates', () => {
       partition: { fieldId: 'p', format: 'YYYYMM' },
       condition: { fieldId: 'b', predicate: 'isNull' },
     })
-    expect(pg).toContain(`AND "stat_date" = DATE '2026-12-31'`)
+    expect(pg).toContain(`WHERE "stat_date" = DATE '2026-12-31'`)
     expect(pg).toContain('AND "dt" = 202612\n  AND "balance" IS NULL')
   })
 
@@ -123,7 +124,7 @@ describe('authorized draft delivery', () => {
     const sql = target.querySelector('pre')!.textContent
     expect(sql).toContain('missing_1')
     expect(sql!.split('FROM')[0]).not.toContain('stat_date')
-    expect(sql!.match(/AND `stat_date`/g)).toHaveLength(1)
+    expect(sql!.match(/WHERE stat_date/g)).toHaveLength(1)
     button('复制 SQL').click()
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(sql))
     button('下载 SQL').click()
@@ -150,9 +151,9 @@ describe('authorized draft delivery', () => {
     await change('附加筛选字段', 'b')
     await change('筛选条件', 'nonzero')
     const sql = target.querySelector('pre')!.textContent
-    expect(sql).toContain("AND `stat_date` = CAST('2026-10-31' AS DATE)")
-    expect(sql).toContain("AND `dt` = '20261031'")
-    expect(sql).toContain("AND `balance` <> 0")
+    expect(sql).toContain("WHERE stat_date = CAST('2026-10-31' AS DATE)")
+    expect(sql).toContain("AND dt = '20261031'")
+    expect(sql).toContain("AND balance <> 0")
     button('复制 SQL').click()
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(sql))
     expect(validate).toHaveBeenCalledOnce()
@@ -213,9 +214,9 @@ describe('authorized draft delivery', () => {
     button('仅保留匹配项').click()
     await nextTick()
     const sql=target.querySelector('pre')!.textContent!
-    expect(sql).toContain('`amount_0`,\n  `amount_599`')
-    expect(sql).not.toContain('`amount_1`')
-    expect(sql).toContain('AND `stat_date`')
+    expect(sql).toContain('amount_0,\n  amount_599')
+    expect(sql).not.toContain('amount_1')
+    expect(sql).toContain('WHERE stat_date')
     const extra=target.querySelector<HTMLInputElement>('[aria-label=查找附加筛选字段]')!
     extra.value='amount_599'
     extra.dispatchEvent(new Event('input'))
@@ -224,7 +225,7 @@ describe('authorized draft delivery', () => {
     asset.value.queryProfile!.state='withdrawn'
     await nextTick()
     expect(button('下载 SQL').disabled).toBe(true)
-    expect(target.querySelector('pre')!.textContent).not.toContain('AND `stat_date`')
+    expect(target.querySelector('pre')!.textContent).not.toContain('WHERE stat_date')
   })
 
   it('invalidates a pending permission check when fields change', async () => {
@@ -251,7 +252,7 @@ it('projects date parts across year-end only inside the approved effective inter
   const date=dateBindings(table,'20261231')
   expect(date.warning).toBe('')
   expect(scopedSqlDraft(table,['t'],'fields',date.options)).toContain(
-    "AND `key_0` = '2027'\n  AND `key_1` = '01'\n  AND `key_2` = 1")
+    "AND key_0 = '2027'\n  AND key_1 = '01'\n  AND key_2 = 1")
   expect(dateBindings(table,'20270101').warning).toContain('有效期')
   table.columns[1].dateFormat='manual'
   expect(dateBindings(table,'20261231').warning).toContain('非日期分区')
@@ -259,4 +260,27 @@ it('projects date parts across year-end only inside the approved effective inter
   expect(dateBindings(table,'20261231').warning).toContain('格式缺失')
   table.queryProfile!.state='missing'
   expect(dateBindings(table,'20261231').warning).toContain('尚未核准')
+})
+
+it('uses a single date, keeps required groups and computes weighted rates and unique customers',()=>{
+  const table:ScopedDatasetDetail={...row,columns:[
+    {...row.columns[0],fieldKind:'measure',fieldInfo:{aggregation:'sum',additive:'半可加',groupBy:'ccy'}},
+    {...row.columns[1],fieldKind:'technical',isBusinessDate:true,dateFormat:'DATE'},
+    {...row.columns[0],assetId:'r',ordinalNo:3,columnName:'loan_rate',fieldKind:'measure',fieldInfo:{aggregation:'weighted',weight:'b'}},
+    {...row.columns[1],assetId:'c',ordinalNo:4,columnName:'customer_id',dataType:'STRING',fieldInfo:{aggregation:'distinct'}},
+    {...row.columns[1],assetId:'ccy',ordinalNo:5,columnName:'currency',dataType:'STRING',fieldKind:'code'},
+  ]}
+  const options:ScopedDraftOptions={day:'2026-11-30',businessDate:{fieldId:'t',format:'DATE'}}
+  const sql=scopedSqlDraft(table,['b','r','c'],'aggregate',options)
+  expect(sql).toContain('SUM(balance) AS sum_balance')
+  expect(sql).toContain('SUM(CASE WHEN loan_rate IS NOT NULL AND balance > 0 THEN loan_rate * balance END)')
+  expect(sql).toContain('SUM(CASE WHEN loan_rate IS NOT NULL AND balance > 0 THEN balance END) > 0')
+  expect(sql).toContain('COUNT(DISTINCT customer_id)')
+  expect(sql).toContain('GROUP BY currency;')
+  expect(sql).not.toMatch(/1 = 0|\x60|SUM\(loan_rate\)/)
+  expect(()=>scopedSqlDraft(table,['b'],'aggregate')).toThrow('统计日')
+  expect(()=>scopedSqlDraft(table,['ccy'],'aggregate')).toThrow('聚合口径')
+  table.columns[2].fieldInfo!.weight='c'
+  expect(()=>scopedSqlDraft(table,['r'],'aggregate',options)).toThrow('权重')
+  expect(()=>scopedSqlDraft({...row,tableName:'select'},['b'],'fields')).toThrow('关键字')
 })
