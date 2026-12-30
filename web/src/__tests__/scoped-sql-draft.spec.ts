@@ -197,15 +197,30 @@ describe('authorized draft delivery', () => {
     button('下一页').click()
     await nextTick()
     const search=target.querySelector<HTMLInputElement>('input[type=search]')!
-    search.value='amount_599, amount_0'
+    search.value='amount_599, unknown_name, 余额'
     search.dispatchEvent(new Event('input'))
     await nextTick()
+    expect(target.textContent).toContain('未匹配 1 项')
+    expect(target.textContent).toContain('同名多列 1 项')
+    expect(button('仅保留匹配项').disabled).toBe(true)
+    search.select()
+    const paste=new Event('paste',{cancelable:true})
+    Object.defineProperty(paste,'clipboardData',{value:{getData:()=> 'amount_599\r\namount_0\r\n'}})
+    search.dispatchEvent(paste)
+    await nextTick()
+    expect(paste.defaultPrevented).toBe(true)
+    expect(button('仅保留匹配项').disabled).toBe(false)
     button('仅保留匹配项').click()
     await nextTick()
     const sql=target.querySelector('pre')!.textContent!
     expect(sql).toContain('`amount_0`,\n  `amount_599`')
     expect(sql).not.toContain('`amount_1`')
     expect(sql).toContain('AND `stat_date`')
+    const extra=target.querySelector<HTMLInputElement>('[aria-label=查找附加筛选字段]')!
+    extra.value='amount_599'
+    extra.dispatchEvent(new Event('input'))
+    await nextTick()
+    expect(target.querySelectorAll('[aria-label=附加筛选字段] option')).toHaveLength(2)
     asset.value.queryProfile!.state='withdrawn'
     await nextTick()
     expect(button('下载 SQL').disabled).toBe(true)

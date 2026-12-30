@@ -24,10 +24,13 @@
           <SqlFieldPicker :key="row.assetId" v-model="selection" :columns="columns" :disabled="busy"/>
           <p v-if="excluded.length" class="warn">列名暂不支持，已排除 {{excluded.length}} 列 · {{excluded.map(c=>c.columnName).join('、')}}</p>
           <div class="controls">
+            <label v-if="filterable.length>40">查找附加筛选字段
+              <input v-model.trim="filterTerm" :disabled="busy" type="search" aria-label="查找附加筛选字段" placeholder="按中英文名查找，显示前 40 项"/>
+            </label>
             <label>附加筛选字段
               <select v-model="extra" aria-label="附加筛选字段" :disabled="busy" @change="predicate='notNull'">
                 <option value="">不限定</option>
-                <option v-for="col in filterable" :key="col.assetId" :value="col.assetId">{{col.cnName}} · {{col.columnName}}</option>
+                <option v-for="col in filterChoices" :key="col.assetId" :value="col.assetId">{{col.cnName}} · {{col.columnName}}</option>
               </select>
             </label>
             <label>筛选条件
@@ -77,6 +80,13 @@ const bindings=computed(()=>props.row.columns.filter(c=>c.isBusinessDate||c.part
 const excluded=computed(()=>props.row.columns.filter(legacyName))
 const columns=computed(()=>props.row.columns.filter(c=>!legacyName(c)))
 const filterable=computed(()=>columns.value.filter(c=>!c.isBusinessDate&&!c.partitionOrder))
+const filterTerm=ref('')
+const filterChoices=computed(()=>{
+  const q=filterTerm.value.toLowerCase()
+  const items=filterable.value.filter(c=>[c.columnName,c.cnName].some(s=>s?.toLowerCase().includes(q))).slice(0,40)
+  const chosen=filterable.value.find(c=>c.assetId===extra.value)
+  return chosen && !items.includes(chosen)?[chosen,...items]:items
+})
 const normalized=computed(()=>normalizeDay(day.value))
 const binding=computed(()=>dateBindings(props.row,day.value))
 const selection = ref<string[]>([])
@@ -96,6 +106,7 @@ watch([() => props.row.assetId, () => props.row.tableName, () => props.row.statu
   kind.value = 'fields'
   day.value = !props.readOnly && bindings.value.length ? props.period || '' : ''
   extra.value = ''
+  filterTerm.value = ''
   predicate.value = 'notNull'
 }, { immediate: true, deep: true, flush: 'sync' })
 watch([kind, selection, day, extra, predicate], invalidate, { flush: 'sync', deep: true })

@@ -42,6 +42,8 @@ def main():
             ["alembic", "upgrade", "head"],
             ["pytest", "-q", "--tb=short", "backend/tests/test_scoped_field_lookup.py",
              "backend/tests/test_scoped_metrics.py", "backend/tests/test_scoped_references.py",
+             "backend/tests/test_reference_registry.py", "backend/tests/test_metric_cases.py",
+             "backend/tests/test_inventory_history.py",
              "backend/tests/test_report_governance.py", "backend/tests/test_native_dictionary_changes.py",
              "backend/tests/test_scoped_reports.py", "backend/tests/test_report_ranking.py", "backend/tests/test_scoped_guidance.py",
              "backend/tests/test_scoped_work.py", "backend/tests/test_agent_admission.py",
