@@ -23,6 +23,7 @@ def run_configured() -> None:
     # and 0003 unconditionally creates rel_column_lineage. Loading that model
     # during those upgrades would make bootstrapping an empty database fail.
     if context.get_context().opts.get("revision_context") is not None:
+        from backend.app.db import inventory_models, registry_models, metric_case_models  # noqa: F401
         from backend.app.db import agent_policy_models, correction_models, guidance_models, lineage_models, metadata_contract_models, work_models  # noqa: F401
 
         # 0005 manages this partial unique index directly. Represent it in

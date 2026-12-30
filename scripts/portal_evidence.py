@@ -182,7 +182,7 @@ def capacity(data, *, servers, mixed):
     return {"observations": len(identifiers), "mixed": mixed}
 
 
-# Include the 0033 corrections, metadata contracts, Agent policy, registry, frozen bindings, dependency graph and usage in recovery.
+# Include the 0036 inventory, formal reference and case versions, corrections, metadata contracts, Agent policy, registry, frozen bindings, dependency graph and usage in recovery.
 SCHEMA_TABLES = frozenset("""
     alembic_version ast_catalog ast_change_log ast_column ast_common_sql ast_common_sql_dataset ast_dataset
     ast_dataset_tag ast_tag biz_business_rule biz_business_rule_asset biz_metric biz_report_decision
@@ -195,6 +195,7 @@ SCHEMA_TABLES = frozenset("""
     sys_login_throttle sys_membership sys_naming_run sys_organization_audit sys_role_binding sys_scoped_guidance
     sys_scoped_role sys_scoped_role_permission sys_scoped_work sys_scoped_work_artifact sys_scoped_work_event
     sys_search_history sys_tenant sys_user sys_view_log
+    biz_reference_version biz_metric_case biz_inventory_point
     sys_agent_tool_grant sys_agent_classification sys_agent_restricted_approval sys_agent_profile_version sys_metadata_contract biz_metadata_correction
 """.split())
 

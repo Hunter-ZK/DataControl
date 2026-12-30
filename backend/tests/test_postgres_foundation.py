@@ -29,7 +29,7 @@ def pg():
     engine = create_engine(URL)
     with engine.connect() as conn:
         assert conn.scalar(text("select current_schema()")).startswith("dc_case_")
-        assert conn.scalar(text("select version_num from alembic_version")) == "20261229_0033"
+        assert conn.scalar(text("select version_num from alembic_version")) == "20261230_0036"
     try:
         yield engine
     finally:

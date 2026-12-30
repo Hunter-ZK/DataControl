@@ -116,7 +116,7 @@ def test_upgrade_from_pre_alembic_p0_schema(tmp_path: Path) -> None:
         assert metric_row == ("各项贷款余额", "ADDITIVE", "BASE", "MAX")
 
         revision = connection.execute("SELECT version_num FROM alembic_version").fetchone()[0]
-        assert revision == "20261229_0033"
+        assert revision == "20261230_0036"
         assert {"visited_on", "metric_id", "user_id"} <= _columns(connection, "evt_metric_visit")
         if _columns(connection, "ast_column"):
             assert "is_primary_key" in _columns(connection, "ast_column")
@@ -193,7 +193,7 @@ def test_upgrade_from_existing_0008_creates_business_rule_lifecycle_table(tmp_pa
         } <= columns
         assert connection.execute(
             "SELECT version_num FROM alembic_version"
-        ).fetchone()[0] == "20261229_0033"
+        ).fetchone()[0] == "20261230_0036"
         assert {"rule_id", "asset_type", "asset_id"} <= _columns(connection, "biz_business_rule_asset")
     finally:
         connection.close()
@@ -218,7 +218,7 @@ def test_correction_upgrade_checks_bootstrapped_schema_before_stamping(tmp_path:
         with db:
             db.execute("UPDATE alembic_version SET version_num='20261227_0032'")
         subprocess.run(command, cwd=ROOT, env=env, capture_output=True, check=True)
-        assert db.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "20261229_0033"
+        assert db.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "20261230_0036"
         with db:
             db.execute("UPDATE alembic_version SET version_num='20261227_0032'")
             db.execute("DROP INDEX ix_correction_inbox")
