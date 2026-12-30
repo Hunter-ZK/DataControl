@@ -1,15 +1,19 @@
 """Authorized reverse lookups. Never join a tenant to the legacy, global dictionaries."""
 from datetime import date, datetime
+import json
 import os
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import and_, case, func, literal, or_, select, true, union_all
+from sqlalchemy import and_, case, func, literal, or_, select, true, tuple_, union_all
 from sqlalchemy.orm import Session
 
 from backend.app.api.assets import get_db
 from backend.app.api.auth import get_current_user
-from backend.app.api.scoped_assets import query as authorized_assets
+from backend.app.api.scoped_assets import query as authorized_assets, scope
+from backend.app.api.scoped_registry import directory as official_directory
+from backend.app.core import auth_sessions, reference_registry as library
+from backend.app.db.registry_models import ReferenceVersion
 from backend.app.core import access_policy, report_governance, report_service
 from backend.app.db.models import Catalog, Column, Dataset, User
 from backend.app.db.organization_models import AssetScope, Department
@@ -72,8 +76,7 @@ def _bindings(db, actor):
 
 
 def _fixture_codes(db):
-    # There is no independent, scoped dictionary in this schema. Never look up
-    # a legacy global dictionary by number, even for an exact code search.
+    # Synthetic fallback only. Never query a legacy global dictionary by number.
     if (access_policy.ENV in {"test", "development"} and os.getenv("DATACONTROL_DESKTOP_FIXTURE") == "1"
             and db.get_bind().dialect.name == "sqlite"):
         from backend.app.demo_detail import CODES
@@ -132,10 +135,39 @@ def _dictionary(kind, db, actor, q, offset, limit, department_id, sort, reused, 
                 exact.append(value_key)
             elif any(needle in text for text in forms):
                 partial.append(value_key)
-    def fixture_match(keys):
-        return and_(code.in_(keys), func.min(_demo_binding()) == 1)
+    approved = {}
+    official = {1: [], 2: []}
+    group_key = tuple_(AssetScope.department_id, code)
+    overridden = []
+    if kind == "codes":
+        today = library.now_day()
+        tenant = scope(db, actor).tenant_id
+        projection = library.effective(actor, tenant, "codes", today, auth_sessions.now(), department_id,
+                                       include_inactive=True)
+        # Match the full department+code identity. Keep the SQL expression size bounded for broad queries.
+        if term:
+            candidates = projection.where(or_(ReferenceVersion.search_text.icontains(term, autoescape=True),
+                                               ReferenceVersion.code.in_(fixture))).execution_options(yield_per=100)
+            for v, _ in db.execute(candidates):
+                pair = (v.department_id, v.code)
+                if v.code in fixture:
+                    overridden.append(pair)
+                active = not v.retirement and (not v.valid_to or v.valid_to > today)
+                entries = json.loads(v.spec)["values"] if active else []
+                forms = [label.casefold() for item in entries for label in (item["value"], item["name"])]
+                if any(needle in label for label in forms):
+                    official[1 if needle in forms else 2].append(pair)
 
-    priority = [(fixture_match(keys), order) for order, keys in enumerate((exact, partial), 1) if keys]
+    def fixture_match(keys):
+        fixture_only = group_key.not_in(overridden) if overridden else true()
+        return and_(code.in_(keys), func.min(_demo_binding()) == 1, fixture_only)
+
+    priority = []
+    for order, keys in enumerate((exact, partial), 1):
+        if keys:
+            priority.append((fixture_match(keys), order))
+        if official[order]:
+            priority.append((group_key.in_(official[order]), order))
     rank = case((func.lower(code) == func.lower(term), 0), *priority, else_=3)
     stmt = (base.join(Department, and_(
         Department.id == AssetScope.department_id, Department.tenant_id == AssetScope.tenant_id))
@@ -160,11 +192,22 @@ def _dictionary(kind, db, actor, q, offset, limit, department_id, sort, reused, 
         hit = func.max(case((_match(term, fields), 1), else_=0)) == 1
         if exact or partial:
             hit = or_(hit, fixture_match(exact + partial))
+        if official[1] or official[2]:
+            hit = or_(hit, group_key.in_(official[1] + official[2]))
         stmt = stmt.having(hit)
     page = _directory(db, stmt, offset, limit, sort, "tables", reused, differences)
+    if kind == "codes" and page["data"]:
+        keys = {(row["departmentId"], row["key"]) for row in page["data"]}
+        page_keys = tuple_(ReferenceVersion.department_id, ReferenceVersion.code).in_(keys)
+        for v, _ in db.execute(projection.where(page_keys)):
+            active = not v.retirement and (not v.valid_to or v.valid_to > today)
+            approved[v.department_id, v.code] = json.loads(v.spec)["values"] if active else []
     for row in page["data"]:
         values = fixture.get(row["key"], ()) if row.pop("demo") else ()
         if kind == "codes":
+            current = approved.get((row["departmentId"], row["key"]))
+            if current is not None:
+                values = [(pair["value"], pair["name"]) for pair in current]
             row["valueCount"] = len(values) or None
             row["valueMatches"] = sum(1 for v, n in values if term and
                                       (term.casefold() in v.casefold() or term.casefold() in n.casefold()))
@@ -176,21 +219,31 @@ def _dictionary(kind, db, actor, q, offset, limit, department_id, sort, reused, 
     return page
 
 
+def _with_registry(page, period, kind, actor, db, q, department_id, as_of=None):
+    if period:
+        official = official_directory(kind, period, actor, db, q=q, departmentId=department_id, asOf=as_of, limit=3)
+        page["official"] = {"data": official["data"], "total": official["total"]}
+    return page
+
+
 @router.get("/standards")
 def standards(actor: Actor, db: DB, q: Keyword = "", offset: Offset = 0, limit: Limit = 30,
               departmentId: DepartmentKey | None = None, sort: Sort = "default",
               reusedOnly: bool = False, differencesOnly: bool = False,
-              domain: Domain | None = None, feature: Feature | None = None, facets: bool = False):
-    return _dictionary("standards", db, actor, q, offset, limit, departmentId, sort, reusedOnly, differencesOnly,
+              domain: Domain | None = None, feature: Feature | None = None, facets: bool = False,
+              registryPeriod: date | None = None):
+    result = _dictionary("standards", db, actor, q, offset, limit, departmentId, sort, reusedOnly, differencesOnly,
                        domain=domain, feature=feature, facets=facets)
+    return _with_registry(result, registryPeriod, "standards", actor, db, q, departmentId)
 
 
 @router.get("/codes")
 def codes(actor: Actor, db: DB, q: Keyword = "", offset: Offset = 0, limit: Limit = 30,
           departmentId: DepartmentKey | None = None, sort: Sort = "default", reusedOnly: bool = False,
-          domain: Domain | None = None, facets: bool = False):
-    return _dictionary("codes", db, actor, q, offset, limit, departmentId, sort, reusedOnly,
+          domain: Domain | None = None, facets: bool = False, registryPeriod: date | None = None):
+    result = _dictionary("codes", db, actor, q, offset, limit, departmentId, sort, reusedOnly,
                        domain=domain, facets=facets)
+    return _with_registry(result, registryPeriod, "codes", actor, db, q, departmentId)
 
 
 def _profile(db, base, attributes):
@@ -240,8 +293,12 @@ def bindings(kind: Kind, key: Annotated[str, Query(min_length=1, max_length=64)]
     if demo is None:
         raise HTTPException(404, "没有可见的字段绑定")
     page["values"] = []
-    if kind == "codes" and demo and (profile or page["data"]):
-        page["values"] = [{"value": value, "name": name} for value, name in _fixture_codes(db).get(key, ())]
+    if kind == "codes" and (profile or page["data"]):
+        official = library.values_now(db, actor, scope(db, actor).tenant_id, departmentId, [key])
+        if key in official:
+            page["values"], page["officialValues"] = official[key], True
+        elif demo:
+            page["values"] = [{"value": value, "name": name} for value, name in _fixture_codes(db).get(key, ())]
     if profile:
         page["profile"] = _profile(db, base, attrs)
     return page
@@ -259,7 +316,7 @@ def _policies(db, actor, period, as_of, department_id=None):
 @router.get("/definitions")
 def definitions(period: date, actor: Actor, db: DB, asOf: datetime | None = None, q: Keyword = "",
                 offset: Offset = 0, limit: Limit = 30, sort: Sort = "default", reusedOnly: bool = False,
-                departmentId: DepartmentKey | None = None):
+                departmentId: DepartmentKey | None = None, registryPeriod: date | None = None):
     term = q.strip()
     source = Version.source_title
     rank = case((func.lower(source) == func.lower(term), 0), else_=1)
@@ -278,7 +335,8 @@ def definitions(period: date, actor: Actor, db: DB, asOf: datetime | None = None
         matched = _match(term, (source, Version.source_clause, Version.topic, Item.report_code, Version.report_name,
                                 Item.item_code, Version.position, Version.name))
         stmt = stmt.having(func.max(case((matched, 1), else_=0)) == 1)
-    return _directory(db, stmt, offset, limit, sort, "reports", reusedOnly)
+    result = _directory(db, stmt, offset, limit, sort, "reports", reusedOnly)
+    return _with_registry(result, period if registryPeriod else None, "definitions", actor, db, q, departmentId, asOf)
 
 
 @router.get("/clauses")

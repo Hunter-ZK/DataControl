@@ -85,6 +85,7 @@ export interface Directory extends ReferencePage<ReferenceSummary> {
 }
 export interface BindingPage extends ReferencePage<FieldBinding> {
   values: CodeValue[]
+  officialValues?:boolean
   profile?: ReferenceProfile
 }
 interface TimeFrame {period: string; asOf?: string}

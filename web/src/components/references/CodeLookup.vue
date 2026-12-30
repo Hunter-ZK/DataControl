@@ -2,7 +2,7 @@
 import {computed,ref} from 'vue'
 import type {CodeValue} from '@/api/assetReferences'
 
-const props=defineProps<{items:CodeValue[]; query:string}>()
+const props=defineProps<{items:CodeValue[]; query:string; official?:boolean}>()
 const emit=defineEmits<{update:[term:string]}>()
 const matches=computed(()=>{
   const term=props.query.trim().toLowerCase()
@@ -18,7 +18,7 @@ const checks=computed(()=>tokens.value.slice(0,50).map(input=>({
   <section class="values">
     <header><h3>码值与含义</h3>
       <template v-if="items.length">
-        <span>合成字典 · {{matches.length}} / {{items.length}} 项</span>
+        <span>{{official?'正式版本':'合成字典'}} · {{matches.length}} / {{items.length}} 项</span>
         <input :value="query" @input="emit('update',($event.target as HTMLInputElement).value)" type="search"
           aria-label="筛选码值" maxlength="128" placeholder="按代码或含义筛选">
       </template>
@@ -56,7 +56,7 @@ header,.value-list>div,li{display:flex;align-items:center;gap:10px;flex-wrap:wra
 header{margin-bottom:12px}
 header span{margin-right:auto}
 input,textarea{outline-offset:2px;border:1px solid var(--dc-border-strong);border-radius:7px;max-width:100%;padding:8px 10px;background:white;font-family:inherit}
-.value-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px}
+.value-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px;max-height:330px;overflow:auto}
 .value-list>div{border:1px solid #e0eaf9;padding:11px 13px;font-size:14px;background:#f7faff;border-radius:7px;color:var(--dc-text)}
 .value-list code{font-size:15px;color:var(--dc-primary-strong);font-weight:700}
 button,summary{cursor:pointer;color:var(--dc-primary-strong);font:inherit;border:0;background:transparent}

@@ -6,7 +6,14 @@
         <h1 class="dc-title">{{ labels.title }}</h1>
         <p class="dc-subtitle">{{ labels.hint }}</p>
       </div>
+      <div class="versions" role="group" aria-label="查阅范围">
+        <button type="button" :aria-pressed="!initial.registry" @click="switchScope(false)">{{policies?'报送引用':'字段引用'}}</button>
+        <button type="button" :aria-pressed="!!initial.registry" @click="switchScope(true)">正式版本库</button>
+      </div>
     </header>
+    <RegistryBrowser v-if="initial.registry" :kind="mode" :initial="initial"
+      @navigate="(page,target)=>emit('navigate',page,target)" @remember="value=>emit('remember',value)"/>
+    <template v-else>
     <form class="dc-card filter" role="search" :aria-label="labels.title" @submit.prevent="search">
       <label v-if="policies" class="date">统计日期<input type="date" v-model="period" required></label>
       <label class="keyword">{{ labels.query }}
@@ -94,6 +101,7 @@
         <div class="caption">
           <span class="dc-chip"><component :is="labels.icon" :size="15"/>{{ labels.kind }}</span>
           <span>{{ selected.department }}</span>
+          <button class="link" @click="lookupOfficial">{{policies?'查正式制度与条款':mode==='codes'?'查正式码值与版本差异':'查正式标准与落标情况'}} <ArrowUpRight :size="14"/></button>
           <CorrectionForm v-if="!policies && !applied.asOf" :name="selected.key"
             :target="{kind:mode==='standards'?'standard':'code',targetId:selected.key,departmentId:selected.departmentId}"/>
           <span v-if="policies">统计日 {{ applied.period }}</span>
@@ -110,7 +118,7 @@
         <PolicyMap v-if="mode==='definitions'" :page="clauses" :layout="layout" @change="changeLayout"
           @open="openReport" @topic="openTopic"/>
         <template v-else>
-          <CodeLookup v-if="mode==='codes' && fields" :key="selected.departmentId+'|'+selected.key" :items="fields.values" :query="valueTerm" @update="valueTerm=$event"/>
+          <CodeLookup v-if="mode==='codes' && fields" :key="selected.departmentId+'|'+selected.key" :items="fields.values" :query="valueTerm" :official="fields.officialValues" @update="valueTerm=$event"/>
           <div v-if="mode==='standards' && differences(selected).length" class="warning">
             <TriangleAlert :size="16"/>同一编号下的{{ differences(selected).join('、') }}存在差异，请核对适用范围。
           </div>
@@ -150,11 +158,14 @@
         </footer>
       </section>
     </div>
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
 import CorrectionForm from '@/components/CorrectionForm.vue'
+import RegistryBrowser from './references/RegistryBrowser.vue'
+import type {RegistryRequest} from '@/api/referenceRegistry'
 import CodeLookup from './references/CodeLookup.vue'
 import TemporaryCodebook from './references/TemporaryCodebook.vue'
 import FieldProfile from './references/FieldProfile.vue'
@@ -164,10 +175,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ArrowUpRight, BookOpenCheck, ChevronRight, Database, ListTree, Search, ShieldCheck, TriangleAlert } from 'lucide-vue-next'
 import { assetReferences, type BindingPage, type DictionaryMode, type FieldBinding, type PolicyItem, type PolicyView, type Feature, type Focus, type Directory,
   type ReferenceMode, type ReferencePage, type ReferenceSort, type ReferenceSummary } from '@/api/assetReferences'
-import type { Section, NavigationRequest } from '@/api/portalNavigation'
+import type { Section } from '@/api/portalNavigation'
 import { isUnavailable, reportError, today } from '@/api/scopedReports'
 
-type Request = NavigationRequest & {
+type Request = RegistryRequest & {
   referenceFeature?: Feature
   referenceDomain?: string
   referenceFocus?: Focus
@@ -219,6 +230,16 @@ const offset=ref(0), detailOffset=ref(0)
 const detail=ref<HTMLElement>()
 const valueTerm=ref(''), bindingDraft=ref(''), bindingTerm=ref('')
 let indexRequest:AbortController|undefined, detailRequest:AbortController|undefined
+function switchScope(official:boolean){
+  if(official===!!props.initial.registry)return
+  if(!props.initial.registry)emit('remember',state())
+  const from=props.initial.registry?props.initial:applied.value
+  emit('navigate',props.mode,{registry:official,q:from.q,period:from.period,asOf:from.asOf})
+}
+function lookupOfficial(){
+  if(selected.value)go(props.mode,{registry:true,q:selected.value.key.slice(0,128),period:applied.value.period,
+    withinDept:selected.value.departmentId,asOf:applied.value.asOf})
+}
 function same(row:ReferenceSummary){return selected.value?.key===row.key && selected.value?.departmentId===row.departmentId}
 function clearSelection(){
   selected.value=undefined
@@ -360,7 +381,7 @@ function openReport(item:PolicyItem){
   go('reports',{itemId:item.itemId,period,asOf,originItemId:item.itemId,
     originVersionId:item.versionId,originDatasetId:item.datasetId})
 }
-onMounted(()=>void load(props.initial.resumeOffset||0,props.initial))
+onMounted(()=>{if(!props.initial.registry)void load(props.initial.resumeOffset||0,props.initial)})
 usePageRecheck(()=>{if(!busy.value && selected.value)return load(offset.value,state())})
 onBeforeUnmount(()=>{indexRequest?.abort();detailRequest?.abort()})
 </script>
@@ -439,4 +460,7 @@ button:focus-visible{outline-offset:-2px}
 }
 @media(max-width:980px){.workspace{grid-template-columns:minmax(0,1fr)}.entries{max-height:240px}}
 @media(max-width:600px){.filter,.detail{padding:14px}.filter>label{width:100%;flex-basis:100%}.lookup input{width:100%}.detail h2{font-size:18px}}
+.versions{display:flex;gap:3px;padding:4px;border:1px solid var(--dc-border);background:white;border-radius:10px;flex-shrink:0}
+.versions button{font-size:14px;font-weight:600;padding:8px 14px;color:var(--dc-text-2);border-radius:7px}
+.versions button[aria-pressed=true]{background:var(--dc-primary-soft);color:var(--dc-primary-strong)}
 </style>

@@ -6,6 +6,7 @@ import { http, type ScopedDataset } from '@/api/client'
 import { today, type Report } from '@/api/scopedReports'
 import { behaviors, type Metric } from '@/api/metricLibrary'
 import type { ReferenceSummary, ReferenceMode } from '@/api/assetReferences'
+import type { RegistryRequest, RecordSummary } from '@/api/referenceRegistry'
 import type { NavigationRequest, Section } from '@/api/portalNavigation'
 import { usePageRecheck } from '@/composables/usePageRecheck'
 
@@ -21,7 +22,7 @@ const groups = {
 }
 type Kind=keyof typeof groups
 type Entry={id:string;name:string;description:string;target:NavigationRequest;fields?:ScopedDataset['matchedFields']}
-type Result={total:number;rows:Entry[];failed?:boolean}
+type Result={total:number;rows:Entry[];failed?:boolean;official?:{data:RecordSummary[];total:number}}
 const available=computed(()=>(Object.keys(groups) as Kind[]).filter(k=>k!=='metrics'||props.metricsEnabled))
 const draft=ref((props.initial.q||'').trim().slice(0,128))
 const day=ref(props.initial.period || today())
@@ -29,7 +30,7 @@ const input=ref<HTMLInputElement>()
 const query=ref(''), period=ref(day.value)
 const results=ref<Partial<Record<Kind,Result>>>({})
 const pending=computed(()=>!!query.value && available.value.some(k=>!results.value[k]))
-const matches=computed(()=>available.value.filter(k=>results.value[k]?.rows.length))
+const matches=computed(()=>available.value.filter(k=>results.value[k]?.rows.length || results.value[k]?.official?.total))
 const prompt=ref('')
 let current:AbortController|undefined
 
@@ -45,10 +46,10 @@ function reference(kind:ReferenceMode, row:ReferenceSummary & {valueMatches?:num
 async function fetchGroup(kind:Kind, signal:AbortSignal) {
   // Only scoped endpoints. Each type has its own authorization, relevance and count.
   const dated=kind==='metrics'||kind==='reports'||kind==='definitions'
-  const params={q:query.value,limit:4,...(dated?{period:period.value}:{})}
+  const params={q:query.value,limit:4,...(groups[kind].endpoint.startsWith('references/')?{registryPeriod:period.value}:{}),...(dated?{period:period.value}:{})}
   const load=async <T,>(map:(r:T)=>Entry)=>{
-    const {data}=await http.get<{total:number;data:T[]}>('/scoped/'+groups[kind].endpoint,{params,signal})
-    if(!signal.aborted)results.value[kind]={total:data.total,rows:data.data.map(map)}
+    const {data}=await http.get<{total:number;data:T[];official?:Result['official']}>('/scoped/'+groups[kind].endpoint,{params,signal})
+    if(!signal.aborted)results.value[kind]={total:data.total,rows:data.data.map(map),official:data.official}
   }
   try {
     switch(kind) {
@@ -84,7 +85,12 @@ function apply(){
   emit('remember',{q:query.value,period:period.value})
   refresh()
 }
+function formal(kind:Kind,row?:RecordSummary){
+  const request:RegistryRequest={registry:true,q:query.value,period:period.value,registryId:row?.id}
+  emit('navigate',kind,request)
+}
 function open(kind:Kind, target?:NavigationRequest) {
+  if(!target && results.value[kind]?.official?.total && !results.value[kind]?.total)return formal(kind)
   const listing=kind==='assets'&&!!query.value&&!target
   const request=target || {q:query.value,tableResults:listing,reportView:kind==='reports'?'items':undefined}
   emit('navigate',listing?'search':kind,{...request,period:period.value})
@@ -98,7 +104,7 @@ onBeforeUnmount(()=>current?.abort())
   <div class="dc-page dc-container discovery">
     <header class="dc-page-head"><div>
       <h1 class="dc-title">全局检索</h1>
-      <p class="dc-subtitle">按统计日查当期口径与制度。表、字段和规范按当前授权展示。</p>
+      <p class="dc-subtitle">按统计日查当期口径与制度。正式版本按统计日匹配，表与字段引用按当前授权展示。</p>
     </div></header>
     <form role="search" @submit.prevent="apply">
       <label><Search :size="19"/><input type="search" ref="input" v-model="draft" maxlength="128"
@@ -120,14 +126,19 @@ onBeforeUnmount(()=>current?.abort())
         <span v-if="day!==period || draft.trim()!==query">筛选已修改，重新检索后生效。</span>
       </div>
       <div class="facets" aria-label="各类型检索情况">
-        <button v-for="k in available" :key="k" :disabled="!results[k] || (!results[k]?.failed && !results[k]?.total)"
+        <button v-for="k in available" :key="k" :disabled="!results[k] || (!results[k]?.failed && !results[k]?.total && !results[k]?.official?.total)"
           @click="results[k]?.failed ? refresh() : open(k)">{{groups[k].label}}
-          <b>{{results[k]?.failed?'暂不可用 · 重试':results[k]?.total??'…'}}</b></button>
+          <b>{{results[k]?.failed?'暂不可用 · 重试':results[k]?.total??'…'}}<template v-if="results[k]?.official?.total"> 引用 / {{results[k]?.official?.total}} 正式</template></b></button>
       </div>
       <div class="columns">
         <section v-for="k in matches" :key="k" class="dc-card block" :aria-label="groups[k].label">
           <button class="group" @click="open(k)"><AssetIcon :type="groups[k].icon" :size="17"/>
-            <h2>{{groups[k].label}}</h2><span>查看全部 {{results[k]?.total}}</span><ArrowRight :size="15"/></button>
+            <h2>{{groups[k].label}}</h2><span v-if="results[k]?.official?.total">{{results[k]?.total?'查看引用 '+results[k]?.total:'查看正式版本'}}</span>
+            <span v-else>查看全部 {{results[k]?.total}}</span><ArrowRight :size="15"/></button>
+          <div v-if="results[k]?.official?.total" class="formal">
+            <button @click="formal(k)">正式版本 · 共 {{results[k]?.official?.total}} 项 <ArrowRight :size="14"/></button>
+            <button v-for="v in results[k]?.official?.data" :key="v.id" @click="formal(k,v)">{{v.name}} · {{v.code}} v{{v.version}} · {{v.department}}</button>
+          </div>
           <article v-for="r in results[k]?.rows" :key="r.id">
             <button class="entry" @click="open(k,r.target)">
               <span><b>{{r.name}}</b>{{r.description}}</span><ChevronRight :size="16"/></button>
@@ -175,4 +186,7 @@ button:not(:disabled):hover b,.group:hover h2,.browse button:hover b{color:var(-
 .fields button:hover,.facets button:not(:disabled):hover,.browse button:hover{border-color:var(--dc-primary)}
 svg{flex-shrink:0}
 @media(max-width:900px){.columns,.browse{grid-template-columns:1fr}form label:first-child{flex-basis:100%}}
+.formal{display:grid;gap:7px;background:#f4f8ff;border-radius:8px;padding:12px 14px;margin-bottom:8px}
+.formal button{font-size:13px;color:var(--dc-primary-strong);overflow-wrap:anywhere}
+.formal button:first-child{font-weight:600}
 </style>

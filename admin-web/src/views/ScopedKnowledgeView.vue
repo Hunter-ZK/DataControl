@@ -2,9 +2,11 @@
   <div class="management-layout">
     <nav class="manage-rail" aria-label="业务知识治理">
       <div class="group">业务知识治理</div>
-      <button :aria-pressed="!reportMode && !metricMode" :disabled="busy" title="业务规则" aria-label="业务规则" @click="setMode(false)"><BookOpen :size="19"/><span>业务规则</span></button>
+      <button :aria-pressed="!reportMode && !metricMode && !extraMode" :disabled="busy" title="业务规则" aria-label="业务规则" @click="setMode(false)"><BookOpen :size="19"/><span>业务规则</span></button>
       <button :aria-pressed="reportMode" :disabled="busy" title="报送口径" aria-label="报送口径" @click="setMode(true)"><Table2 :size="19"/><span>报送口径</span></button>
       <button v-if="metricsEnabled" :aria-pressed="metricMode" :disabled="busy" title="指标治理" aria-label="指标治理" @click="setMode(false,true)"><ChartNoAxesCombined :size="19"/><span>指标治理</span></button>
+      <button :aria-pressed="extraMode==='registry'" :disabled="busy" title="标准与制度治理" aria-label="标准与制度治理" @click="setMode(false,false,'registry')"><BookOpen :size="19"/><span>标准与制度治理</span></button>
+      <button v-if="can('review') && metricsEnabled" :aria-pressed="extraMode==='cases'" :disabled="busy" title="复用案例审核" aria-label="复用案例审核" @click="setMode(false,false,'cases')"><ShieldCheck :size="19"/><span>复用案例审核</span></button>
       <p>编制、审核和发布需由不同账户完成。</p>
     </nav>
   <main class="knowledge manage-main">
@@ -20,11 +22,11 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false"/>
     <section class="dc-card panel">
       <p v-if="!department && !busy && !error" class="dc-muted">当前没有可管理的部门，请核对岗位授权。</p>
-      <div v-if="!reportMode && !metricMode" class="head">
+      <div v-if="!reportMode && !metricMode && !extraMode" class="head">
         <h2>业务规则</h2>
         <el-button v-if="can('author')" type="primary" @click="newDraft()">新增规则</el-button>
       </div>
-      <template v-if="!reportMode && !metricMode">
+      <template v-if="!reportMode && !metricMode && !extraMode">
       <el-table :data="rules" v-loading="busy" empty-text="暂无规则">
         <el-table-column prop="code" label="编号" min-width="135"/><el-table-column prop="name" label="规则名称" min-width="160"/><el-table-column prop="datasetId" label="资产标识" min-width="150"/>
         <el-table-column prop="version" label="版本" width="75"/><el-table-column label="状态" min-width="100"><template #default="{row}"><el-tag :type="row.status==='PUBLISHED'?'success':row.status==='PENDING_REVIEW'?'warning':'info'">{{statuses[row.status]||row.status}}</el-tag></template></el-table-column>
@@ -32,10 +34,12 @@
       </el-table>
       <el-button :disabled="offset===0||busy" @click="page(-50)">上一页</el-button><el-button :disabled="rules.length<50||busy" @click="page(50)">下一页</el-button>
       </template>
+      <ReferenceGovernance v-else-if="extraMode==='registry' && department && !busy" :key="department" :department="department" :actions="actions" :user-id="userId" @unavailable="clearAccess"/>
+      <MetricCaseReview v-else-if="extraMode==='cases' && can('review') && metricsEnabled && department && !busy" :key="department" :department="department" :actions="actions" :user-id="userId" @unavailable="clearAccess"/>
       <MetricGovernance v-else-if="metricMode && department && !busy" :key="department" :department="department" :actions="actions" :user-id="userId" @unavailable="clearAccess"/>
       <ReportsPanel v-else-if="reportMode && department && !busy" :key="department" :department="department" :actions="actions" :user-id="userId" @unavailable="clearAccess" />
     </section>
-    <section v-if="!reportMode && !metricMode && selected" class="dc-card panel">
+    <section v-if="!reportMode && !metricMode && !extraMode && selected" class="dc-card panel">
       <div class="head"><h2>{{selected.name}} · v{{selected.version}}</h2><el-tag>{{statuses[selected.status]||selected.status}}</el-tag></div>
       <p>编制人 {{selected.authorId}} · 审核人 {{selected.reviewerId??'—'}} · 发布人 {{selected.publisherId??'—'}}</p>
       <pre>{{selected.content}}</pre><p v-if="selected.reviewNote">审核意见：{{selected.reviewNote}}</p>
@@ -64,6 +68,9 @@
 import {computed,defineAsyncComponent,onMounted,ref,watchEffect} from 'vue'
 import {BookOpen, Table2, ChartNoAxesCombined, RefreshCw, ShieldCheck} from 'lucide-vue-next'
 const ReportsPanel=defineAsyncComponent(()=>import('../components/ReportsPanel.vue'))
+const ReferenceGovernance=defineAsyncComponent(()=>import('../components/ReferenceGovernance.vue'))
+const MetricCaseReview=defineAsyncComponent(()=>import('../components/MetricCaseReview.vue'))
+const extraMode=ref<''|'registry'|'cases'>('')
 const MetricGovernance=defineAsyncComponent(()=>import('../components/MetricGovernance.vue'))
 const reportMode=ref(false),metricMode=ref(false),metricsEnabled=ref(false)
 import {ElMessageBox} from 'element-plus'
@@ -76,10 +83,10 @@ const actions=computed(()=>departments.value.find(d=>d.id===department.value)?.a
 const can=(action:string)=>actions.value.includes(action)
 const duties=computed(()=>[can('author')?'编制员':'',can('review')?'审核员':'',can('publish')?'发布员':''].filter(Boolean))
 const emit=defineEmits<{section:[label:string]}>()
-watchEffect(()=>emit('section',metricMode.value?'指标治理':reportMode.value?'报送口径':'业务规则'))
+watchEffect(()=>emit('section',extraMode.value==='registry'?'标准与制度治理':extraMode.value==='cases'?'复用案例审核':metricMode.value?'指标治理':reportMode.value?'报送口径':'业务规则'))
 function msg(e:unknown){const detail=axios.isAxiosError(e)?e.response?.data?.detail:undefined;return typeof detail==='string'?detail:'操作失败，请刷新后重试'}
 let epoch=0,assetEpoch=0
-async function load(){const id=department.value,token=++epoch;selected.value=null;rules.value=[];error.value='';if(!id||reportMode.value||metricMode.value){busy.value=false;return}busy.value=true;try{const list=await api.rules(id,offset.value);if(token===epoch)rules.value=list}catch(e){if(token===epoch)error.value=msg(e)}finally{if(token===epoch)busy.value=false}}
+async function load(){const id=department.value,token=++epoch;selected.value=null;rules.value=[];error.value='';if(extraMode.value==='cases'&&(!can('review')||!metricsEnabled.value))extraMode.value='';if(!id||reportMode.value||metricMode.value||extraMode.value){busy.value=false;return}busy.value=true;try{const list=await api.rules(id,offset.value);if(token===epoch)rules.value=list}catch(e){if(token===epoch)error.value=msg(e)}finally{if(token===epoch)busy.value=false}}
 function clearAccess() {
   ++epoch
   ++assetEpoch
@@ -91,8 +98,9 @@ function clearAccess() {
   assets.value = []
   error.value = '当前授权或数据状态已变化，请刷新后重新选择部门。'
 }
-function setMode(reports:boolean,metrics=false) {
-  if ((reportMode.value === reports && metricMode.value===metrics) || busy.value) return
+function setMode(reports:boolean,metrics=false,extra:''|'registry'|'cases'='') {
+  if ((reportMode.value === reports && metricMode.value===metrics && extraMode.value===extra) || busy.value) return
+  extraMode.value=extra
   metricMode.value=metrics
   reportMode.value = reports
   changeDepartment()
