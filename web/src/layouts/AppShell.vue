@@ -55,11 +55,21 @@
           <button class="collapse-nav" :aria-label="navCollapsed ? '展开侧边栏' : '折叠侧边栏'" :title="navCollapsed ? '展开导航' : '收起导航'" @click="navCollapsed=!navCollapsed"><PanelLeftClose :size="19"/></button>
           <button class="icon-button mobile-menu" aria-label="展开导航" @click="mobileNavOpen=true"><Menu :size="18"/></button>
           <button v-if="portal ? portal !== 'home' : route.name !== 'home'" class="icon-button" aria-label="返回" @click="back"><ArrowLeft :size="18" /></button>
-          <template v-if="portal">
-            <span class="section-name">{{sectionName}}</span><ChevronRight class="crumb-arrow" :size="15"/>
+          <nav v-if="portal && (portal==='assets'||portal==='search')" aria-label="面包屑" class="portal-path">
+            <button @click="navigate('home')">首页</button><ChevronRight :size="14"/>
+            <template v-if="datasetOpen">
+              <button @click="emit('returnToList')">{{sections[portal].label}}</button><ChevronRight :size="14"/>
+              <span class="crumb" aria-current="page">数据集详情</span>
+            </template>
+            <span v-else class="crumb" aria-current="page">{{sections[portal].label}}</span>
+          </nav>
+          <template v-else>
+            <template v-if="portal">
+              <span class="section-name">{{sectionName}}</span><ChevronRight class="crumb-arrow" :size="15"/>
+            </template>
+            <AssetIcon v-else :type="breadcrumbType" :size="17" mode="inline"/>
+            <span class="crumb">{{ portal ? sections[portal].label : route.meta.title || '工作台' }}</span>
           </template>
-          <AssetIcon v-else :type="breadcrumbType" :size="17" mode="inline"/>
-          <span class="crumb">{{ portal ? sections[portal].label : route.meta.title || '工作台' }}</span>
         </div>
         <button v-if="portal!=='home'" class="command" aria-label="打开全局资产搜索" @click="commandOpen=true">
           <Search :size="17" /><span>搜索数据集、字段、指标、码表…</span><kbd>{{ isMac ? '⌘ K' : 'Ctrl K' }}</kbd>
@@ -152,7 +162,7 @@ import { usePageRecheck } from '@/composables/usePageRecheck'
 import { useCapabilities } from '@/api/portalCapabilities'
 import { groups as allGroups, sections, type NavigationRequest, type Section } from '@/api/portalNavigation'
 
-const props=defineProps<{portal?:Section; period?:string; metricsEnabled?:boolean; initial?:string; desktop?: boolean;identity?:{username?:string;displayName?:string}}>()
+const props=defineProps<{datasetOpen?:boolean;portal?:Section; period?:string; metricsEnabled?:boolean; initial?:string; desktop?: boolean;identity?:{username?:string;displayName?:string}}>()
 const {access,state,refresh}=useCapabilities()
 const groups=computed(()=>allGroups.map(g=>({...g,items:g.items.filter(i=>i.key!=='metrics'||props.metricsEnabled!==false)})))
 const sectionName=computed(()=>props.portal==='search'?'数据资产':allGroups.find(g=>g.items.some(i=>i.key===props.portal))?.title)
@@ -177,7 +187,7 @@ async function loadDepartment(){
 onMounted(loadDepartment)
 usePageRecheck(loadDepartment)
 onBeforeUnmount(()=>{++departmentEpoch})
-const emit=defineEmits<{navigate:[page:Section, request?:NavigationRequest]}>()
+const emit=defineEmits<{returnToList:[];navigate:[page:Section, request?:NavigationRequest]}>()
 const main=ref<HTMLElement>()
 const help=ref(false)
 function back(){
@@ -397,4 +407,9 @@ onBeforeUnmount(() => {clearTimeout(lookupTimer); window.removeEventListener('ke
  .command-results button:hover{background:var(--dc-primary-soft);}
  .command-results button code{color:var(--dc-text-2);font-size:12px;}
  .command-results button small{margin-left:auto;color:var(--dc-text-3);font-size:12px;}
+.portal-path{display:flex;align-items:center;gap:8px;color:#8597ad;white-space:nowrap}
+.portal-path button{font:inherit;font-size:14px;color:#486182;cursor:pointer;padding:6px 0;border:0;background:none}
+.portal-path button:hover,.catalog-breadcrumb button:hover{text-decoration:underline;color:var(--dc-primary)}
+@media(max-width:680px){.portal-path button:first-child,.portal-path svg:nth-child(2){display:none}}
+@media(max-width:520px){.portal-path:has(button:nth-child(3)) :is(.crumb,svg){display:none}}
 </style>

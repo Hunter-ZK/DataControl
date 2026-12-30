@@ -30,7 +30,9 @@
       </aside>
       <main class="catalog-main">
         <div class="catalog-breadcrumb"><button @click="chooseCatalog('')">全部目录</button>
-          <template v-for="(name,index) in selectedPath" :key="index"><ChevronRight :size="15"/><span>{{name}}</span></template>
+          <template v-for="(name,index) in selectedPath" :key="index"><ChevronRight :size="15"/>
+            <button v-if="index<selectedPath.length-1" @click="goParent(index)">{{name}}</button>
+            <span v-else aria-current="page">{{name}}</span></template>
         </div>
         <section class="directory-heading">
           <div><span class="dc-eyebrow">CURRENT DIRECTORY</span><h2>{{ activeNode?.name || '全部资产' }}</h2>
@@ -55,15 +57,11 @@
               <button class="query-btn" @click="search"><Search :size="17"/>查询</button>
             </div>
           </div>
-          <div class="layer-tabs" role="group" aria-label="数仓分层">
-            <button v-for="option in layerOptions" :key="option.value" :data-layer="option.value||undefined" :class="{active:selectedLayer===option.value}"
-              @click="chooseLayer(option.value)">{{option.name}}</button>
-            <span>仅展示当前目录直属数据集</span>
-          </div>
+          <LayerSwitch :value="selectedLayer" @change="chooseLayer"/>
           <div v-if="loading" class="dc-empty">正在读取数据集…</div>
           <div v-else-if="!rows.length" class="dc-empty"><Database :size="29"/><p>当前筛选下暂无数据集。可进入下级目录或切换数仓层级。</p></div>
           <div v-else class="dataset-table">
-            <el-popover v-for="item in rows" :key="item.assetId" :trigger="['hover','focus']" :width="350" :show-after="280" :persistent="false">
+            <el-popover v-for="item in rows" :key="item.assetId" :trigger="['hover','focus']" :width="510" :popper-style="{padding:0,maxWidth:'92vw'}" @show="peek(item.assetId)" :show-after="280" :persistent="false">
               <template #reference><RouterLink :to="`/datasets/${item.assetId}`" class="dataset-row">
               <AssetIcon type="TABLE" :size="23"/>
               <div class="dataset-info"><b>{{item.tableName}}</b><code>{{item.bizName}}</code><small>{{item.catalogCode}} · {{item.workspaceCode || '工作空间未登记'}}</small></div>
@@ -72,9 +70,7 @@
               <span class="dataset-frequency">{{item.updateFreq || '—'}}</span>
               <ChevronRight :size="20" class="row-arrow"/>
             </RouterLink></template>
-              <strong>{{item.tableName}}</strong> · {{item.bizName}}
-              <p>{{item.bizDefinition||'定义待补充'}}</p>
-              <div>{{item.grain||'粒度待补充'}} · {{item.updateFreq||'频率待补充'}}</div>
+              <DatasetSummary :row="{...item,description:item.bizDefinition,previewFields:preview[item.assetId]}" :catalog="item.catalogCode"/>
             </el-popover>
           </div>
           <footer v-if="total>pageSize" class="pager">
@@ -91,6 +87,9 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ArrowUpRight, ChevronRight, Database, FolderClosed, FolderTree, Layers3, Search } from 'lucide-vue-next'
 import type { TreeInstance } from 'element-plus'
+import DatasetSummary from '@/components/DatasetSummary.vue'
+import LayerSwitch from '@/components/LayerSwitch.vue'
+import type {ScopedDataset} from '@/api/client'
 import AssetIcon from '@/components/AssetIcon.vue'
 import { assetApi, type DatasetBrief } from '@/api/client'
 import { buildCatalogTree, flattenCatalogs, type CatalogEntry, type CatalogNode } from '@/utils/catalogTree'
@@ -109,13 +108,30 @@ const allCatalogs=computed(()=>flattenCatalogs(catalogTree.value))
 const activeNode=computed(()=>allCatalogs.value.find(node=>node.code===selected.value))
 const selectedPath=computed(()=>activeNode.value?.path||[])
 const childNodes=computed(()=>activeNode.value?.children||catalogTree.value)
-const layerOptions=[{value:'',name:'全部层级'},...['ODS','DIM','DWD','DWS','ADS','OLVER'].map(value=>({value,name:value}))]
+const preview=ref<Record<string,ScopedDataset['previewFields']>>({})
+async function peek(id:string){
+  if(preview.value[id])return
+  const seq=requestId
+  try{
+    const fields=await assetApi.columns({dataset_id:id,limit:5})
+    if(seq===requestId)preview.value[id]=fields as ScopedDataset['previewFields']
+  }catch{/* No fields available for preview. */}
+}
+function goParent(index:number){
+  let node=activeNode.value
+  while(node && node.path.length>index+1){
+    const parent=node.parentCode
+    node=allCatalogs.value.find(n=>n.code===parent)
+  }
+  if(node)chooseCatalog(node.code)
+}
 const totalPages=computed(()=>Math.max(1,Math.ceil(total.value/pageSize)))
 const startRow=computed(()=>total.value?(page.value-1)*pageSize+1:0)
 const endRow=computed(()=>Math.min(page.value*pageSize,total.value))
 const visiblePages=computed(()=>{const out:number[]=[];const from=Math.max(1,Math.min(page.value-2,totalPages.value-4));for(let i=from;i<=Math.min(totalPages.value,from+4);i++)out.push(i);return out})
 let requestId=0
 async function load(){
+  preview.value={}
   const seq=++requestId
   loading.value=true
   try {
@@ -211,8 +227,6 @@ onMounted(async()=>{try{catalogs.value=await assetApi.catalogs() as CatalogEntry
 .dataset-info code{font:13px var(--dc-mono);color:#6a81a1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dataset-info small{font-size:12px;color:#8b9ab1}
 .layer-badge{font-size:12px;font-weight:790;background:#e8f2ff;color:#2868d3;padding:5px 9px;border-radius:6px}
-.layer-badge[data-layer="DWD"]{background:#dcf8f2;color:#05796b}
-.layer-badge[data-layer="ADS"]{background:#fff0d7;color:#956312}
 .dataset-owner,.dataset-frequency{font-size:12px;color:#6d819d;min-width:80px}
 .row-arrow{color:#a1b5ce}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;color:#7d91ac;font-size:12px}

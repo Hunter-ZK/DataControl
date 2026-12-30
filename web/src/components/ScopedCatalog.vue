@@ -100,21 +100,19 @@
           </div>
         </aside>
         <div class="catalog-main">
-          <div v-if="catalog || layer || (applied && searchView)" class="catalog-breadcrumb">
-            <button @click="chooseCatalog('')">全部目录</button>
-            <template v-if="selectedName"><ChevronRight :size="15"/><span>{{selectedName}}</span></template>
-            <template v-if="layer"><ChevronRight :size="15"/><span>{{layer}}</span></template>
+          <nav v-if="catalog || layer || (applied && searchView)" class="catalog-breadcrumb" aria-label="业务目录路径">
+            <button @click="clearFilters">全部目录</button>
+            <template v-if="selectedName"><ChevronRight :size="15"/>
+              <button v-if="layer" @click="chooseLayer('')">{{selectedName}}</button>
+              <span v-else aria-current="page">{{selectedName}}</span>
+            </template>
+            <template v-if="layer"><ChevronRight :size="15"/><span aria-current="page">{{layer}}</span></template>
             <span v-if="current?.description">{{current.description}}</span>
             <button class="reset" @click="clearFilters"><RotateCcw :size="13"/>重置筛选</button>
-          </div>
+          </nav>
           <section ref="resultsPanel" class="dc-card datasets-section" tabindex="-1" aria-label="授权检索结果">
             <div class="datasets-header">
-              <div v-if="layers.length" class="layer-tabs" role="group" aria-label="数仓分层">
-                <button :class="{active:!layer}" :aria-pressed="!layer" @click="chooseLayer('')">全部层级</button>
-                <button v-for="option in layers" :key="option.code" :data-layer="option.code" :class="{active:option.code===layer}"
-                  :aria-pressed="option.code===layer" @click="chooseLayer(option.code)">{{option.code}}</button>
-              </div>
-              <h3 v-else>{{searchView?'搜索结果':'数据集'}}</h3>
+              <LayerSwitch :value="layer" @change="chooseLayer"/>
               <div v-if="searchView" class="density-switch" role="group" aria-label="结果展示密度">
                 <button :class="{active:!compact}" :aria-pressed="!compact" @click="compact=false">详细</button>
                 <button :class="{active:compact}" :aria-pressed="compact" @click="compact=true">精简</button>
@@ -128,11 +126,11 @@
             </div>
             <div v-else class="dataset-table" :class="{cards:searchView && !compact}">
               <div v-if="!searchView" class="catalog-columns" aria-hidden="true">
-                <span>数据集</span><span>{{applied ? '匹配字段' : '业务目录'}}</span><span>粒度</span><span>更新频率</span><span>字段数</span>
+                <span>数据集</span><span>{{applied ? '匹配字段' : '业务目录'}}</span><span>最近更新</span><span>更新频率</span><span>字段数</span>
               </div>
               <div v-for="row in rows" :key="row.assetId" class="dataset-entry">
-              <ElPopover placement="bottom-start" :trigger="['hover','focus']" :show-after="280" :hide-after="80" :width="380"
-                :persistent="false" :enterable="false" :popper-style="{maxWidth:'92vw'}">
+              <ElPopover placement="bottom-start" :trigger="['hover','focus']" :show-after="280" :hide-after="150" :width="510"
+                :persistent="false" :enterable="true" :popper-style="{maxWidth:'92vw',padding:0,borderRadius:'13px',boxShadow:'0 12px 40px #203f6724'}">
                 <template #reference>
               <button class="dataset-row" :data-asset="row.assetId" :class="{selected:row.assetId===activeId}"
                 :aria-label="row.bizName || row.tableName" :aria-pressed="row.assetId===activeId" @click="openAsset(row.assetId)">
@@ -148,14 +146,7 @@
                 <ChevronRight :size="19" class="row-arrow"/>
               </button>
                 </template>
-                <section class="table-summary" aria-label="数据集摘要">
-                  <b>{{row.tableName}}</b>
-                  <div>{{row.bizName}} · {{row.layerCode}}</div>
-                  <p>{{row.description||'数据集定义待补充'}}</p>
-                  <div>粒度　{{row.grain||'待补充'}}</div>
-                  <div>{{catalogLabel(row)}} · {{row.updateFreq||'频率待补充'}} · {{row.fieldCount??'—'}} 个字段</div>
-                  <div v-if="row.dataUpdatedAt">最近更新　{{row.dataUpdatedAt.replace('T',' ').slice(0,16)}}</div>
-                </section>
+                <DatasetSummary :row="row" :catalog="catalogLabel(row)"/>
               </ElPopover>
               <div v-if="applied && row.matchedFields?.length" class="matches">
                 <button v-for="field in row.matchedFields" :key="field.assetId"
@@ -165,7 +156,7 @@
               </div>
               <span v-else-if="!searchView" class="directory-label">{{applied ? '—' : catalogLabel(row) || '未分类'}}</span>
               <template v-if="!searchView">
-                <span class="row-fact grain" :title="row.grain"><small>粒度 </small>{{row.grain||'—'}}</span>
+                <span class="row-fact last-update" :title="row.dataUpdatedAt?.replace('T',' ')"><small>最近更新 </small>{{row.dataUpdatedAt?.slice(0,10)||'—'}}</span>
                 <span class="row-fact"><small>更新 </small>{{row.updateFreq||'—'}}</span>
                 <span class="row-fact"><small>字段 </small>{{row.fieldCount??'—'}}</span>
               </template>
@@ -187,6 +178,8 @@
   </div>
 </template>
 <script setup lang="ts">
+import DatasetSummary from './DatasetSummary.vue'
+import LayerSwitch from './LayerSwitch.vue'
 import CorrectionForm from '@/components/CorrectionForm.vue'
 import LinkedMetrics from './LinkedMetrics.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -204,7 +197,6 @@ import { http, scopedAssetApi, type ScopedDataset, type ScopedCatalogIndex, type
 import type { NavigationRequest } from '@/api/portalNavigation'
 
 type Catalog = ScopedCatalogIndex["data"][number]
-type Layer = ScopedCatalogIndex["layers"][number]
 type Row = ScopedDataset
 type Page = { data: Row[]; total?: number; nextOffset?: number|null }
 type Section = 'lineage'
@@ -226,7 +218,7 @@ const emit = defineEmits<{
 const backLabel=computed(()=>({favorites:'返回我的收藏',profile:'返回个人中心',home:'返回首页',table:'返回上一张表',
   overview:'返回数据概览',metrics:'返回指标库',codes:'返回码表',standards:'返回数据标准',reports:'返回报送查询',results:'返回检索结果'})[props.context?.returnTo||'results'])
 const searchView = computed(()=>props.mode==='search')
-const catalogs = ref<Catalog[]>([]), layers = ref<Layer[]>([])
+const catalogs = ref<Catalog[]>([])
 const catalog = ref(''), layer = ref(''), treeKeyword = ref('')
 const mobileOpen = ref(false), compact = ref(false)
 const loadingCatalogs=ref(false), catalogError=ref(false)
@@ -316,7 +308,6 @@ function unavailable(cause:unknown){
   clearRows()
   clearDetail()
   catalogs.value=[]
-  layers.value=[]
   q.value=applied.value=treeKeyword.value=catalog.value=layer.value=''
   loadingCatalogs.value=busy.value=false
   error.value='访问权限或资产状态已变化，请刷新页面确认当前授权。'
@@ -331,9 +322,6 @@ async function loadCatalogs(){
     const data=await scopedAssetApi.catalogs()
     if(id!==catalogVersion)return
     catalogs.value=Array.isArray(data.data)?data.data:[]
-    const order=['ODS','DIM','DWD','DWS','ADS','OLVER']
-    const rank=(l:Layer)=>order.indexOf(l.code)<0?order.length:order.indexOf(l.code)
-    layers.value=Array.isArray(data.layers)?[...data.layers].sort((a,b)=>rank(a)-rank(b)):[]
   }catch(cause){
     if(id!==catalogVersion)return
     if(isAxiosError(cause) && cause.response?.status===404)return
@@ -530,8 +518,6 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
 .dataset-info code{font:13px var(--dc-mono);color:#6a81a1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dataset-info small{font-size:12px;color:#8b9ab1}
 .layer-badge{font-size:12px;font-weight:790;background:#e8f2ff;color:#2868d3;padding:5px 9px;border-radius:6px}
-.layer-badge[data-layer="DWD"]{background:#dcf8f2;color:#05796b}
-.layer-badge[data-layer="ADS"]{background:#fff0d7;color:#956312}
 .row-arrow{color:#a1b5ce}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;color:#7d91ac;font-size:12px}
 .pager>div{display:flex;gap:5px}
@@ -607,7 +593,6 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
 .matches code{color:#1a57a6;min-width:0}
 .dataset-info .definition{padding:8px 12px;border-radius:7px;background:#f4f8ff;margin-top:6px;font-size:13px;color:#506580;line-height:1.65;overflow-wrap:anywhere}
 .layer-badge{flex:none}
-.layer-badge[data-layer="DWS"]{background:#ede8ff;color:#6841b2}
 .row-arrow{flex:none}
 .pager{border-top:1px solid var(--dc-border)}
 .pager button{color:var(--dc-text-2)}
@@ -793,7 +778,7 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
 .atlas-search .cards .dataset-entry:has(.selected){border-color:var(--dc-primary)}
 .query-meta,.matches button,.catalog-breadcrumb,.dataset-info .definition{overflow-wrap:anywhere;min-width:0}
 @media(min-width:1100px){
-  .catalog-atlas:not(.atlas-search) :is(.dataset-entry,.catalog-columns){display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1.28fr) 92px 80px;align-items:center}
+  .catalog-atlas:not(.atlas-search) :is(.dataset-entry,.catalog-columns){display:grid;grid-template-columns:minmax(0,2.3fr) minmax(0,1fr) 120px 96px 80px;align-items:center}
   .catalog-columns{position:sticky;top:0;z-index:1;color:#4b6586;background:#f4f7fb;border-block:1px solid var(--dc-border);font-size:13px;font-weight:600}
   .catalog-columns span{padding:10px 16px}
   .catalog-columns span:last-child{text-align:center}
@@ -819,15 +804,19 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
 }
 .report-links{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .report-links .related-metrics{flex-basis:100%}
-.table-summary{line-height:1.65;overflow-wrap:anywhere;color:var(--dc-text-secondary,#4d637e)}
-.table-summary b{font:700 15px monospace;color:#173662}
-.table-summary p{margin:8px 0;color:#243f5e;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+@media(min-width:1100px) and (max-width:1439px){
+  .catalog-atlas:not(.atlas-search) :is(.dataset-entry,.catalog-columns){grid-template-columns:minmax(0,1fr) minmax(96px,18%) 109px 80px 62px}
+  .catalog-atlas:not(.atlas-search) :is(.row-fact,.directory-label,.catalog-columns span){padding-inline:8px}
+  .catalog-atlas:not(.atlas-search) .dataset-row{padding-inline:12px;gap:8px}
+  .catalog-atlas:not(.atlas-search) .dataset-row .asset-icon{display:none}
+  .catalog-atlas:not(.atlas-search) .dataset-info b{font-size:14px}
+}
+.last-update{font-variant-numeric:tabular-nums;white-space:nowrap}
 .catalog-atlas .dataset-entry .dataset-info b{font:700 15px/1.4 ui-monospace,monospace;white-space:normal;overflow-wrap:anywhere}
 .catalog-atlas .dataset-entry .dataset-info code{font-weight:400;line-height:1.4;font-family:inherit;font-size:13px;color:#60758e;white-space:normal}
 .catalog-atlas .dataset-entry .dataset-row{padding-right:14px}
 .row-fact{color:#475e78;font-size:13px;overflow-wrap:anywhere;padding:8px 16px}
 .row-fact:last-child{text-align:center;font-variant-numeric:tabular-nums}
-.grain{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;padding-block:0}
 @media(min-width:1100px){.row-fact small{display:none}}
 @media(max-width:1099px){
   .row-fact{display:inline-block;padding:0 10px 10px 14px}

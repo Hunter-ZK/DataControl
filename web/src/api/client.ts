@@ -799,6 +799,7 @@ export interface ScopedDataset {
   layerCode: string
   status: string
   matchReason?: 'table' | 'column' | 'both' | null
+  previewFields?: { columnName:string; cnName?:string|null; dataType?:string|null }[]
   matchedFields?: { assetId: string; columnName: string; cnName: string | null }[]
 }
 interface ScopedPage { data: ScopedDataset[]; total?: number; nextOffset?: number | null }

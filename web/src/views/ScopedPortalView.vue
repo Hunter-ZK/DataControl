@@ -4,7 +4,7 @@
     <h1 class="dc-title">修改初始密码</h1>
     <AccountPasswordForm @changed="changed"/>
   </div>
-  <AppShell v-else :portal="activeSection" :period="currentPeriod" :identity="user" :initial="(user.displayName || user.username || 'U').slice(0,1)"
+  <AppShell v-else :portal="activeSection" :dataset-open="!!request.assetId" @return-to-list="returnToList" :period="currentPeriod" :identity="user" :initial="(user.displayName || user.username || 'U').slice(0,1)"
     :desktop="desktop" :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate">
     <el-alert v-if="notice" :title="notice" type="info" @close="notice=''"/>
     <template v-if="page==='home'">
@@ -142,6 +142,10 @@ function forget(){
   currentPeriod.value=undefined
   window.history.replaceState({...window.history.state,dcDetail:null},'')
   request.value={}
+}
+function returnToList(){
+  if(request.value.returnTo==='results')returnFromDetail()
+  else void navigate(page.value==='search'?'search':'assets')
 }
 function returnFromDetail(){
   if(request.value.returnTo && String(window.history.state?.back||'').startsWith('/scoped')){

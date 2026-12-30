@@ -62,13 +62,20 @@ a { text-decoration: none; color: inherit; }
 .dc-chip { font-variant-numeric: tabular-nums; }
 .el-button:not(.el-button--small,.is-link,.is-text) { min-height: 36px; }
 
-/* Each badge retains the layer code as well as its colour. */
-[data-layer]{--layer-bg:#eef1f5;--layer-ink:#506178}
-[data-layer="ODS"]{--layer-bg:#e4efff;--layer-ink:#2156b8}
-[data-layer="DIM"]{--layer-bg:#dff5fb;--layer-ink:#00647e}
-[data-layer="DWD"]{--layer-bg:#def6ef;--layer-ink:#05735e}
-[data-layer="DWS"]{--layer-bg:#eee8ff;--layer-ink:#6540aa}
-[data-layer="ADS"]{--layer-bg:#fff0d6;--layer-ink:#88530e}
-[data-layer="OLVER"]{--layer-bg:#fce4ec;--layer-ink:#aa315d}
-.dc-page :is(.layer-badge,.dc-chip,.layer-tabs button)[data-layer]{background:var(--layer-bg)!important;color:var(--layer-ink)!important}
-.dc-page .layer-tabs button.active[data-layer]{box-shadow:inset 0 0 0 1.5px var(--layer-ink)}
+/* Layer labels always carry text. Only the selected segment uses a surface. */
+[data-layer]{--layer-ink:#52637b;--layer-dot:#91a3ba}
+[data-layer="ODS"]{--layer-ink:#4b647d;--layer-dot:#849bb3}
+[data-layer="DIM"]{--layer-ink:#286f74;--layer-dot:#57a4a4}
+[data-layer="DWD"]{--layer-ink:#3162a1;--layer-dot:#6797d7}
+[data-layer="DWS"]{--layer-ink:#555399;--layer-dot:#8885cb}
+[data-layer="ADS"]{--layer-ink:#70518a;--layer-dot:#a989bd}
+[data-layer="OLVER"]{--layer-ink:#855d43;--layer-dot:#be9970}
+.dc-page :is(.layer-badge,.dc-chip)[data-layer],.table-summary [data-layer]{
+  display:inline-flex;align-items:center;gap:6px;font:600 12px/1.5 var(--dc-mono);
+  letter-spacing:.03em;color:var(--layer-ink);padding:3px 7px;border:0;border-radius:5px;
+  background:linear-gradient(100deg,color-mix(in srgb,var(--layer-dot) 14%,white),color-mix(in srgb,var(--layer-dot) 6%,white))
+}
+:is(.layer-badge,.dc-chip)[data-layer]::before,.table-summary [data-layer]::before{
+  content:"";width:6px;height:6px;border-radius:50%;background:var(--layer-dot)
+}
+.dataset-info b,.detail-head .heading-copy h1,.table-summary strong,.field-profile .table-name{text-transform:lowercase}
