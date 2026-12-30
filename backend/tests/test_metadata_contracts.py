@@ -289,3 +289,34 @@ def test_field_roles_formats_and_projection_follow_approval_and_drift(pilot):
         stale, unknown = field_usage(db, table, table.columns, True)
         assert stale["state"] == "stale"
         assert all(not f["isBusinessDate"] and f["fieldKind"] == "unknown" for f in unknown.values())
+
+
+def test_inventory_rules_review_and_scope(pilot):
+    from backend.app.core.field_usage import field_usage
+    from backend.app.db.models import Dataset
+    c, factory, actor = pilot
+    actor[0] = "manager"
+    with factory() as db:
+        original = db.scalar(select(Record).where(Record.kind == "dataset", Record.dataset_id == "demo-green"))
+        body = json.loads(original.payload) | {"baseVersion": 1}
+    measure, day = body["snapshotMeasures"][0], body["businessDate"]
+    body["inventory"] = {"office": "统计指导处", "batch": "首次盘点", "asOf": "2026-12-31", "shared": False}
+    for invalid in [{measure: {"aggregation": "weighted", "weight": "not-mine"}},
+                    {measure: {"aggregation": "weighted", "weight": day}},
+                    {measure: {"aggregation": "sum", "additive": "不可加"}},
+                    {measure: {"partitionValues": ["a", "b"]}}, {measure: {"formula": "select * from loan"}}]:
+        assert c.post(ADMIN + "/datasets", json=body | {"fieldInfo": invalid}).status_code in {404, 422}
+    body["fieldInfo"] = {measure: {"aggregation": "sum", "additive": "半可加", "validation": "限定统计日"},
+                         day: {"partitionValues": ["2026-11-30", "2026-12-31"]}}
+    version = get(c.post(ADMIN + "/datasets", json=body))
+    with factory() as db:
+        table = db.get(Dataset, "demo-green")
+        assert not field_usage(db, table, table.columns, False)[0]["inventory"]
+    actor[0] = "policy_checker"
+    get(c.post(ADMIN + "/decisions", json={"ids": [version["id"]], "action": "approve"}))
+    with factory() as db:
+        table = db.get(Dataset, "demo-green")
+        profile, fields = field_usage(db, table, table.columns, False)
+        assert profile["inventory"]["office"] == "统计指导处"
+        assert fields[measure]["fieldInfo"]["aggregation"] == "sum"
+        assert fields[day]["fieldKind"] == "technical" and len(fields[day]["fieldInfo"]["partitionValues"]) == 2

@@ -19,6 +19,7 @@ AGENT_TERMS = {
 }
 
 CODES = {
+    "DC-TERM": (("S", "短期"), ("M", "中期"), ("L", "长期")),
     "DC-CURRENCY": (("CNY", "人民币"), ("USD", "美元"), ("EUR", "欧元")),
     "DC-AREA": (("A01", "演练东区"), ("A02", "演练西区"), ("A99", "待核定地区")),
     "DC-CHECK": (("P", "待核验"), ("Y", "已确认"), ("N", "待更正")),
@@ -74,6 +75,9 @@ def _tables(db):
             # Older verified desktop editions lack both of the new optional sample fields.
             if key == "demo-loan" and key in tables and len(tables[key].columns) == len(names) + 2:
                 for name in ("loan_term_band", "pt_month"):
+                    names[f"{key}-{len(names)}"] = name
+            if key == "demo-loan-clean" and key in tables and len(tables[key].columns) == len(names) + 2:
+                for name in ("customer_id", "loan_rate"):
                     names[f"{key}-{len(names)}"] = name
             expected[key] = ("a", "s", f"{layer}_{topic.code.upper()}_{variant.upper()}", names)
     if {key: identity(table) for key, table in tables.items()} != expected:
@@ -179,6 +183,8 @@ def enrich(db):
             c.standard_no = "DC-" + c.column_name.replace("%", "_PCT_").upper()
             if c.column_name.endswith("region"):
                 c.code_table_no = "DC-AREA"
+            elif c.column_name == "loan_term_band":
+                c.code_table_no = "DC-TERM"
             elif c.column_name == "currency":
                 c.code_table_no = "DC-CURRENCY"
             elif c.column_name == "check_state":

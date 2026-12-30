@@ -9,7 +9,8 @@ import { cardinalities, contractFields, cycles, fieldLabel, partitions, stateNam
 import { usePageRecheck } from '@/composables/usePageRecheck'
 import { containsSensitiveInput, metadataWarning } from '@/utils/metadataInput'
 import { formatsFor } from '@/utils/scopedSqlDraft'
-import { kindLabels } from '@/utils/fieldUsage'
+import InventoryForm from './InventoryForm.vue'
+import { displayKind, kindLabels } from '@/utils/fieldUsage'
 import { registry, type Choice, type Register } from '../metadataContracts'
 
 const props=defineProps<{unit:OrganizationDetail}>()
@@ -33,7 +34,7 @@ function availableFormats(id:string,type:string){
 function usageText(version:GrainContract,id:string){
   const fmt=version.dateFormats?.[id]
   const kind=version.fieldKinds?.[id] || (version.businessDate===id?'time':version.snapshotMeasures.includes(id)?'measure':'unknown')
-  return [kindLabels[kind as keyof typeof kindLabels], fmt==='manual'?'非日期分区':fmt].filter(Boolean).join(' · ')
+  return [version.businessDate===id||version.partitionKeys.includes(id)?'技术':kindLabels[displayKind(kind as import('@/api/client').FieldKind)], fmt==='manual'?'非日期分区':fmt].filter(Boolean).join(' · ')
 }
 const approved=computed(()=>state.value?.relations.filter(r=>r.status==='approved')||[])
 const pending=computed(()=>history.value.filter(r=>(r.storedStatus||r.status)==='pending'))
@@ -105,7 +106,8 @@ function edit(){
   // A stale definition can contain retired field identifiers. Require an explicit re-declaration.
   const v=current.value?.status==='stale'?undefined:current.value
   fieldFilter.value=''
-  draft.value={fieldKinds:{...v?.fieldKinds},dateFormats:{...v?.dateFormats},partitionDayOffset:v?.partitionDayOffset||0,
+  draft.value={inventory:{...v?.inventory},fieldInfo:JSON.parse(JSON.stringify(v?.fieldInfo||{})),
+    fieldKinds:Object.fromEntries(Object.entries(v?.fieldKinds||{}).map(([k,s])=>[k,displayKind(s as import('@/api/client').FieldKind)])),dateFormats:{...v?.dateFormats},partitionDayOffset:v?.partitionDayOffset||0,
     datasetId:source.value.datasetId,grain:v?.grain||'',source:v?.source||'',
     tableType:v?.tableType||'unknown',keys:[...(v?.keys||[])],unique:v?.unique||false,
     validFrom:v?.validFrom||'',validTo:v?.validTo||null,partitionState:v?.partitionState||'unknown',
@@ -154,10 +156,12 @@ function submitGrain(){
     }
     dateFormats[f.id]=fmt
   }
-  if(d.businessDate)fieldKinds[d.businessDate]='time'
+  if(d.businessDate)fieldKinds[d.businessDate]='technical'
+  for(const id of d.partitionKeys)fieldKinds[id]='technical'
   for(const id of d.snapshotMeasures)fieldKinds[id]='measure'
   const partitionDayOffset=!ordered.value||d.partitionKeys.includes(d.businessDate||'') ? 0 : d.partitionDayOffset||0
-  void write(()=>api.value.propose({...d,roles,fieldKinds,dateFormats,partitionDayOffset,validTo:d.validTo||null},current.value?.version||0),'已提交粒度定义，请另一位管理员复核。')
+  const clean=(v:unknown)=>JSON.parse(JSON.stringify(v,(_key,value)=>value===''?undefined:value))
+  void write(()=>api.value.propose({...d,inventory:clean(d.inventory),fieldInfo:clean(d.fieldInfo),roles,fieldKinds,dateFormats,partitionDayOffset,validTo:d.validTo||null},current.value?.version||0),'已提交粒度定义，请另一位管理员复核。')
 }
 function nominate(row:JoinCandidate){
   reset()
@@ -271,9 +275,10 @@ usePageRecheck(()=>{if(!busy.value&&!draft.value&&!join.value)return read(source
             <dt>来源与有效期</dt><dd>{{ current.source }} · {{ term(current) }}</dd>
             <dt>责任人</dt><dd>{{ actor(current.authorId) }} 提交 · {{ actor(current.reviewerId) }} 复核</dd>
           </dl>
+          <InventoryForm :value="current" :fields="fields"/>
           <details><summary>字段与业务角色 · {{ fields.length }} 列</summary>
-            <div class="scroll"><table><thead><tr><th>字段</th><th>类型</th><th>标准编号</th><th>用途与格式</th><th>业务角色</th></tr></thead>
-              <tbody><tr v-for="f in fields" :key="f.id"><td>{{ fieldLabel(source,f.id) }}</td><td>{{ f.type }}</td><td>{{ f.standardNo||'—' }}</td><td>{{usageText(current,f.id)}}</td><td>{{ current.roles[f.id]||'未登记' }}</td></tr></tbody>
+            <div class="scroll"><table><thead><tr><th>字段</th><th>类型</th><th>用途与格式</th><th>业务角色</th></tr></thead>
+              <tbody><tr v-for="f in fields" :key="f.id"><td>{{ fieldLabel(source,f.id) }}</td><td>{{ f.type }}</td><td>{{usageText(current,f.id)}}</td><td>{{ current.roles[f.id]||'未登记' }}</td></tr></tbody>
             </table></div>
           </details>
         </template>
@@ -297,16 +302,17 @@ usePageRecheck(()=>{if(!busy.value&&!draft.value&&!join.value)return read(source
           </template>
           <label>物理分区<select v-model="draft.partitionState" @change="updatePartition"><option v-for="(label,key) in partitions" :key="key" :value="key">{{ label }}</option></select></label>
         </div>
+        <InventoryForm :value="draft" :fields="fields" editable/>
         <h4>字段用途、角色与联合键</h4>
         <p>用途说明如何分析字段，角色区分同类字段的含义，例如报送机构和开户机构。先选择统计日期、勾选分区，再逐列确认存储格式。日期偏移只作用于分区。</p>
         <label>查找字段<input v-model.trim="fieldFilter" type="search" placeholder="字段名或中文名"></label>
-        <p>物理主键仅作提示。业务键、去重字段和快照度量都需登记角色，跨表关联按角色复核。</p>
+        <p>业务键、去重字段和快照度量都需登记角色，跨表关联按角色复核。</p>
         <div class="scroll">
           <table><thead><tr><th>字段</th><th>用途与存储格式</th><th>业务角色</th><th>业务键</th><th>去重</th><th v-if="snapshots">度量</th><th v-if="ordered">分区</th></tr></thead>
             <tbody><tr v-for="f in matchingFields" :key="f.id">
-              <td>{{ fieldLabel(source,f.id) }} <small v-if="f.primaryKey">物理主键</small></td>
+              <td>{{ fieldLabel(source,f.id) }}</td>
               <td>
-                <span v-if="draft.businessDate===f.id">时间 · 统计日期</span>
+                <span v-if="isDateKey(f.id)">技术 · {{draft.businessDate===f.id?"统计日期":"分区"}}</span>
                 <span v-else-if="draft.snapshotMeasures.includes(f.id)">指标（时点度量）</span>
                 <select v-else v-model="draft.fieldKinds[f.id]" :aria-label="f.name+' 字段用途'">
                   <option :value="undefined">待归类</option><option v-for="[key,label] in categories" :key="key" :value="key">{{label}}</option>
@@ -415,6 +421,7 @@ usePageRecheck(()=>{if(!busy.value&&!draft.value&&!join.value)return read(source
           </div>
           <p>{{ r.source }} · {{ term(r) }}</p>
           <template v-if="r.kind==='dataset'">
+            <InventoryForm :value="r" :fields="fields"/>
             <p>{{ r.grain }} · {{ tableTypes[r.tableType] }} · 业务日期 {{ fieldLabel(source,r.businessDate) }} · 周期{{ cycles[r.snapshotCycle] }}</p>
             <p>业务键 {{ contractFields(source,r.keys) }} · {{ r.unique?'已声明唯一':'未声明唯一' }}</p>
             <p>分区 {{ partitions[r.partitionState] }} {{ r.partitionKeys.length?contractFields(source,r.partitionKeys):'' }} {{ r.requiredPartition?'必填':'' }}</p>

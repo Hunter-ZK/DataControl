@@ -32,7 +32,7 @@ def test_history_rollforward_and_impact(demo, monkeypatch):  # noqa: F811
     reader = db.get(User, 1)
     summary = historical_overview(START, END, reader, db)["data"]
     assert not summary["missing"] and not summary["drift"]
-    assert summary["totals"] == dict(opening=154, closing=184, openingFields=1590, closingFields=1900,
+    assert summary["totals"] == dict(opening=154, closing=184, openingFields=1592, closingFields=1902,
                                      registered=30, retired=1, restored=1, inbound=1, outbound=1, assigned=0,
                                      changed=48, revisions=53, baseline=0, balance=0)
     assert all(group["balance"] == 0 for group in summary["groups"])

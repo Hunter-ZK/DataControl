@@ -41,10 +41,13 @@ def payload(row):
             "description": row.biz_definition, "layerCode": row.layer_code, "status": row.status}
 
 
+LAYER_ORDER = {name: i for i, name in enumerate(("ODS", "DIM", "DWD", "DWS", "ADS", "OLVER"))}
+
+
 def _matches(stmt, terms):
     """Require every term within one authorized dataset, allowing different fields."""
     if not terms:
-        return stmt.with_only_columns(Dataset.asset_id, literal(0).label("rank"),
+        return stmt.with_only_columns(Dataset.asset_id, case(LAYER_ORDER, value=func.upper(Dataset.layer_code), else_=6).label("rank"),
                                       literal(False).label("by_table")).cte("hits")
     tables = [or_(Dataset.table_name.icontains(term, autoescape=True),
                   Dataset.biz_name.icontains(term, autoescape=True)) for term in terms]
@@ -79,12 +82,15 @@ def _page_query(authorized, terms, offset, limit):
     page = (select(hits).order_by(hits.c.rank, hits.c.asset_id)
             .offset(offset).limit(limit).cte("hit_page"))
     totals = select(func.count().label("total")).select_from(hits).subquery()
-    stmt = (select(totals.c.total, Dataset, page.c.by_table)
+    count = (select(func.count()).select_from(Column).where(Column.dataset_id == Dataset.asset_id)
+             .correlate(Dataset).scalar_subquery())
+    stmt = (select(totals.c.total, Dataset, page.c.by_table, count.label("field_count"))
             .select_from(totals).outerjoin(page, true())
             .outerjoin(Dataset, Dataset.asset_id == page.c.asset_id)
             .options(load_only(Dataset.asset_id, Dataset.table_name, Dataset.biz_name,
                                Dataset.biz_definition, Dataset.layer_code, Dataset.status,
-                               Dataset.catalog_code, Dataset.workspace_code))
+                               Dataset.catalog_code, Dataset.workspace_code, Dataset.update_freq, Dataset.grain,
+                               Dataset.data_updated_at))
             .execution_options(populate_existing=True)
             .order_by(page.c.rank, page.c.asset_id))
     if not terms:
@@ -131,7 +137,7 @@ def catalogs(user: User = Depends(get_current_user), db: Session = Depends(get_d
         tables += n
         fields += int(size)
     return {"code": "OK", "data": list(folders.values()), "datasets": tables, "fields": fields,
-            "layers": [{"code": key, "total": layers[key]} for key in sorted(layers)]}
+            "layers": [{"code": key, "total": layers[key]} for key in sorted(layers, key=lambda name: (LAYER_ORDER.get(name.upper(), 6), name))]}
 
 
 @router.get("/datasets")
@@ -155,7 +161,9 @@ def datasets(q: str = Query("", max_length=128), limit: int = Query(50, ge=1, le
             continue
         key = row.Dataset.asset_id
         if key not in items:
-            items[key] = {**payload(row.Dataset), "matchedFields": [],
+            items[key] = {**payload(row.Dataset), "matchedFields": [], "fieldCount": row.field_count,
+                          "updateFreq": row.Dataset.update_freq, "grain": row.Dataset.grain,
+                          "dataUpdatedAt": row.Dataset.data_updated_at,
                           "matchReason": "table" if row.by_table else None}
         if terms and row.field_id is not None:
             items[key]["matchReason"] = "both" if row.by_table else "column"

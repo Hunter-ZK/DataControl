@@ -58,11 +58,40 @@ class Spec(BaseModel):
         return self
 
 
+class Inventory(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    office: Label | None = None
+    business: Label | None = None
+    shared: bool | None = Field(default=None, strict=True)
+    objectType: Literal["TABLE", "VIEW"] | None = None
+    updateMode: Label | None = None
+    batch: Label | None = None
+    asOf: date | None = None
+    status: Literal["待采集", "待业务补充", "待确认", "已确认", "已停用", "采集失败"] | None = None
+
+
+class FieldInfo(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    collection: Label | None = None
+    validation: Label | None = None
+    notes: Label | None = None
+    formula: Label | None = None
+    pseudocode: Label | None = None
+    additive: Literal["可加", "半可加", "不可加"] | None = None
+    aggregation: Literal["sum", "weighted", "distinct", "count"] | None = None
+    weight: FieldId | None = None
+    groupBy: FieldId | None = None
+    partitionValues: list[Role] = Field(default_factory=list, max_length=5000)
+    status: Literal["待补充", "待确认", "已确认"] | None = None
+
+
 class DatasetSpec(Spec):
+    inventory: Inventory | None = None
+    fieldInfo: dict[FieldId, FieldInfo] = Field(default_factory=dict, max_length=2048)
     grain: Label
     keys: Annotated[list[FieldId], Field(min_length=1, max_length=32)]
     roles: dict[FieldId, Role] = Field(max_length=2048)
-    fieldKinds: dict[FieldId, Literal["dimension", "measure", "identifier", "time", "attribute", "technical"]] = Field(
+    fieldKinds: dict[FieldId, Literal["dimension", "measure", "identifier", "time", "attribute", "technical", "code", "business"]] = Field(
         default_factory=dict, max_length=2048)
     dateFormats: dict[FieldId, Literal["DATE", "YYYY-MM-DD", "YYYYMMDD", "YYYYMM", "YYYY", "MM", "DD", "manual"]] = Field(
         default_factory=dict, max_length=33)
@@ -94,10 +123,21 @@ class DatasetSpec(Spec):
             raise ValueError("统计日期需明确完整的日期或年月格式。")
         if self.partitionDayOffset and (not self.partitionKeys or self.businessDate in self.partitionKeys):
             raise ValueError("统计日期兼作分区时不能设置日期偏移。")
-        if self.fieldKinds.get(self.businessDate, "time") != "time":
-            raise ValueError("统计日期应归为时间字段。")
+        if self.fieldKinds.get(self.businessDate, "technical") not in {"time", "technical"}:
+            raise ValueError("统计日期应归为技术字段。")
         if any(self.fieldKinds.get(k, "measure") != "measure" for k in self.snapshotMeasures):
             raise ValueError("已登记的时点度量应归为指标字段。")
+        for key, info in self.fieldInfo.items():
+            if bool(info.weight) != (info.aggregation == "weighted") or key in {info.weight, info.groupBy}:
+                raise ValueError("加权指标须指定独立权重字段。")
+            if info.aggregation == "sum" and info.additive == "不可加":
+                raise ValueError("不可加指标不能直接求和。")
+            if info.aggregation in {"sum", "weighted"} and self.fieldKinds.get(key) != "measure":
+                raise ValueError("求和与加权只适用于指标。")
+            if info.groupBy and self.fieldKinds.get(info.groupBy) not in {"dimension", "code"}:
+                raise ValueError("必要分组应为维度或码值字段。")
+            if info.partitionValues and (key not in self.partitionKeys or len(set(info.partitionValues)) != len(info.partitionValues)):
+                raise ValueError("请为分区字段登记不重复的分区值。")
         if self.tableType == "snapshot" and (not self.businessDate or self.snapshotCycle == "none"):
             raise ValueError("快照需明确业务日期和周期。")
         if self.tableType != "snapshot" and (self.snapshotCycle != "none" or self.snapshotMeasures):
@@ -152,6 +192,9 @@ def _safe_labels(values):
 
 def _ids(payload):
     keys = set(payload["roles"]) | set(payload["partitionKeys"]) | set(payload.get("fieldKinds", {}))
+    for key, info in payload.get("fieldInfo", {}).items():
+        keys.add(key)
+        keys.update(info[k] for k in ("weight", "groupBy") if info.get(k))
     return keys | {payload[k] for k in ("windowStart", "windowEnd", "businessDate") if payload.get(k)}
 
 
@@ -159,8 +202,14 @@ def dataset_digest(body, asset, fields):
     ids = _ids(body)
     if not ids <= fields.keys():
         raise HTTPException(404, UNAVAILABLE)
+    numeric = set(body["snapshotMeasures"])
+    for key, info in body.get("fieldInfo", {}).items():
+        if info.get("aggregation") in {"sum", "weighted"}:
+            numeric.add(key)
+        if info.get("weight"):
+            numeric.add(info["weight"])
     if any(not re.match(r"^(?:tinyint|smallint|int|bigint|decimal|double|float|numeric|integer|real|number)\b",
-                        fields[i].data_type, re.I) for i in body["snapshotMeasures"]):
+                        fields[i].data_type, re.I) for i in numeric):
         raise HTTPException(422, "时点度量需使用已登记的数值字段。")
     from backend.app.core.field_usage import validate_formats
     validate_formats(body, fields)
@@ -449,7 +498,11 @@ def submit(db, tenant, department, uid, spec, kind):
     catalog = Catalog(db, tenant, [department], focus=spec.datasetId)
     body = spec.model_dump(mode="json", exclude={"baseVersion"})
     if kind == "dataset":
-        _safe_labels([spec.source, spec.grain, *spec.roles.values()])
+        labels = [spec.source, spec.grain, *spec.roles.values()]
+        for item in [body.get("inventory") or {}, *body["fieldInfo"].values()]:
+            labels.extend(v for v in item.values() if isinstance(v, str))
+            labels.extend(item.get("partitionValues", []))
+        _safe_labels(labels)
     else:
         _safe_labels([spec.source, *(p.role for p in spec.pairs)])
     target = body.get("targetId", "")

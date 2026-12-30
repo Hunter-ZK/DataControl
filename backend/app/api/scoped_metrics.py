@@ -59,9 +59,9 @@ def browse(period: date, actor: Actor, db: DB, q: Search = "", topic: Search = "
            systemCode: Search = "", frequency: Literal["DAY", "MONTH", "QUARTER", "YEAR", ""] = "",
            timeBehavior: Literal["SNAPSHOT", "FLOW", "AVERAGE", "RATIO", ""] = "",
            hasResult: Literal["yes", "no", ""] = "",
-           datasetId: ID | None = None, reportVersionId: ID | None = None):
+           datasetId: ID | None = None, columnId: ID | None = None, reportVersionId: ID | None = None):
     return registry.project(db, actor, membership(db, actor), period, q=q, topic=topic, kind=kind,
-                            offset=offset, limit=limit, dataset_id=datasetId, report_id=reportVersionId,
+                            offset=offset, limit=limit, dataset_id=datasetId, column_id=columnId, report_id=reportVersionId,
                             system=systemCode, behavior=timeBehavior, frequency=frequency, has_result=hasResult)
 
 

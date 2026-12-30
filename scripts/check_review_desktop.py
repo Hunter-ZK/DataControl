@@ -134,7 +134,7 @@ async def verify_product(clients):
     assert fields["green_balance"]["fieldKind"] == "measure"
     loan = await read("datasets/demo-loan")
     fields = {c["columnName"]: c for c in loan["columns"]}
-    assert fields["org_id"]["fieldKind"] == fields["loan_term_band"]["fieldKind"] == "dimension"
+    assert fields["org_id"]["fieldKind"] == "dimension" and fields["loan_term_band"]["fieldKind"] == "code"
     assert fields["pt_month"]["dateFormat"] == "YYYYMM" and fields["pt_month"]["partitionOrder"] == 1
     assert fields["stat_date"]["isBusinessDate"] and fields["stat_date"]["dateFormat"] == "DATE"
     assert (await read("registry", period=period, q="DC-AREA", kind="codes"))[0]["version"] == 1
@@ -183,7 +183,7 @@ async def verify_product(clients):
     overview = await read("overview", **dates)
     groups = overview["catalogs"]
     keys = ("tables", "fields", "added", "changed", "changes", "active")
-    assert tuple(sum(row[key] for row in groups) for key in keys) == (184, 1900, 30, 48, 53, 70)
+    assert tuple(sum(row[key] for row in groups) for key in keys) == (184, 1902, 30, 48, 53, 70)
     assert overview["total"] == 70
     ledger = await read("overview/history", **dates)
     assert not ledger["drift"] and not ledger["missing"]

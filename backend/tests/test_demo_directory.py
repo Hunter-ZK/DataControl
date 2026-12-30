@@ -38,7 +38,7 @@ def test_seed_counts_match_database_and_refuses_existing_data(demo):
     db, factory, info = demo
     assert run(factory)["status"] == "ok"
     for model, key, expected in (
-        (Dataset, "datasets", 204), (Column, "fields", 2100), (TableLineage, "lineage", 86),
+        (Dataset, "datasets", 204), (Column, "fields", 2102), (TableLineage, "lineage", 86),
         (User, "users", 10), (ScopedKnowledgeRule, "rules", 16),
     ):
         assert db.scalar(select(func.count()).select_from(model)) == info[key] == expected
@@ -302,3 +302,28 @@ def test_authorized_paths_require_contiguous_edges_and_visible_middle(demo):
     db.get(Dataset, b).status = "OFFLINE"
     db.flush()
     assert assets.lineage_paths(a, actor, db, direction="downstream")["data"] == []
+
+
+def test_catalog_order_counts_and_sample_rules(demo, monkeypatch):
+    db, _, _ = demo
+    monkeypatch.setenv("DATACONTROL_DESKTOP_FIXTURE", "1")
+    user = db.get(User, 1)
+    for i, layer in enumerate(reversed(assets.LAYER_ORDER)):
+        db.get(Dataset, f"visible-{i:03}").layer_code = layer
+    db.flush()
+    rows = [item for start in range(0, 184, 46)
+            for item in assets.datasets("", 46, start, user, db)["data"]]
+    order = [assets.LAYER_ORDER.get(item["layerCode"], 6) for item in rows]
+    assert order == sorted(order) and len({r["assetId"] for r in rows}) == 184
+    assert all(r["fieldCount"] and r["grain"] and r["updateFreq"] for r in rows)
+    loan = assets.dataset("demo-loan", user, db)["data"]
+    fields = {f["columnName"]: f for f in loan["columns"]}
+    assert fields["stat_date"]["fieldKind"] == fields["pt_month"]["fieldKind"] == "technical"
+    assert len(fields["pt_month"]["fieldInfo"]["partitionValues"]) == 12
+    assert fields["loan_term_band"]["fieldKind"] == "code"
+    assert [v["value"] for v in fields["loan_term_band"]["codeValues"]] == ["S", "M", "L"]
+    clean = {f["columnName"]: f for f in assets.dataset("demo-loan-clean", user, db)["data"]["columns"]}
+    assert clean["loan_rate"]["fieldInfo"]["weight"] == clean["balance_cny"]["assetId"]
+    assert clean["customer_id"]["fieldInfo"]["aggregation"] == "distinct"
+    monkeypatch.delenv("DATACONTROL_DESKTOP_FIXTURE")
+    assert not assets.dataset("demo-loan", user, db)["data"]["queryProfile"]["inventory"]

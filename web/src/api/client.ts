@@ -778,7 +778,17 @@ export interface ScopedCatalogIndex {
   datasets: number
   fields: number
 }
+export interface Inventory {
+  office?:string; business?:string; shared?:boolean|null; objectType?:string; updateMode?:string
+  batch?:string; asOf?:string; status?:string
+}
+export interface FieldInfo {
+  collection?:string; validation?:string; notes?:string; status?:string; formula?:string; pseudocode?:string
+  additive?:string; aggregation?:'sum'|'weighted'|'distinct'|'count'|null; weight?:string|null; groupBy?:string|null
+  partitionValues?:string[]
+}
 export interface ScopedDataset {
+  fieldCount?:number; grain?:string; updateFreq?:string; dataUpdatedAt?:string; catalogName?:string
   catalogCode?: string
   workspaceCode?: string
   assetId: string
@@ -791,14 +801,16 @@ export interface ScopedDataset {
   matchedFields?: { assetId: string; columnName: string; cnName: string | null }[]
 }
 interface ScopedPage { data: ScopedDataset[]; total?: number; nextOffset?: number | null }
-export type FieldKind = 'dimension'|'measure'|'identifier'|'time'|'attribute'|'technical'|'unknown'
+export type FieldKind = 'dimension'|'measure'|'identifier'|'time'|'attribute'|'technical'|'code'|'business'|'unknown'
 export interface QueryProfile {
+  inventory?:Inventory|null
   state:'approved'|'demo'|'stale'|'withdrawn'|'missing'
   version?: number|null; validFrom?:string|null; validTo?:string|null
   partitionState?:'ordered'|'none'|'unknown'|null; requiredPartition?:boolean|null
   partitionDayOffset?:number|null; snapshotCycle?:string|null
 }
 export interface ScopedColumn {
+  fieldInfo?:FieldInfo; dimensions?:{table:string;label:string;column:string}[]
   fieldKind?:FieldKind; businessRole?:string|null; businessKey?:boolean; isBusinessDate?:boolean
   partitionOrder?:number|null; dateFormat?:string|null; snapshotMeasure?:boolean
   assetId:string; columnName:string; cnName:string|null; dataType:string; description:string|null; ordinalNo:number

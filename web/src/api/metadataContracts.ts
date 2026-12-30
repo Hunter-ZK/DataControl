@@ -16,6 +16,8 @@ export const partitions = {unknown:'待确认', none:'确认无分区', ordered:
 export const cardinalities = {unknown:'基数待确认', one_to_one:'一对一', many_to_one:'多对一'}
 export const stateNames = {pending:'待复核',approved:'已批准',rejected:'已驳回',revoked:'已撤回',stale:'需重新核对',superseded:'已换版'}
 export interface GrainDraft {
+  inventory?:import('./client').Inventory|null
+  fieldInfo?:Record<string,import('./client').FieldInfo>
   fieldKinds?:Record<string,string>; dateFormats?:Record<string,string>; partitionDayOffset?:number
   datasetId:string; grain:string; keys:string[]; roles:Record<string,string>
   tableType:keyof typeof tableTypes; partitionState:keyof typeof partitions; partitionKeys:string[]

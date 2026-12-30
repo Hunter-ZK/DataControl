@@ -288,7 +288,7 @@ def _eligible_versions(db, actor, tenant, scope, day):
 
 
 def project(db, actor, member, day: date, *, q="", topic="", kind="", offset=0, limit=30,
-            metric_id=None, dataset_id=None, report_id=None, system="", frequency="", behavior="", has_result="", agent_scope=None):
+            metric_id=None, dataset_id=None, column_id=None, report_id=None, system="", frequency="", behavior="", has_result="", agent_scope=None):
     """Page visible identities first. Pull their fixed cells, references and dependencies in batches."""
     allowed = permissions.readable_departments(actor.id, member.tenant_id)
     if agent_scope is not None:
@@ -317,10 +317,12 @@ def project(db, actor, member, day: date, *, q="", topic="", kind="", offset=0, 
     if len(terms) > 8:
         raise HTTPException(422, "一次最多组合 8 个关键词。")
     ordering = []
-    if dataset_id or report_id or frequency or has_result or terms:
+    if dataset_id or column_id or report_id or frequency or has_result or terms:
         attached = searchable_bindings(db, actor, member.tenant_id, allowed, day, agent_scope)
         if dataset_id:
             attached = attached.where(Binding.dataset_id == dataset_id)
+        if column_id:
+            attached = attached.where(Binding.column_id == column_id)
         if report_id:
             attached = attached.where(Binding.report_version_id == report_id)
         if frequency:
@@ -328,7 +330,7 @@ def project(db, actor, member, day: date, *, q="", topic="", kind="", offset=0, 
         links = attached.with_only_columns(
             Binding.version_id, Binding.form_code, Binding.item_code, Binding.position, Binding.form_version,
             Binding.table_name, Binding.column_name, Binding.grain, Dataset.biz_name).cte("visible_cells")
-        if dataset_id or report_id or frequency or has_result == "yes":
+        if dataset_id or column_id or report_id or frequency or has_result == "yes":
             source = source.where(Version.id.in_(select(links.c.version_id)))
         if has_result == "no":
             source = source.where(Version.id.not_in(select(links.c.version_id)))

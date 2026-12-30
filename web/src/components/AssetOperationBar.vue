@@ -41,7 +41,7 @@ import { useCapabilities } from '@/api/portalCapabilities'
 import { activityApi, scopedAssetApi } from '@/api/client'
 import { registerAssetOperations, unregisterAssetOperations, type AssetOperation } from '@/composables/assetOperations'
 import { openAssetAgent } from '@/composables/assetAgentDrawer'
-import { kindLabels } from '@/utils/fieldUsage'
+import { fieldKind, kindLabels } from '@/utils/fieldUsage'
 import { createCaseDraft, createDdlDraft, createSelectDraft, makeCsv, type ExportColumn } from '@/utils/assetExport'
 
 type Kind = 'TABLE' | 'COLUMN' | 'METRIC' | 'CODE_TABLE' | 'STANDARD' | 'WORD_ROOT' | 'STAT_SYSTEM'
@@ -191,10 +191,10 @@ async function execute(operation:string) {
     if(operation==='select'){preview('全字段查询模板',createSelectDraft(code.value,props.columns,props.columnsComplete));return}
     if(operation==='dictionary'){
       if(!props.columnsComplete||!props.columns.length)throw Error('字段列表尚未完整加载')
-      const extra=props.scoped?['业务用途','业务角色','主键成员','业务键','时点度量','统计日期字段','分区顺序','日期或分区格式']:[]
-      const lines=[['序号','字段英文名','字段中文名','类型','业务定义','数据标准','码表',...extra],
-        ...props.columns.map(x=>[x.ordinalNo,x.columnName,x.cnName,x.dataType,x.bizDefinition,x.standardNo,x.codeTableNo,
-          ...(props.scoped?[kindLabels[x.fieldKind||'unknown'],x.businessRole,x.isPrimaryKey?'是':'',x.businessKey?'是':'',
+      const extra=props.scoped?['业务用途','业务角色','时点度量','统计日期字段','分区顺序','日期或分区格式']:[]
+      const lines=[['序号','字段英文名','字段中文名','类型','业务定义','码表',...extra],
+        ...props.columns.map(x=>[x.ordinalNo,x.columnName,x.cnName,x.dataType,x.bizDefinition,x.codeTableNo,
+          ...(props.scoped?[kindLabels[fieldKind(x)],x.businessRole,
             x.snapshotMeasure?'是':'',x.isBusinessDate?'是':'',x.partitionOrder,x.dateFormat==='manual'?'非日期分区':x.dateFormat]:[])])]
       download(makeCsv(lines),'datacontrol_dictionary.csv','text/csv;charset=utf-8');return
     }

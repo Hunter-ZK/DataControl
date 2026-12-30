@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { fieldKind } from '@/utils/fieldUsage'
 import { computed, ref, watch } from 'vue'
 import { ChevronDown, ListChecks } from 'lucide-vue-next'
 import type { ScopedColumn } from '@/api/client'
@@ -23,9 +24,8 @@ const matches=computed(()=>{
   const names=new Set(terms.value)
   return props.columns.filter(c=>{
     if(onlyChosen.value && !selected.value.has(c.assetId))return false
-    if(group.value==='key' ? !(c.isPrimaryKey||c.businessKey) :
-      group.value==='period' ? !(c.isBusinessDate||c.partitionOrder) :
-      group.value && (c.fieldKind||'unknown')!==group.value)return false
+    if(group.value==='period' ? !(c.isBusinessDate||c.partitionOrder) :
+      group.value && fieldKind(c)!==group.value)return false
     const key=c.columnName.toLowerCase(),cn=(c.cnName||'').toLowerCase()
     return terms.value.length>1 ? names.has(key)||names.has(cn) : !terms.value.length || key.includes(terms.value[0])||cn.includes(terms.value[0])
   })
@@ -67,7 +67,7 @@ function pick(cols:ScopedColumn[],add:boolean,replace=false){
         <select v-model="group" aria-label="按字段用途选择">
           <option value="">全部用途</option>
           <option v-for="g in groups" :key="g.key" :value="g.key">{{g.label}} · {{g.count}}</option>
-          <option value="key">主键或业务键</option><option value="period">统计日期与分区</option>
+          <option value="period">统计日期与分区</option>
         </select>
         <button :aria-pressed="onlyChosen" @click="onlyChosen=!onlyChosen">只看已选</button>
       </div>
@@ -86,7 +86,7 @@ function pick(cols:ScopedColumn[],add:boolean,replace=false){
         <label v-for="col in visible" :key="col.assetId">
           <input type="checkbox" :checked="selected.has(col.assetId)" :value="col.assetId" :disabled="disabled"
             @change="pick([col],($event.target as HTMLInputElement).checked)"/>
-          <span><code>{{col.columnName}}</code>{{col.cnName}} · {{kindLabels[col.fieldKind||'unknown']}}</span>
+          <span><code>{{col.columnName}}</code>{{col.cnName}} · {{kindLabels[fieldKind(col)]}}</span>
         </label>
         <p v-if="!visible.length">没有匹配字段，已选字段保持不变。</p>
       </div>

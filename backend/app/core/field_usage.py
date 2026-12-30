@@ -29,6 +29,8 @@ def validate_formats(body, fields):
 
 def _fixture_type(c):
     # Exact, explicitly scoped demo dictionary. Numeric codes are not measures.
+    if c.column_name == "loan_term_band":
+        return "code"
     if c.column_name in {"org_id", "currency", "green_class", "loan_term_band", "loan_type", "client_region",
                          "org_region", "old_region", "region", "taxonomy_version", "deposit_type", "size_class",
                          "risk_level", "country", "direction", "bill_type", "bond_type", "horizon_days"}:
@@ -36,12 +38,12 @@ def _fixture_type(c):
     if c.column_name in {"pt_month", "revision", "close_time", "valid_flag", "check_state"}:
         return "technical"
     if c.column_name in {"batch_no", "line_no", "item_code", "form_code", "check_code"}:
-        return "identifier"
+        return "business"
     if c.data_type in ("DATE", "TIMESTAMP"):
-        return "time"
+        return "business"
     if c.unit or c.data_type.startswith("DECIMAL"):
         return "measure"
-    return "dimension" if c.is_primary_key or c.code_table_no else "attribute"
+    return "code" if c.code_table_no else "business"
 
 
 def _profile(db, row, cols, scope):
@@ -68,19 +70,70 @@ def _profile(db, row, cols, scope):
         return {"state": "stale"}
 
 
+def _dimension_bindings(db, scope, key):
+    # Only approved, current and revalidated joins within this same department.
+    from backend.app.core.metadata_contracts import Catalog, enabled
+    from backend.app.core.scoped_events import local_time
+    from datetime import datetime, timezone
+    if not enabled() or not db.scalar(select(MetadataContract.id).where(
+        MetadataContract.dataset_id == key, MetadataContract.kind == "join",
+        MetadataContract.tenant_id == scope.tenant_id, MetadataContract.department_id == scope.department_id,
+        MetadataContract.status == "approved").limit(1)):
+        return {}
+    day = local_time(datetime.now(timezone.utc)).date()
+    catalog = Catalog(db, scope.tenant_id, [scope.department_id], period=day, focus=key)
+    result = {}
+    for link in catalog.joins(key):
+        target = link["targetId"]
+        if catalog.assets[target].layer_code != "DIM":
+            continue
+        for pair in link["pairs"]:
+            result.setdefault(pair["left"], []).append(dict(
+                table=catalog.assets[target].table_name, label=catalog.assets[target].biz_name,
+                column=catalog.fields[target][pair["right"]].column_name))
+    return result
+
+
+def _sample_info(row, names, c):
+    name = c.column_name
+    if name == "pt_month":
+        return dict(collection="按统计日提取年月。", validation="六位年月，必须与统计日同月。",
+                    partitionValues=[f"2026{month:02}" for month in range(1, 13)])
+    if name == "stat_date":
+        return dict(collection="取报文所属统计日。", validation="不得为空，必须是有效日期。")
+    if name == "org_id":
+        return dict(collection="取报文中的报送机构代码，保留前导零。", validation="必填，按统计日核验机构有效性。")
+    if name == "loan_term_band":
+        return dict(collection="按原始合同期限分档。", validation="必须命中期限档次码表。", notes="可按档次分组，不使用剩余期限。")
+    if row.asset_id == "demo-loan-clean":
+        if name == "loan_rate":
+            return dict(collection="取统计日有效合同利率。", validation="核对百分数单位及有效余额。", aggregation="weighted",
+                        weight=names["balance_cny"], additive="不可加", formula="Σ(年利率 × 折人民币余额) ÷ Σ折人民币余额",
+                        pseudocode="仅保留利率非空、余额为正的记录，按余额加权；无有效权重时返回空。")
+        if name == "customer_id":
+            return dict(aggregation="distinct", collection="取统一客户编号。", validation="缺失编号不参与去重计数。",
+                        notes="按组内不同客户编号统计客户数，各组人数不能直接相加。")
+    if name in {"loan_balance", "balance", "balance_cny", "green_balance"} and row.layer_code in {"DWS", "DWD"}:
+        return dict(aggregation="sum", groupBy=names["currency"] if name == "balance" else None,
+                    additive="半可加", formula=f"同一统计日、同币种内汇总{c.cn_name}",
+                    pseudocode=f"限定统计日，按所选维度对 {name} 求和，禁止跨期累加。")
+    return {}
+
+
 def field_usage(db, row, cols, demo):
     scope = db.get(AssetScope, row.asset_id)
     if not scope or row.owner_tenant_id != scope.tenant_id:
         return {"state": "missing"}, {}
     spec = _profile(db, row, cols, scope)
+    by_name = {c.column_name: c.asset_id for c in cols}
     if not spec and demo:
-        by_name = {c.column_name: c.asset_id for c in cols}
         stat = by_name.get("stat_date")
         part = by_name.get("pt_month")
         spec = dict(state="demo", businessDate=stat, partitionKeys=[part] if part else [],
                     partitionState="ordered" if part else "none", requiredPartition=bool(part),
                     dateFormats={**({stat: "DATE"} if stat else {}), **({part: "YYYYMM"} if part else {})})
     spec = spec or {"state": "missing"}
+    dimensions = _dimension_bindings(db, scope, row.asset_id) if spec["state"] == "approved" else {}
     dates = spec.get("dateFormats", {})
     partition = spec.get("partitionKeys", [])
     result = {}
@@ -89,8 +142,8 @@ def field_usage(db, row, cols, demo):
         business = spec.get("businessDate") == key
         position = partition.index(key) + 1 if key in partition else None
         role = spec.get("fieldKinds", {}).get(key)
-        if not role and business:
-            role = "time"
+        if business or position:
+            role = "technical"
         if not role and key in spec.get("snapshotMeasures", []):
             role = "measure"
         if not role and demo and spec["state"] in {"approved", "demo"}:
@@ -98,9 +151,17 @@ def field_usage(db, row, cols, demo):
         fmt = dates.get(key)
         if (business or position) and not fmt and c.data_type.strip().upper() == "DATE":
             fmt = "DATE"
-        result[key] = dict(fieldKind=role or "unknown", businessRole=spec.get("roles", {}).get(key),
+        info = spec.get("fieldInfo", {}).get(key, {})
+        if demo and spec["state"] in {"demo", "approved"} and not info:
+            info = _sample_info(row, by_name, c)
+        result[key] = dict(fieldInfo=info, dimensions=dimensions.get(key, []), fieldKind=role or "unknown", businessRole=spec.get("roles", {}).get(key),
                            businessKey=key in spec.get("keys", []), isBusinessDate=business,
                            partitionOrder=position, dateFormat=fmt, snapshotMeasure=key in spec.get("snapshotMeasures", []))
     policy = {k: spec.get(k) for k in ("state", "version", "validFrom", "validTo", "partitionState",
                                         "requiredPartition", "partitionDayOffset", "snapshotCycle")}
+    policy["inventory"] = spec.get("inventory")
+    if demo and spec["state"] in {"demo", "approved"} and not policy["inventory"]:
+        policy["inventory"] = dict(office="金融统计指导处（演示）", objectType="TABLE", shared=False,
+                                   updateMode="快照" if row.layer_code == "DWS" else None,
+                                   batch="演示盘点 2026", asOf="2026-12-31", status="待确认")
     return policy, result

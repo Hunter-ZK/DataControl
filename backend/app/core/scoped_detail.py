@@ -46,7 +46,9 @@ def project(db, actor, row, allowed):
         history.append({"id": "import", "changeDate": local_time(imported),
                         "changeType": "新增登记", "content": "已通过核准字典首次登记。"})
         history.sort(key=lambda item: item["changeDate"], reverse=True)
-    return {"techOwner": row.tech_owner, "bizOwner": row.biz_owner, "updateFreq": row.update_freq,
+    from backend.app.db.models import Catalog
+    category = db.get(Catalog, row.catalog_code)
+    return {"catalogName": category.catalog_name if category else None, "techOwner": row.tech_owner, "bizOwner": row.biz_owner, "updateFreq": row.update_freq,
             "dataUpdatedAt": row.data_updated_at, "scheduleDesc": row.schedule_desc, "scheduleNode": row.schedule_node,
             "bizDefinition": row.biz_definition, "dataSourceDesc": row.data_source_desc, "grain": row.grain,
             "statCaliber": row.stat_caliber, "usageNotes": row.usage_notes,
