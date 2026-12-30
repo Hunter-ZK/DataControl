@@ -56,3 +56,59 @@ def test_memory_and_opted_out_databases_keep_their_journal(tmp_path, monkeypatch
         _configure_sqlite(db, None)
         assert db.execute("PRAGMA journal_mode").fetchone() == mode
         assert db.execute("PRAGMA foreign_keys").fetchone() == (1,)
+
+
+def test_concurrent_first_connections_enable_wal(tmp_path, monkeypatch):
+    import sqlite3
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import closing
+    from threading import Barrier
+    from backend.app.db.session import _configure_sqlite
+
+    monkeypatch.setenv("DATACONTROL_SQLITE_WAL", "1")
+    path = tmp_path / "workers.db"
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("CREATE TABLE sample (v INTEGER)")
+    ready = Barrier(2, timeout=10)
+
+    def connect(_):
+        with closing(sqlite3.connect(path)) as db:
+            ready.wait()
+            _configure_sqlite(db, None)
+            return db.execute("PRAGMA journal_mode").fetchone()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(connect, range(2))) == [("wal",), ("wal",)]
+
+
+@pytest.mark.parametrize("error_name", ["SQLITE_BUSY", "SQLITE_LOCKED"])
+def test_wal_rechecks_mode_after_a_competing_switch(error_name):
+    import sqlite3
+    from unittest.mock import Mock, call
+    from backend.app.db.session import _ensure_sqlite_wal
+
+    lock = sqlite3.OperationalError("competing switch")
+    lock.sqlite_errorcode = getattr(sqlite3, error_name)
+    cursor = Mock()
+    cursor.execute.side_effect = [cursor, lock, cursor]
+    cursor.fetchone.side_effect = [("delete",), ("wal",)]
+    _ensure_sqlite_wal(cursor)
+    assert cursor.execute.call_args_list == [
+        call("PRAGMA journal_mode"), call("PRAGMA journal_mode = WAL"), call("PRAGMA journal_mode"),
+    ]
+
+
+@pytest.mark.parametrize(("error_name", "attempts"), [("SQLITE_BUSY", 5), ("SQLITE_READONLY", 1)])
+def test_wal_stops_on_persistent_lock_or_non_lock_error(error_name, attempts):
+    import sqlite3
+    from unittest.mock import Mock
+    from backend.app.db.session import _ensure_sqlite_wal
+
+    error = sqlite3.OperationalError("cannot read journal mode")
+    error.sqlite_errorcode = getattr(sqlite3, error_name)
+    cursor = Mock()
+    cursor.execute.side_effect = error
+    with pytest.raises(sqlite3.OperationalError) as caught:
+        _ensure_sqlite_wal(cursor)
+    assert caught.value is error
+    assert cursor.execute.call_count == attempts

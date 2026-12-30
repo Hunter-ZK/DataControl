@@ -303,11 +303,13 @@ def test_isolated_worker_processes_resume_persisted_jobs(setup):
         target = db.get_bind().url.render_as_string(hide_password=False)
 
     def worker(_):
-        return subprocess.run([sys.executable, "scripts/scoped_worker.py", "--once"],
-                              cwd=Path(__file__).resolve().parents[2], check=True, capture_output=True,
-                              timeout=40, text=True,
-                              env={**os.environ, "DATACONTROL_ENV": "test",
-                                   "DATACONTROL_DATABASE_URL": target}).stdout.strip()
+        result = subprocess.run([sys.executable, "scripts/scoped_worker.py", "--once"],
+                                cwd=Path(__file__).resolve().parents[2], capture_output=True,
+                                timeout=40, text=True,
+                                env={**os.environ, "DATACONTROL_ENV": "test",
+                                     "DATACONTROL_DATABASE_URL": target})
+        assert result.returncode == 0, f"worker exit {result.returncode}: {result.stdout} {result.stderr}"
+        return result.stdout.strip()
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert list(pool.map(worker, range(2))) == ["scoped work awaiting_review"] * 2
     for key_id in tasks:
