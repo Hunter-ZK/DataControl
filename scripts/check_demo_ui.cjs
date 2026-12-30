@@ -6,8 +6,9 @@ async function continueTask(page) {
   const origin = 'http://127.0.0.1:5173'
   const work = origin + '/api/v1/scoped/work'
   const headers = {Origin:origin, 'X-DataControl-Client':'browser'}
-  const tasks = (await (await page.request.get(work)).json()).data
-  const pending = tasks.find(t=>t.status==='awaiting_input')
+  const tasks = (await (await page.request.get(work+'?bucket=todo&kind=extraction')).json()).data
+  const pending = tasks.find(t=>t.status==='awaiting_input' && t.reportBinding?.reportCode==='H01')
+  expect(pending?.reportBinding).toMatchObject({position:'D15',name:'住房贷款余额'})
   const path = work+'/'+pending.id
   async function decide(task,action,extra={}) {
     const data = {action, requestKey:crypto.randomUUID(), version:task.version, ...extra}
@@ -21,7 +22,9 @@ async function continueTask(page) {
   await expect.poll(async()=>(await latest()).status,{timeout:15000}).toBe('awaiting_review')
   const ready=await latest()
   expect(ready.result.sqlExecuted).toBe(false)
-  expect((await decide(ready,'approve')).status).toBe('completed')
+  const done=await decide(ready,'approve')
+  expect(done.status).toBe('completed')
+  return done
 }
 async function main() {
   const home = process.env.DC_DEMO_HOME
@@ -51,12 +54,23 @@ async function main() {
     const side=await start.locator('.sidebar').boundingBox()
     expect(side.x+side.width).toBeLessThanOrEqual((await hero.boundingBox()).x)
     await homeSearch.fill('绿色贷款')
-    await homeSearch.press('Enter')
-    await expect(hero.locator('.home-search-results')).toContainText('7 张表')
-    await hero.getByRole('button',{name:'关闭检索结果'}).click()
-    await start.locator('.overview-panel').getByRole('button',{name:'详情'}).click()
-    await expect(start.getByRole('heading',{name:'数据资产概览'})).toBeVisible()
-    await expect(start.locator('.dc-stat').first()).toContainText('184')
+    const preview=hero.getByRole('region',{name:'资产检索结果'})
+    await expect(preview).toContainText('7 张表')
+    await expect(preview).toContainText('DWS_GREEN_MONTHLY')
+    await preview.getByRole('button',{name:'关闭检索结果'}).click()
+    await expect(preview).toBeHidden()
+    await start.locator('.overview-panel').getByRole('button',{name:'当前可见范围详情'}).click()
+    await expect(start.getByRole('heading',{name:'数据概览',exact:true})).toBeVisible()
+    const figures=start.getByRole('region',{name:'当前存量与期间变化'})
+    await expect(figures.getByRole('article').locator('strong')).toHaveText(/^184\s*张$/)
+    // Use the seeded month instead of depending on the CI runner's clock.
+    await start.getByLabel('开始日期').fill('2026-12-01')
+    await start.getByLabel('结束日期').fill('2026-12-31')
+    await start.getByRole('button',{name:'查询',exact:true}).click()
+    await expect(figures.getByRole('button').locator('strong')).toHaveText([/^30\s*张$/,/^48\s*张$/,/^70\s*张$/])
+    await start.getByRole('table',{name:'各业务动态'}).getByRole('button',{name:'绿色贷款变更3 张'}).click()
+    await expect(start.getByRole('heading',{name:/表清单.*绿色贷款 · 变更 · 3 张/})).toBeVisible()
+    await expect(start.getByRole('table',{name:'表清单'}).locator('tbody tr')).toHaveCount(3)
     await start.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'首页'}).click()
     await expect(homeSearch).toBeVisible()
     await start.setViewportSize({width:390,height:844})
@@ -188,14 +202,26 @@ async function main() {
     await expect(start.locator('.detail-head h1')).toHaveText('绿色贷款 · 月度汇总')
     await start.getByRole('button',{name:'返回个人中心'}).click()
     await expect(start.locator('.saved')).toContainText('DWS_GREEN_MONTHLY')
-    for(const entry of ['资产检索','资产目录']){
-      await start.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:entry,exact:true}).click()
-      const query=start.getByPlaceholder('检索表名、字段名或中文名称')
+    // Enter opens cross-type discovery. The table group leads to the full field search.
+    const navigation=start.getByRole('navigation',{name:'主导航'})
+    await navigation.getByRole('button',{name:'首页',exact:true}).click()
+    await homeSearch.fill('绿色贷款')
+    await homeSearch.press('Enter')
+    await expect(start.getByRole('heading',{name:'全局检索',exact:true})).toBeVisible()
+    await expect(start.getByLabel('跨类型关键词')).toHaveValue('绿色贷款')
+    const tables=start.getByRole('region',{name:'表与字段',exact:true})
+    await expect(tables.getByRole('article')).toHaveCount(4)
+    await tables.getByRole('button',{name:/查看全部 7$/}).click()
+    const fieldSearch=start.getByRole('searchbox',{name:'资产搜索',exact:true})
+    await expect(fieldSearch).toHaveValue('绿色贷款')
+    await expect(start.getByText(/匹配 7 张授权表/)).toBeVisible()
+    const table=start.getByRole('button',{name:'绿色贷款 · 月度汇总',exact:true})
+    async function checkDetailReturn(query, quickView){
       await query.fill('DWS_GREEN_MONTHLY')
       await query.press('Enter')
-      const table=start.getByRole('button',{name:'绿色贷款 · 月度汇总',exact:true})
+      await expect(start.getByText(/匹配 1 张授权表/)).toBeVisible()
       await expect(table).toBeVisible()
-      if(entry==='资产检索'){
+      if(quickView){
         await start.getByRole('button',{name:'速览 绿色贷款 · 月度汇总'}).click()
         await start.getByRole('button',{name:/打开完整详情/}).click()
       }else await table.click()
@@ -203,19 +229,20 @@ async function main() {
       await start.getByRole('button',{name:'返回检索结果'}).click()
       await expect(query).toHaveValue('DWS_GREEN_MONTHLY')
       await expect(table).toBeFocused()
-      if(entry==='资产检索'){
-        await query.fill('green_balance')
-        await query.press('Enter')
-        const match=start.locator('.dataset-entry').filter({has:table})
-        await match.getByRole('button',{name:'查看字段 green_balance',exact:true}).click()
-        await expect(start.locator('.field-profile')).toContainText('DECIMAL')
-        await start.keyboard.press('Escape')
-        await expect(start.locator('.field-profile')).toBeHidden()
-        await start.goBack()
-        await expect(query).toHaveValue('green_balance')
-        await expect(table).toBeFocused()
-      }
     }
+    await checkDetailReturn(fieldSearch,true)
+    await fieldSearch.fill('green_balance')
+    await fieldSearch.press('Enter')
+    const match=start.locator('.dataset-entry').filter({has:table})
+    await match.getByRole('button',{name:'查看字段 green_balance',exact:true}).click()
+    await expect(start.locator('.field-profile')).toContainText('DECIMAL')
+    await start.keyboard.press('Escape')
+    await expect(start.locator('.field-profile')).toBeHidden()
+    await start.goBack()
+    await expect(fieldSearch).toHaveValue('green_balance')
+    await expect(table).toBeFocused()
+    await navigation.getByRole('button',{name:'资产目录',exact:true}).click()
+    await checkDetailReturn(start.getByLabel('检索目录内资产'),false)
     console.log('390px, tab shortcuts, refresh, dictionary filter, SQL drafts, history, profile, quick view and catalog OK')
     console.log('Full dataset, field drill-down, code values, relations, schedule, export and favorites OK')
     await start.goto('http://127.0.0.1:5173/scoped')
@@ -234,7 +261,7 @@ async function main() {
     for(const [role,count] of [['reader',0],['basic',0],['analyst',10],['external',10]]) {
       const page=await open(role)
       await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'资产目录',exact:true}).click()
-      const search=page.getByPlaceholder('检索表名、字段名或中文名称')
+      const search=page.getByLabel('检索目录内资产')
       async function find(q,n) {
         await search.fill(q)
         await search.press('Enter')
@@ -357,11 +384,23 @@ async function main() {
         if(process.env.DEMO_CAPTURE) await page.screenshot({path:process.env.DEMO_CAPTURE+'.agent.png'})
         await page.getByLabel('问题或表项名称').fill('绿色贷款余额的取数字段是什么？')
         await page.getByRole('button',{name:'核对依据',exact:true}).click()
-        await expect(page.getByText(/green_balance/).first()).toBeVisible()
-        await page.getByRole('button',{name:'任务与成果'}).click()
-        await expect(page.getByText(/住房贷款/).first()).toBeVisible()
+        await expect(page.locator('.response .evidence .mapping')).toContainText('DWS_GREEN_MONTHLY.green_balance')
+        await page.getByRole('navigation',{name:'工作区'}).getByRole('button',{name:'任务与成果'}).click()
+        const work=page.getByRole('region',{name:'我的长任务'})
+        await work.getByRole('button',{name:'待处理',exact:true}).click()
+        // Agent titles identify the source table. The original item name belongs to its binding.
+        await work.getByRole('button',{name:/住房按揭贷款.*待补充/}).click()
+        await expect(work.locator('.source-proof')).toContainText('H01 · D15 · 住房贷款余额 v1')
         if(process.env.DEMO_CAPTURE) await page.screenshot({path:process.env.DEMO_CAPTURE+'.tasks.png'})
-        await continueTask(page)
+        const done=await continueTask(page)
+        await work.getByRole('button',{name:'成果',exact:true}).click()
+        await work.getByRole('button',{name:/住房按揭贷款.*字段定位已复核/}).click()
+        await expect(work.getByRole('heading',{name:done.question,exact:true})).toBeVisible()
+        const artifact=page.waitForEvent('download')
+        await work.getByRole('button',{name:'重验并导出成果'}).click()
+        const text=fs.readFileSync(await (await artifact).path(),'utf-8')
+        for(const line of ['本人已复核','DWS_MORTGAGE_MONTHLY','2026-11-30','H01 · D15 · 住房贷款余额 · v1',
+            'mortgage_balance','未执行 SQL','取数前待核对'])expect(text).toContain(line)
       }
       await page.close()
       console.log('Portal',role,'OK')

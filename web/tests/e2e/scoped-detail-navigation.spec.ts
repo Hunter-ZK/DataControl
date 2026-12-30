@@ -56,7 +56,7 @@ test('翻页后打开字段，返回保留查询、页码和焦点',async({page}
 test('命令面板跟随字段抽屉，关闭后恢复当前表，撤权后不能继续生成',async({page})=>{
   const {withdraw}=await fixture(page)
   await page.goto('/scoped/profile')
-  await page.locator('.saved button').first().click()
+  await page.locator('.saved').getByRole('button',{name:'月末贷款 · dws.loan',exact:true}).click()
   await page.getByRole('tab',{name:'字段信息'}).click()
   await page.getByRole('button',{name:'balance',exact:true}).click()
   await expect(page.locator('.field-profile')).toBeVisible()
@@ -83,7 +83,7 @@ test('命令面板跟随字段抽屉，关闭后恢复当前表，撤权后不�
 test('详情刷新保留当前页签，撤权后刷新不能重现旧表',async({page})=>{
   const {withdraw}=await fixture(page)
   await page.goto('/scoped/profile')
-  await page.locator('.saved button').first().click()
+  await page.locator('.saved').getByRole('button',{name:'月末贷款 · dws.loan',exact:true}).click()
   await page.getByRole('tab',{name:'调度与运行'}).click()
   await page.reload()
   await expect(page.locator('.detail-head h1')).toHaveText('月末贷款')
@@ -98,7 +98,7 @@ test('详情刷新保留当前页签，撤权后刷新不能重现旧表',async(
 test('可读完直接血缘和已发布规则的后续页，从收藏回到个人中心',async({page})=>{
   await fixture(page)
   await page.goto('/scoped/profile')
-  await page.locator('.saved button').first().click()
+  await page.locator('.saved').getByRole('button',{name:'月末贷款 · dws.loan',exact:true}).click()
   await expect(page.locator('.detail-head h1')).toHaveText('月末贷款')
   await page.getByRole('button',{name:'加载更多规则'}).click()
   await expect(page.getByText('抽样规则50 · v1')).toBeVisible()
