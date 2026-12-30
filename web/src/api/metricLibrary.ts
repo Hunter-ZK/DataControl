@@ -167,3 +167,11 @@ export const agentMetricApi: Pick<typeof metricApi,'list'|'detail'|'assess'> = {
   assess: async (id, body, signal) =>
     (await http.post<{data: MetricDecision[]}>(agentPath(id) + '/assess', body, {signal})).data.data,
 }
+
+// Explanatory guidance only. The registry decides whether each result is reusable.
+export const useNotes: Record<TimeBehavior,string> = {
+  SNAPSHOT: '时点数不能跨期相加',
+  FLOW: '合并前排查累计值与期间重叠',
+  RATIO: '合并时用分子、分母重算',
+  AVERAGE: '合并前核对权重和统计范围',
+}
