@@ -5,7 +5,7 @@
     npm --prefix admin-web run build
     python scripts/check_review_desktop.py
 
-只使用新建的临时 SQLite 样本。0032 通过迁移及合成目录构造，无需旧安装包。
+只使用新建的临时 SQLite 样本。0032 与 0033 通过迁移及合成目录构造，无需旧安装包。
 HTTP 通过 ASGI 在进程内传递，不覆盖真实端口、浏览器交互或安装包验收。
 """
 import asyncio
@@ -41,7 +41,8 @@ def seed_previous(home):
     from alembic.config import Config
     config = Config()
     config.set_main_option("script_location", "migrations")
-    command.upgrade(config, "20261227_0032")
+    review = home.name == "review"
+    command.upgrade(config, "20261229_0033" if review else "20261227_0032")
     from backend.app.core import agent_policy, metadata_contracts
     from backend.app.core.security import hash_password
     from backend.app.db.session import SessionLocal, engine
@@ -54,10 +55,14 @@ def seed_previous(home):
         agent_policy.seed_demo(db, list(_tables(db)))
         totals["users"] += int(ensure_policy_checker(db, encoded))
         metadata_contracts.seed_demo(db)
+        if review:
+            from backend.app.demo_directory import add_demo_maintainer
+            add_demo_maintainer(db, encoded)
+            totals["users"] += 1
     engine.dispose()
     # Controlled edits are confined to the fixture. All surface actions use real sessions.
     with closing(sqlite3.connect(path)) as db, db:
-        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='biz_metadata_correction'").fetchone()
+        assert bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='biz_metadata_correction'").fetchone()) == review
         for sql in (
             "DELETE FROM sys_role_binding WHERE id='reader-a2-AUTHOR'",
             "DELETE FROM sys_agent_tool_grant",
@@ -68,7 +73,7 @@ def seed_previous(home):
         ):
             assert db.execute(sql).rowcount == 1
     demo.save(folder / "sample.json", {"password": password, "initial": totals})
-    demo.save(home / "active.json", {"name": folder.name, "edition": "2026.12.27-agent2"})
+    demo.save(home / "active.json", {"name": folder.name, "edition": "2026.12.29-review1" if review else "2026.12.27-agent2"})
 
 
 def fingerprint(path):
@@ -80,13 +85,16 @@ def verify_upgrade(old, new):
     with closing(sqlite3.connect(new)) as db:
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-        assert db.execute("SELECT version_num FROM alembic_version").fetchall() == [("20261229_0033",)]
+        assert db.execute("SELECT version_num FROM alembic_version").fetchall() == [("20261230_0036",)]
         assert db.execute("SELECT count(*) FROM biz_metadata_correction").fetchone() == (0,)
+        for name in ("biz_metric_case", "biz_reference_version"):
+            assert db.execute(f"SELECT count(*) FROM {name}").fetchone() == (0,)
+        assert db.execute("SELECT DISTINCT kind FROM biz_inventory_point").fetchall() == [("baseline",)]
         db.execute("ATTACH DATABASE ? AS prior", (str(old),))
         for table in ("ast_column", "rel_column_lineage", "sys_user", "sys_membership",
                       "sys_role_binding", "sys_agent_tool_grant", "sys_agent_classification",
                       "sys_metadata_contract", "sys_scoped_role_permission"):
-            added = int(table in ("sys_user", "sys_membership", "sys_role_binding"))
+            added = int(old.parent.parent.name != "review" and table in ("sys_user", "sys_membership", "sys_role_binding"))
             assert not db.execute(f"SELECT * FROM prior.{table} EXCEPT SELECT * FROM main.{table}").fetchall(), table
             counts = f"SELECT (SELECT count(*) FROM main.{table}) - (SELECT count(*) FROM prior.{table})"
             assert db.execute(counts).fetchone() == (added,), table
@@ -119,6 +127,21 @@ async def verify_product(clients):
         return response.raise_for_status().json()["data"]
 
     period = "2026-09-30"
+    table = await read("datasets/demo-green")
+    assert table["queryProfile"]["state"] == "approved"
+    fields = {c["columnName"]: c for c in table["columns"]}
+    assert fields["stat_date"]["isBusinessDate"] and fields["stat_date"]["partitionOrder"] == 1
+    assert fields["green_balance"]["fieldKind"] == "measure"
+    loan = await read("datasets/demo-loan")
+    fields = {c["columnName"]: c for c in loan["columns"]}
+    assert fields["org_id"]["fieldKind"] == fields["loan_term_band"]["fieldKind"] == "dimension"
+    assert fields["pt_month"]["dateFormat"] == "YYYYMM" and fields["pt_month"]["partitionOrder"] == 1
+    assert fields["stat_date"]["isBusinessDate"] and fields["stat_date"]["dateFormat"] == "DATE"
+    assert (await read("registry", period=period, q="DC-AREA", kind="codes"))[0]["version"] == 1
+    assert (await read("registry", period="2026-11-30", q="DC-AREA", kind="codes"))[0]["version"] == 2
+    cases = await read("metric-cases", period=period)
+    assert len(cases) == 2 and all(r["canUse"] for r in cases)
+    assert [r["code"] for r in await read("metric-cases", period="2026-11-30") if r["canUse"]] == ["LOAN_BALANCE"]
     candidates = {m["code"]: m for m in await read("metrics", q="存款余额", period=period)}
     assert candidates["DEPOSIT_AVG"]["timeBehavior"] == "AVERAGE"
     for code, outcome in (("DEPOSIT_END", "AGGREGATE"), ("DEP_Q", "REJECT")):
@@ -160,8 +183,17 @@ async def verify_product(clients):
     overview = await read("overview", **dates)
     groups = overview["catalogs"]
     keys = ("tables", "fields", "added", "changed", "changes", "active")
-    assert tuple(sum(row[key] for row in groups) for key in keys) == (184, 1898, 30, 48, 53, 70)
+    assert tuple(sum(row[key] for row in groups) for key in keys) == (184, 1900, 30, 48, 53, 70)
     assert overview["total"] == 70
+    ledger = await read("overview/history", **dates)
+    assert not ledger["drift"] and not ledger["missing"]
+    assert [ledger["totals"][key] for key in ("opening", "closing", "changed", "revisions", "balance")] == [
+        154, 184, 48, 53, 0]
+    events = await read("overview/history", catalog="green", kind="changed", **dates)
+    event = next(r for r in events["rows"] if r["tableName"] == "DWS_GREEN_MONTHLY")
+    info = await read("overview/history/" + event["pointId"], period="2026-12-30")
+    assert "G01" in {item["reportCode"] for item in info["impact"]["reports"]}
+    assert "GREEN_BALANCE" in {item["code"] for item in info["impact"]["metrics"]}
     changed = await read("overview", catalog="green", kind="changed", **dates)
     assert changed["total"] == 3 and all(row["catalog"] == "green" for row in changed["items"])
 
@@ -274,7 +306,10 @@ def main():
         fresh, previous = Path(folder) / "fresh", Path(folder) / "previous"
         fresh.mkdir()
         previous.mkdir()
-        for function, home in ((seed_previous, previous), (check, previous), (check, fresh)):
+        review = Path(folder) / "review"
+        review.mkdir()
+        for function, home in ((seed_previous, previous), (check, previous), (seed_previous, review),
+                               (check, review), (check, fresh)):
             process = ctx.Process(target=function, args=(home,))
             process.start()
             process.join()

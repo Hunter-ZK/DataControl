@@ -2,6 +2,8 @@
 
 适用分支为 `feature/review-remediation-20261229`，起点为 `feature/native-detail-recovery-20261224` 的 `3c16971`。沿用现有门户、管理中心和 Agent 的职责划分。此次验收使用本机合成元数据。桌面版不接生产明细，不执行取数 SQL，不调用外部模型。
 
+本页保留 12 月 29 日的验收记录。当前版本的字段、常用 SQL、升级方式和治理路径见[业务治理验收](business-governance.md)。
+
 ## 先看这三个场景
 
 关闭旧版启动窗口。在仓库根目录双击 `Start-Mac.command` 或 `Start-Windows.cmd`。首次运行需联网准备依赖，源码版会自动构建两个前端。已有样本请用 Start，Refresh 会新建一套演练样本。右上角头像可以切换身份。同一端共用登录状态，更换身份前先关闭该端的旧页面。
