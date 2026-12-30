@@ -23,6 +23,18 @@ def project(db, actor, row, allowed):
     cols = sorted(row.columns, key=lambda c: (c.ordinal_no, c.asset_id))
     codes = current_codes(db, actor, key, codes)
     profile, roles = field_usage(db, row, cols, demo)
+    # A declared sample relationship is descriptive only. Never pass it to the
+    # join planner, or display it outside this fixture's authorized projection.
+    if demo and key == "demo-loan" and profile["state"] == "demo":
+        from backend.app.db.models import Dataset, Column
+        target = db.scalar(select(Dataset).where(
+            Dataset.asset_id.in_(allowed), Dataset.asset_id == "ref-org", Dataset.layer_code == "DIM",
+            Dataset.table_name == "DIM_ORG", Dataset.biz_definition.startswith("【合成元数据】"),
+            Dataset.columns.any((Column.column_name == "org_id") & (Column.asset_id == "ref-org-0"))))
+        for c in cols:
+            if target and c.column_name == "org_id" and c.asset_id == "demo-loan-1":
+                roles[c.asset_id]["dimensions"] = [dict(table=target.table_name, column="org_id",
+                                                       label="演示关联 · 报送机构维表，按同一统计日匹配")]
     links = field_links(db, allowed, key)
     changes = db.scalars(select(ChangeLog).where(ChangeLog.dataset_id == key)
                          .order_by(ChangeLog.change_date.desc(), ChangeLog.id.desc()).limit(51)).all()

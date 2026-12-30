@@ -24,7 +24,7 @@ git clone -b feature/native-detail-recovery-20261224 --single-branch https://git
 | 勾选 | 操作 | 预期 |
 | --- | --- | --- |
 | [ ] 当前表 | 首页检索 `DWS_GREEN_MONTHLY`，点表名进入“关系与血缘”，再展开关系工作区 | 中间列出 11 个字段，主键在前。上游 `DWS_GREEN_DAILY` 默认列出 6 个联合主键成员，展开后 11 个。可再次收起 |
-| [ ] 字段追踪 | 单击当前表 `green_balance` | 展开对应的非主键字段。显示上游 `DWS_GREEN_DAILY.green_balance` 和下游 `ADS_GREEN_REPORT.green_balance`、`DQC_GREEN_CHECK.delta_cny` 三条连线。点相邻字段可打开详情。退出追踪后恢复表关系 |
+| [ ] 字段追踪 | 单击当前表 `green_balance` | 展开对应的非主键字段。显示上游 `DWS_GREEN_DAILY.green_balance` 和下游 `ADS_GREEN_REPORT.green_balance`、`OLVER_GREEN_CHECK.delta_cny` 三条连线。点相邻字段可打开详情。退出追踪后恢复表关系 |
 | [ ] 血缘证据 | 核对季度对照表。追踪 `green_balance`，切换“上游来源”“下游使用”和证据状态，再选“加工派生”并在“筛选字段关系”输入 `delta_cny` | 三条金额映射都涉及加工。按字段名筛选后只剩 `delta_cny`。季度表有推断的表关系，不为同名字段画线。主键未登记时有提示。窄屏用纵向节点、高亮和映射列表核对。无权端点不显示 |
 | [ ] 指标目录 | 在首页按业务进入指标库，或依次选“重点领域金融”“绿色金融” | 新样本有 6 个体系、28 项指标，21 项有结果位置。可按基础、派生、复合，频度、时间属性和有无结果筛选。返回列表时保留条件 |
 | [ ] 组合检索 | 清空筛选，统计日选 `2026-09-30`，输入 `绿色 机构 ADS_GREEN_REPORT` 后查询 | 命中绿色贷款余额，显示命中依据、粒度、单位、表样坐标。还可试 `G01 C06`。关键词按空格分隔，最多 8 个。表名、字段名、表项、坐标及结果粒度仅在可见绑定中查找 |

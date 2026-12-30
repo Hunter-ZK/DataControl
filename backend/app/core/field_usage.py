@@ -96,6 +96,9 @@ def _dimension_bindings(db, scope, key):
 
 def _sample_info(row, names, c):
     name = c.column_name
+    if name == "as_of":
+        return dict(collection="取统计日适用的口径版本生效日。", validation="不得晚于统计日期。",
+                    notes="历史报表按当期生效版本复核。该日期不作为数据分区或报表统计日。")
     if name == "pt_month":
         return dict(collection="按统计日提取年月。", validation="六位年月，必须与统计日同月。",
                     partitionValues=[f"2026{month:02}" for month in range(1, 13)])

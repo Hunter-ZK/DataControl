@@ -91,19 +91,21 @@ def _page_query(authorized, terms, offset, limit):
                                Dataset.data_updated_at))
             .execution_options(populate_existing=True)
             .order_by(page.c.rank, page.c.asset_id))
-    if not terms:
-        return stmt
-    # Limit previews *after* pagination. Large datasets cannot displace another result.
-    exact_field = _exact_name(terms, Column.column_name, Column.cn_name)
+    # Rank within the authorized page only. A name-only hit still gets a field
+    # sample, but never manufacture field matches or fetch full dictionaries.
+    matched = or_(*(_field_match(term) for term in terms)) if terms else literal(False)
+    rank = []
+    if terms:
+        exact = _exact_name(terms, Column.column_name, Column.cn_name)
+        rank.append(case((exact, 0), (matched, 1), else_=2))
     position = func.row_number().over(
-        partition_by=Column.dataset_id,
-        order_by=(case((exact_field, 0), else_=1), Column.ordinal_no, Column.asset_id))
-    preview = (select(Column.dataset_id, Column.asset_id.label("field_id"),
-                      Column.column_name, Column.cn_name, position.label("pos"))
-               .join(page, page.c.asset_id == Column.dataset_id)
-               .where(or_(*(_field_match(term) for term in terms))).subquery())
-    return (stmt.outerjoin(preview, and_(preview.c.dataset_id == page.c.asset_id, preview.c.pos <= 3))
-            .add_columns(preview.c.field_id, preview.c.column_name, preview.c.cn_name)
+        partition_by=Column.dataset_id, order_by=(*rank, Column.ordinal_no, Column.asset_id))
+    preview = (select(Column.dataset_id, Column.asset_id.label("field_id"), Column.data_type,
+                      Column.column_name, Column.cn_name, matched.label("matched"), position.label("pos"))
+               .join(page, page.c.asset_id == Column.dataset_id).subquery())
+    return (stmt.outerjoin(preview, and_(preview.c.dataset_id == page.c.asset_id, preview.c.pos <= 5))
+            .add_columns(preview.c.field_id, preview.c.column_name, preview.c.cn_name,
+                         preview.c.data_type, preview.c.matched)
             .order_by(preview.c.pos))
 
 
@@ -159,11 +161,14 @@ def datasets(q: str = Query("", max_length=128), limit: int = Query(50, ge=1, le
             continue
         key = row.Dataset.asset_id
         if key not in items:
-            items[key] = {**payload(row.Dataset), "matchedFields": [], "fieldCount": row.field_count,
+            items[key] = {**payload(row.Dataset), "matchedFields": [], "previewFields": [], "fieldCount": row.field_count,
                           "updateFreq": row.Dataset.update_freq, "grain": row.Dataset.grain,
                           "dataUpdatedAt": row.Dataset.data_updated_at,
                           "matchReason": "table" if row.by_table else None}
-        if terms and row.field_id is not None:
+        if row.field_id is not None:
+            items[key]["previewFields"].append({"columnName": row.column_name, "cnName": row.cn_name,
+                                                "dataType": row.data_type})
+        if row.matched and len(items[key]["matchedFields"]) < 3:
             items[key]["matchReason"] = "both" if row.by_table else "column"
             items[key]["matchedFields"].append({"assetId": row.field_id,
                                                 "columnName": row.column_name,

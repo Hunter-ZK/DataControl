@@ -41,8 +41,9 @@ def seed_previous(home):
     from alembic.config import Config
     config = Config()
     config.set_main_option("script_location", "migrations")
-    business = home.name == "business"
-    review = home.name in {"review", "business"}
+    catalog = home.name == "catalog"
+    business = home.name == "business" or catalog
+    review = home.name == "review" or business
     command.upgrade(config, "20261230_0036" if business else "20261229_0033" if review else "20261227_0032")
     from backend.app.core import agent_policy, metadata_contracts
     from backend.app.core.security import hash_password
@@ -53,7 +54,7 @@ def seed_previous(home):
     encoded = hash_password(password)
     with SessionLocal.begin() as db:
         totals = seed_directory(db, encoded)
-        if business:
+        if business and not catalog:
             from backend.app.db.models import Dataset
             clean = db.get(Dataset, "demo-loan-clean")
             clean.columns = [c for c in clean.columns if c.column_name not in ("customer_id", "loan_rate")]
@@ -82,8 +83,21 @@ def seed_previous(home):
             "UPDATE sys_metadata_contract SET status='revoked' WHERE kind='join'",
         ):
             assert db.execute(sql).rowcount == 1
+        if catalog:
+            # Model the immediately preceding directory edition, including its missing DIM.
+            for target in ("sys_asset_scope", "ast_change_log", "ast_column"):
+                db.execute(f"DELETE FROM {target} WHERE dataset_id='ref-org'")
+            db.execute("DELETE FROM ast_dataset WHERE asset_id='ref-org'")
+            db.execute("DELETE FROM ast_catalog WHERE catalog_code='org'")
+            db.execute("UPDATE ast_dataset SET table_name=replace(table_name,'OLVER_', 'DQC_'), "
+                       "layer_code='DQC' WHERE layer_code='OLVER'")
+            totals["fields"] -= 4
+            totals["datasets"] -= 1
+            totals["readerDatasets"] -= 1
     demo.save(folder / "sample.json", {"password": password, "initial": totals})
     edition = "2026.12.30-business" if business else "2026.12.29-review1" if review else "2026.12.27-agent2"
+    if catalog:
+        edition = "2026.12.30-catalog"
     demo.save(home / "active.json", {"name": folder.name, "edition": edition})
 
 
@@ -100,7 +114,10 @@ def verify_upgrade(old, new):
         assert db.execute("SELECT count(*) FROM biz_metadata_correction").fetchone() == (0,)
         for name in ("biz_metric_case", "biz_reference_version"):
             assert db.execute(f"SELECT count(*) FROM {name}").fetchone() == (0,)
-        assert db.execute("SELECT DISTINCT kind FROM biz_inventory_point").fetchall() == [("baseline",)]
+        kinds = {r[0] for r in db.execute("SELECT DISTINCT kind FROM biz_inventory_point")}
+        assert kinds == ({"baseline", "register"} if old.parent.parent.name == "catalog" else {"baseline"})
+        assert db.execute("SELECT count(*) FROM ast_dataset WHERE layer_code='OLVER'").fetchone() == (12,)
+        assert db.execute("SELECT table_name FROM ast_dataset WHERE layer_code='DIM'").fetchall() == [("DIM_ORG",)]
         db.execute("ATTACH DATABASE ? AS prior", (str(old),))
         for table in ("ast_column", "rel_column_lineage", "sys_user", "sys_membership",
                       "sys_role_binding", "sys_agent_tool_grant", "sys_agent_classification",
@@ -111,6 +128,8 @@ def verify_upgrade(old, new):
                 assert db.execute("SELECT code_table_no FROM ast_column WHERE column_name='loan_term_band'").fetchone() == ("DC-TERM",)
                 continue
             added = int(old.parent.parent.name == "previous" and table in ("sys_user", "sys_membership", "sys_role_binding"))
+            if old.parent.parent.name == "catalog" and table == "ast_column":
+                added = 4
             assert not db.execute(f"SELECT * FROM prior.{table} EXCEPT SELECT * FROM main.{table}").fetchall(), table
             counts = f"SELECT (SELECT count(*) FROM main.{table}) - (SELECT count(*) FROM prior.{table})"
             assert db.execute(counts).fetchone() == (added,), table
@@ -199,12 +218,12 @@ async def verify_product(clients):
     overview = await read("overview", **dates)
     groups = overview["catalogs"]
     keys = ("tables", "fields", "added", "changed", "changes", "active")
-    assert tuple(sum(row[key] for row in groups) for key in keys) == (184, 1902, 30, 48, 53, 70)
+    assert tuple(sum(row[key] for row in groups) for key in keys) == (185, 1906, 30, 48, 53, 70)
     assert overview["total"] == 70
     ledger = await read("overview/history", **dates)
     assert not ledger["drift"] and not ledger["missing"]
     assert [ledger["totals"][key] for key in ("opening", "closing", "changed", "revisions", "balance")] == [
-        154, 184, 48, 53, 0]
+        155, 185, 48, 53, 0]
     events = await read("overview/history", catalog="green", kind="changed", **dates)
     event = next(r for r in events["rows"] if r["tableName"] == "DWS_GREEN_MONTHLY")
     info = await read("overview/history/" + event["pointId"], period="2026-12-30")
@@ -326,8 +345,11 @@ def main():
         review.mkdir()
         business = Path(folder) / "business"
         business.mkdir()
+        catalog = Path(folder) / "catalog"
+        catalog.mkdir()
         for function, home in ((seed_previous, previous), (check, previous), (seed_previous, review),
-                               (check, review), (seed_previous, business), (check, business), (check, fresh)):
+                               (check, review), (seed_previous, business), (check, business),
+                               (seed_previous, catalog), (check, catalog), (check, fresh)):
             process = ctx.Process(target=function, args=(home,))
             process.start()
             process.join()

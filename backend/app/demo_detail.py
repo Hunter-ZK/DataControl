@@ -53,7 +53,7 @@ _REPORT_FIELDS = {
 }
 
 
-def _tables(db):
+def _tables(db, *, legacy_checks=False):
     if access_policy.ENV not in {"test", "development"} or db.get_bind().dialect.name != "sqlite":
         raise RuntimeError("Only available for synthetic desktop profiles")
     tables = {row.asset_id: row for row in db.scalars(select(Dataset).options(selectinload(Dataset.columns)))
@@ -79,10 +79,35 @@ def _tables(db):
             if key == "demo-loan-clean" and key in tables and len(tables[key].columns) == len(names) + 2:
                 for name in ("customer_id", "loan_rate"):
                     names[f"{key}-{len(names)}"] = name
+            if legacy_checks and variant == "check":
+                layer = "DQC"
             expected[key] = ("a", "s", f"{layer}_{topic.code.upper()}_{variant.upper()}", names)
     if {key: identity(table) for key, table in tables.items()} != expected:
         raise RuntimeError("样本结构与已知版本不符，原样本未改动。")
     return tables
+
+
+def upgrade_catalog_layers(db, initial):
+    """Run once in an isolated, verified copy. Never relabel imported tables."""
+    from backend.app.core.inventory_history import record
+    from backend.app.demo_directory import add_org_dimension
+    legacy = db.get(Dataset, "demo-loan-check").table_name == "DQC_LOAN_CHECK"
+    rows = _tables(db, legacy_checks=legacy)
+    changed = []
+    if legacy:
+        for key, row in rows.items():
+            if key.endswith("-check"):
+                if row.layer_code != "DQC":
+                    raise RuntimeError("演示复核表分层已修改，停止升级。")
+                row.layer_code = "OLVER"
+                row.table_name = row.table_name.replace("DQC_", "OLVER_", 1)
+                changed.append(key)
+        record(db, changed, "change")
+    if db.get(Dataset, "ref-org") is None:
+        initial["fields"] += add_org_dimension(db)
+        initial["datasets"] += 1
+        initial["readerDatasets"] += 1
+        record(db, ["ref-org"], "register")
 
 
 def upgrade_loan_examples(db):

@@ -32,7 +32,7 @@ def test_history_rollforward_and_impact(demo, monkeypatch):  # noqa: F811
     reader = db.get(User, 1)
     summary = historical_overview(START, END, reader, db)["data"]
     assert not summary["missing"] and not summary["drift"]
-    assert summary["totals"] == dict(opening=154, closing=184, openingFields=1592, closingFields=1902,
+    assert summary["totals"] == dict(opening=155, closing=185, openingFields=1596, closingFields=1906,
                                      registered=30, retired=1, restored=1, inbound=1, outbound=1, assigned=0,
                                      changed=48, revisions=53, baseline=0, balance=0)
     assert all(group["balance"] == 0 for group in summary["groups"])
@@ -53,7 +53,7 @@ def test_history_rollforward_and_impact(demo, monkeypatch):  # noqa: F811
     assert "G01" in {r["reportCode"] for r in impact["reports"]}
     for uid in (6, 7, 8):
         user = db.get(User, uid)
-        assert historical_overview(START, END, user, db)["data"]["totals"]["closing"] < 184
+        assert historical_overview(START, END, user, db)["data"]["totals"]["closing"] < 185
         with pytest.raises(HTTPException) as exc:
             history_detail(pid, END, user, db)
         assert exc.value.status_code == 404
@@ -70,11 +70,11 @@ def test_unobserved_history_and_unexplained_changes_are_not_new_tables(demo):  #
     db, _, _ = demo
     reader = db.get(User, 1)
     old = date(2025, 11, 1)
-    assert historical_overview(old, old, reader, db)["data"]["missing"] == 184
-    assert history.baseline(db) == 204
+    assert historical_overview(old, old, reader, db)["data"]["missing"] == 185
+    assert history.baseline(db) == 205
     assert history.baseline(db) == 0
     before = historical_overview(old, old, reader, db)["data"]
-    assert before["incompleteOpening"] == before["incompleteClosing"] == 184
+    assert before["incompleteOpening"] == before["incompleteClosing"] == 185
     assert before["total"] == before["totals"]["registered"] == 0
     db.get(Dataset, "demo-green").status = "OFFLINE"
     assert historical_overview(old, old, reader, db)["data"]["drift"] == 1

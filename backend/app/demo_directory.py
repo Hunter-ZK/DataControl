@@ -151,7 +151,7 @@ VARIANTS = (
         amount("previous_cny", "上季末余额", "同一统计范围上一季末余额"),
         amount("last_year_cny", "上年同期余额", "上年同期季末余额，非上一季末余额"),
     )),
-    ("check", "DQC", "复核清单", "统计月 × 机构 × 校验项", (
+    ("check", "OLVER", "复核清单", "统计月 × 机构 × 校验项", (
         Field("check_code", "校验项编号", "定位本轮核验使用的勾稽项。"),
         Field("check_state", "核验状态", "区分待核验、已确认与待更正。"),
         amount("delta_cny", "核验差额", "报送值与同口径重算值之差"),
@@ -225,6 +225,32 @@ def _data(key, table, title, fields, layer, grain, description, catalog, dept="a
         for i, f in enumerate(fields)
     ]
     return row, AssetScope(dataset_id=key, tenant_id=dept[0], department_id=dept)
+
+
+def add_org_dimension(db):
+    """Additional isolated reference dataset, outside the original lineage fixtures."""
+    from datetime import datetime
+    from backend.app.db.models import ChangeLog
+    fields = (
+        Field("org_id", "报送机构代码", "统计报送体系分配的机构标识。"),
+        Field("org_name", "机构名称", "统计日有效的机构全称。"),
+        Field("parent_org_id", "上级机构代码", "汇总归属的上一级机构。"),
+        Field("stat_date", "统计日期", "机构关系快照所属日期。", "DATE"),
+    )
+    row, scope = _data("ref-org", "DIM_ORG", "报送机构维表", fields, "DIM", "统计日 × 机构",
+                       "按统计日查询报送机构名称与上级机构。", "org")
+    row.update_freq, row.tech_owner = "每日", "数仓维护岗"
+    row.data_updated_at = datetime(2026, 12, 1, 7)
+    for c in row.columns:
+        c.ordinal_no += 1
+    db.add(Catalog(catalog_code="org", catalog_name="机构信息"))
+    db.flush()
+    db.add(row)
+    db.flush()
+    db.add_all([scope, ChangeLog(dataset_id=row.asset_id, change_date=datetime(2026, 11, 15, 7),
+                                 change_type="元数据登记", content="登记机构维表。", changed_by="合成目录维护岗")])
+    db.flush()
+    return len(fields)
 
 
 def _regional():
@@ -343,12 +369,13 @@ def seed_directory(db, password_hash: str) -> dict:
     db.flush()
     from backend.app.demo_detail import enrich
     enrich(db)
+    dimension_fields = add_org_dimension(db)
     rules = sum(_rules(db, people, topic) for topic in TOPICS)
     db.flush()
     return {
-        "users": len(people), "domains": len(TOPICS), "datasets": len(entries),
-        "readerDatasets": sum(scope.department_id == "a1" for _, scope in entries),
-        "fields": sum(len(row.columns) for row, _ in entries),
+        "users": len(people), "domains": len(TOPICS), "datasets": 1 + len(entries),
+        "readerDatasets": 1 + sum(scope.department_id == "a1" for _, scope in entries),
+        "fields": dimension_fields + sum(len(row.columns) for row, _ in entries),
         "lineage": len(links), "rules": rules,
         "queries": ["绿色贷款", "DWS_GREEN_MONTHLY", "逾期天数", "地区代码", "hidden-only"],
     }

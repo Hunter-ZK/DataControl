@@ -38,7 +38,7 @@ def test_seed_counts_match_database_and_refuses_existing_data(demo):
     db, factory, info = demo
     assert run(factory)["status"] == "ok"
     for model, key, expected in (
-        (Dataset, "datasets", 204), (Column, "fields", 2102), (TableLineage, "lineage", 86),
+        (Dataset, "datasets", 205), (Column, "fields", 2106), (TableLineage, "lineage", 86),
         (User, "users", 10), (ScopedKnowledgeRule, "rules", 16),
     ):
         assert db.scalar(select(func.count()).select_from(model)) == info[key] == expected
@@ -68,7 +68,7 @@ def test_field_search_lineage_and_tenant_visibility(demo):
     def search(term, uid=1, offset=0):
         return assets.datasets(term, 50, offset, db.get(User, uid), db)
 
-    assert search("")["total"] == info["readerDatasets"] == search("", 5)["total"] == 184
+    assert search("")["total"] == info["readerDatasets"] == search("", 5)["total"] == 185
     assert [search(term)["total"] for term in info["queries"]] == [7, 1, 7, 100, 0]
     assert search("地区代码", offset=50)["data"][0]["bizName"] == "地区贷款 051"
     assert search("%")["data"][0]["matchedFields"][0]["columnName"] == "rate%growth"
@@ -127,11 +127,11 @@ def test_scoped_catalog_counts_filters_and_field_lookup_never_include_other_depa
     db, _, info = demo
     reader, analyst = db.get(User, 1), db.get(User, 6)
     overview = assets.catalogs(reader, db)
-    assert overview["datasets"] == info["readerDatasets"] == 184
+    assert overview["datasets"] == info["readerDatasets"] == 185
     assert 0 < overview["fields"] < info["fields"]
-    assert sum(row["total"] for row in overview["layers"]) == 184
-    assert len(overview["data"]) == 13
-    assert sum(row["total"] for row in overview["data"]) == 184
+    assert sum(row["total"] for row in overview["layers"]) == 185
+    assert len(overview["data"]) == 14
+    assert sum(row["total"] for row in overview["data"]) == 185
     other = assets.catalogs(analyst, db)
     assert other["data"] == [{"code": "test", "name": "地区贷款", "description": "", "total": 10}]
     assert other["fields"] * 2 + overview["fields"] == info["fields"]
@@ -308,17 +308,25 @@ def test_catalog_order_counts_and_sample_rules(demo, monkeypatch):
     db, _, _ = demo
     monkeypatch.setenv("DATACONTROL_DESKTOP_FIXTURE", "1")
     user = db.get(User, 1)
+    assert [x["code"] for x in assets.catalogs(user, db)["layers"]] == list(assets.LAYER_ORDER)
+    assert assets.datasets("", 10, 0, user, db, layer="DIM")["data"][0]["tableName"] == "DIM_ORG"
     for i, layer in enumerate(reversed(assets.LAYER_ORDER)):
         db.get(Dataset, f"visible-{i:03}").layer_code = layer
     db.flush()
-    rows = [item for start in range(0, 184, 46)
+    rows = [item for start in range(0, 185, 46)
             for item in assets.datasets("", 46, start, user, db)["data"]]
     order = [assets.LAYER_ORDER.get(item["layerCode"], 6) for item in rows]
-    assert order == sorted(order) and len({r["assetId"] for r in rows}) == 184
+    assert order == sorted(order) and len({r["assetId"] for r in rows}) == 185
+    assert all(len(r["previewFields"]) == min(5, r["fieldCount"]) for r in rows)
     assert all(r["fieldCount"] and r["grain"] and r["updateFreq"] for r in rows)
     loan = assets.dataset("demo-loan", user, db)["data"]
     fields = {f["columnName"]: f for f in loan["columns"]}
     assert fields["stat_date"]["fieldKind"] == fields["pt_month"]["fieldKind"] == "technical"
+    assert fields["org_id"]["dimensions"][0]["table"] == "DIM_ORG"
+    db.get(Dataset, "ref-org").status = "OFFLINE"
+    db.flush()
+    hidden = assets.dataset("demo-loan", user, db)["data"]
+    assert not next(c for c in hidden["columns"] if c["columnName"] == "org_id")["dimensions"]
     assert len(fields["pt_month"]["fieldInfo"]["partitionValues"]) == 12
     assert fields["loan_term_band"]["fieldKind"] == "code"
     assert [v["value"] for v in fields["loan_term_band"]["codeValues"]] == ["S", "M", "L"]
