@@ -1,7 +1,7 @@
 <template>
   <DatasetDetailView v-if="full && detail" :key="detail.assetId" :scoped="detail" :initial-field="initialField"
     :validate="validate" :read-only="!!context?.asOf" @back="emit('leaveDetail')" :initial-tab="context?.detailTab" :back-label="backLabel"
-    @navigate="(page,context)=>emit('navigate',page,context)" @expand-lineage="expandLineage" @state="detailState" @find="term=>emit('navigate','search',{q:term})"
+    @navigate="(page,context)=>emit('navigate',page,context)" @open-dataset="id=>openAsset(id)" @expand-lineage="expandLineage" @state="detailState" @find="term=>emit('navigate','search',{q:term})"
     :period="context?.period" @run="(runId,period)=>emit('navigate','agent',{runId,period})">
     <template #context>
       <div v-if="context?.period" class="source-context">
@@ -45,12 +45,6 @@
             {{applied ? '“'+applied+'”匹配' : '当前范围共有'}} {{total}} 张授权表
           </span>
         </div>
-        <form v-if="!searchView" class="dataset-tools" role="search" @submit.prevent="search">
-          <el-input v-model="q" clearable :maxlength="128" :prefix-icon="Search" aria-label="检索目录内资产"
-            placeholder="检索表名、字段名或中文名称" @clear="search"/>
-          <button class="query-btn" type="submit">检索</button>
-          <button class="reset-btn" type="button" @click="clearFilters">重置</button>
-        </form>
         <button class="explore-link" @click="switchView">
           <Search :size="16"/>
           {{searchView ? '返回全局检索' : '跨类型检索'}} <ArrowUpRight :size="15"/>
@@ -108,36 +102,38 @@
             </template>
             <template v-if="layer"><ChevronRight :size="15"/><span aria-current="page">{{layer}}</span></template>
             <span v-if="current?.description">{{current.description}}</span>
-            <button class="reset" @click="clearFilters"><RotateCcw :size="13"/>重置筛选</button>
+            <button v-if="searchView" class="reset" @click="clearFilters"><RotateCcw :size="13"/>重置筛选</button>
           </nav>
           <section ref="resultsPanel" class="dc-card datasets-section" tabindex="-1" aria-label="授权检索结果">
+            <CatalogSearch v-if="!searchView" v-model="q" :active="!!(catalog||layer||applied)"
+              placeholder="搜索英文表名、中文业务名或字段名（如 dws_loan_monthly、loan_rate）"
+              @search="search" @reset="clearFilters"/>
             <div class="datasets-header">
-              <LayerSwitch :value="layer" @change="chooseLayer"/>
+              <LayerSwitch :counts="layerCounts" :value="layer" @change="chooseLayer"/>
               <div v-if="searchView" class="density-switch" role="group" aria-label="结果展示密度">
                 <button :class="{active:!compact}" :aria-pressed="!compact" @click="compact=false">详细</button>
                 <button :class="{active:compact}" :aria-pressed="compact" @click="compact=true">精简</button>
               </div>
-              <small v-else>{{applied ? '每张表最多预览 3 个匹配字段' : '悬停查看摘要，点击打开详情'}}</small>
+              <small v-else>{{applied ? '每张表最多预览 3 个匹配字段' : inlinePreview?'点击预览查看摘要':'悬停表名查看摘要，点击打开详情'}}</small>
             </div>
             <div v-if="busy" class="dc-empty" role="status">正在读取数据集…</div>
             <div v-else-if="!rows.length" class="dc-empty"><Database :size="29"/>
               <p>{{error ? '结果不可用' : '当前范围内未找到匹配项'}}</p>
               <button v-if="catalog || layer || applied" @click="clearFilters">清除筛选</button>
             </div>
-            <div v-else class="dataset-table" :class="{cards:searchView && !compact}">
+            <div v-else :ref="peekUI.table" class="dataset-table" :class="{cards:searchView && !compact}">
               <div v-if="!searchView" class="catalog-columns" aria-hidden="true">
                 <span>数据集</span><span>{{applied ? '匹配字段' : '业务目录'}}</span><span>最近更新</span><span>更新频率</span><span>字段数</span>
               </div>
               <div v-for="row in rows" :key="row.assetId" class="dataset-entry">
-              <ElPopover placement="bottom-start" :trigger="['hover','focus']" :show-after="280" :hide-after="150" :width="510"
-                :persistent="false" :enterable="true" :popper-style="{maxWidth:'92vw',padding:0,borderRadius:'13px',boxShadow:'0 12px 40px #203f6724'}">
-                <template #reference>
-              <button class="dataset-row" :data-asset="row.assetId" :class="{selected:row.assetId===activeId}"
+              <button class="dataset-row" @focus="peekUI.enter(row.assetId,$event,true)" @blur="peekUI.leave"
+                @keydown.right.prevent="peekUI.focusPanel" @mousemove="peekUI.cross($event)" @mouseleave="peekUI.leave" @click.capture="peekUI.close"
+                :class="{previewing:previewId===row.assetId,selected:row.assetId===activeId}" :data-asset="row.assetId"
                 :aria-label="row.bizName || row.tableName" :aria-pressed="row.assetId===activeId" @click="openAsset(row.assetId)">
                 <span class="dataset-info">
                   <span class="dataset-name">
                     <span v-if="row.layerCode" class="layer-badge" :data-layer="row.layerCode">{{row.layerCode}}</span>
-                    <b>{{row.tableName}}</b>
+                    <b @mouseenter="peekUI.enter(row.assetId,$event)" @mouseleave="peekUI.leave">{{row.tableName}}</b>
                   </span>
                   <code v-if="row.bizName">{{row.bizName}}</code>
                   <small v-if="catalogLabel(row) && (searchView || applied)">{{catalogLabel(row)}}</small>
@@ -146,9 +142,6 @@
                 </span>
                 <ChevronRight :size="19" class="row-arrow"/>
               </button>
-                </template>
-                <DatasetSummary :row="row" :catalog="catalogLabel(row)"/>
-              </ElPopover>
               <div v-if="applied && row.matchedFields?.length" class="matches">
                 <button v-for="field in row.matchedFields" :key="field.assetId"
                   :aria-label="'查看字段 '+field.columnName" @click="openAsset(row.assetId,true,true,field.assetId)">
@@ -161,6 +154,17 @@
                 <span class="row-fact"><small>更新 </small>{{row.updateFreq||'—'}}</span>
                 <span class="row-fact"><small>字段 </small>{{row.fieldCount??'—'}}</span>
               </template>
+              <button v-if="inlinePreview" type="button" class="inline-peek" :aria-label="'预览 '+row.tableName"
+                :aria-expanded="previewId===row.assetId" @click="peekUI.toggle(row.assetId)">
+                <component :is="previewId===row.assetId?EyeOff:Eye" :size="15"/>{{previewId===row.assetId?'收起':'预览'}}
+              </button>
+              <Teleport v-if="previewId===row.assetId" to="body" :disabled="inlinePreview">
+                <div :class="inlinePreview?'dataset-inline-preview':'dataset-side-preview'" :style="previewStyle||{}"
+                  @mouseenter="peekUI.keep" @mouseleave="peekUI.leave" @focusin="peekUI.keep" @focusout="peekUI.leave" @click="peekUI.close">
+                  <DatasetSummary :row="row" :fields="previews[row.assetId]" :catalog="catalogLabel(row)"
+                  @open="openAsset(row.assetId)" @field="id=>openAsset(row.assetId,true,true,id,'columns')"/>
+                </div>
+              </Teleport>
               </div>
             </div>
             <footer v-if="rows.length" class="pager">
@@ -180,6 +184,9 @@
 </template>
 <script setup lang="ts">
 import DatasetSummary from './DatasetSummary.vue'
+import { useDatasetPreview } from '@/composables/datasetPreview'
+import { Eye, EyeOff } from 'lucide-vue-next'
+import CatalogSearch from './CatalogSearch.vue'
 import LayerSwitch from './LayerSwitch.vue'
 import CorrectionForm from '@/components/CorrectionForm.vue'
 import LinkedMetrics from './LinkedMetrics.vue'
@@ -191,14 +198,14 @@ import DatasetDetailView from '@/views/DatasetDetailView.vue'
 import AssetContracts from './AssetContracts.vue'
 import ScopedRelations from './ScopedRelations.vue'
 import { useCapabilities } from '@/api/portalCapabilities'
-import { ElMessage, ElPopover } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { http, scopedAssetApi, type ScopedDataset, type ScopedCatalogIndex, type ScopedDatasetDetail,
   type ScopedLineagePage } from '@/api/client'
 import type { NavigationRequest } from '@/api/portalNavigation'
 
 type Catalog = ScopedCatalogIndex["data"][number]
 type Row = ScopedDataset
-type Page = { data: Row[]; total?: number; nextOffset?: number|null }
+type Page = { layerCounts?:Record<string,number>; data: Row[]; total?: number; nextOffset?: number|null }
 type Section = 'lineage'
 const props = defineProps<{
   metricsEnabled?:boolean
@@ -219,6 +226,7 @@ const backLabel=computed(()=>({favorites:'返回我的收藏',profile:'返回个
   overview:'返回数据概览',metrics:'返回指标库',codes:'返回码表',standards:'返回数据标准',reports:'返回报送查询',results:'返回检索结果'})[props.context?.returnTo||'results'])
 const searchView = computed(()=>props.mode==='search')
 const catalogs = ref<Catalog[]>([])
+const layerCounts=ref<Record<string,number>>()
 const catalog = ref(''), layer = ref(''), treeKeyword = ref('')
 const mobileOpen = ref(false), compact = ref(false)
 const loadingCatalogs=ref(false), catalogError=ref(false)
@@ -295,7 +303,21 @@ function clearDetail(){
   more.lineage=null
   opening.value=false
 }
+const previews=ref<Record<string,Row['previewFields']>>({})
+const peekUI=useDatasetPreview(rows,loadPreview)
+const {active:previewId,inline:inlinePreview,position:previewStyle}=peekUI
+async function loadPreview(asset:string){
+  if(previews.value[asset])return
+  const version=pageVersion
+  try{
+    const {data}=await http.get<{data:Row['previewFields']}>('/scoped/datasets/'+encodeURIComponent(asset)+'/preview',{params:{q:applied.value}})
+    if(version===pageVersion && Array.isArray(data.data))previews.value[asset]=data.data
+  }catch(cause){
+    if(version===pageVersion)unavailable(cause)
+  }
+}
 function clearRows(){
+  previews.value={}
   rows.value=[]
   total.value=undefined
   nextOffset.value=null
@@ -306,6 +328,7 @@ function unavailable(cause:unknown){
   ++pageVersion
   ++catalogVersion
   clearRows()
+  layerCounts.value=undefined
   clearDetail()
   catalogs.value=[]
   q.value=applied.value=treeKeyword.value=catalog.value=layer.value=''
@@ -342,6 +365,7 @@ async function load(start:number,focus=false){
     }})
     if(id!==pageVersion)return
     rows.value=data.data
+    layerCounts.value=data.layerCounts
     total.value=data.total
     nextOffset.value=data.nextOffset===undefined && data.data.length===pageSize ? start+pageSize : data.nextOffset??null
     if(start && !rows.value.length){void load(0,focus);return}
@@ -355,6 +379,7 @@ async function load(start:number,focus=false){
       else if(focus)focusResults()
     }
   }catch(cause){
+    if(id===pageVersion)layerCounts.value=undefined
     if(id===pageVersion && !unavailable(cause))error.value=isAxiosError(cause) && cause.response?.status===422 && searchTerms.value.length>8
       ? '一次最多组合 8 个关键词，请减少关键词后检索。' : '检索失败，请重新检索。'
   }finally{if(id===pageVersion)busy.value=false}
@@ -369,7 +394,6 @@ function switchView(){
 function chooseCatalog(code:string){
   catalog.value=code
   mobileOpen.value=false
-  if(!searchView.value)layer.value=''
   void load(0)
 }
 function chooseLayer(code:string){layer.value=code;void load(0)}
@@ -504,9 +528,6 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
 .datasets-header{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:19px 21px}
 .datasets-header h3{font-size:19px;margin:4px 0 0;color:#203a60}
 .datasets-header h3 em{font-style:normal;font-size:13px;color:#386fd0;background:#eaf2ff;padding:4px 9px;border-radius:14px;margin-left:7px}
-.dataset-tools{display:flex;align-items:center;gap:8px;min-width:0}
-.dataset-tools :deep(.el-input){width:290px}
-.query-btn{display:flex;align-items:center;gap:7px;padding:9px 14px;border:0;border-radius:9px;background:#2869ea;color:white;font-size:13px;font-weight:700;cursor:pointer}
 .dataset-row{display:flex;align-items:center;gap:15px;padding:18px 20px;border-bottom:1px solid #edf2fa;transition:background .12s}
 .dataset-row:hover{background:#f7fbff}
 .dataset-info{display:grid;gap:4px;flex:1;min-width:0}
@@ -552,7 +573,6 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
 
 .catalog-atlas button{cursor:pointer}
 .catalog-atlas button:disabled{cursor:default}
-.catalog-atlas .dataset-tools :deep(.el-input){width:min(290px,25vw)}
 .catalog-atlas .tree-node{border:none;border-radius:8px;padding:10px 12px;text-align:left;width:100%;background:transparent;gap:10px;align-items:center}
 .tree-node span{flex:1}
 .tree-node small{font-size:12px;color:var(--dc-text-2)}
@@ -571,7 +591,6 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
 .folder-icon{width:39px;height:39px}
 .datasets-section{scroll-margin-top:calc(var(--dc-topbar) + 15px)}
 .datasets-section:focus{outline:none}
-.dataset-tools button{flex:none}
 .dataset-table{overflow:auto;max-height:max(360px,calc(100dvh - 370px));scrollbar-width:thin;scrollbar-color:#c7d9f5 transparent}
 .result-note{font-size:13px;color:#637b99;margin:0;background:#f9fbff;padding:9px 20px;border-bottom:1px solid var(--dc-border)}
 .dataset-row{width:100%;border:0;border-bottom:1px solid #e0eaf8;text-align:left;padding:13px 20px}
@@ -651,9 +670,6 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
   .inspecting .datasets-header{flex-wrap:wrap;padding:14px;gap:10px}
   .inspecting .datasets-header .dc-eyebrow{display:none}
   .inspecting .datasets-header h3{font-size:16px;white-space:nowrap}
-  .inspecting .dataset-tools{flex:1 0 180px}
-  .inspecting .dataset-tools :deep(.el-input){width:100%}
-  .inspecting .dataset-tools :deep(.el-input__inner){font-size:13px}
   .inspecting .dataset-table{max-height:max(340px,calc(100dvh - 425px))}
   .inspecting .dataset-row{padding:12px;gap:6px}
   .inspecting .dataset-info .definition{display:none}
@@ -680,14 +696,11 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
   .tree-pane.is-open .tree-body{display:block}
   .tree-scroll{min-height:0}
   .folder-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
-  .catalog-atlas .dataset-tools :deep(.el-input){width:auto;min-width:0}
   .search-hero{padding:16px}
 }
 @media(max-width:650px){
   .folder-grid{grid-template-columns:1fr}
   .folder-card{min-height:58px;padding:9px 12px}
-  .dataset-tools{flex:1}
-  .dataset-tools :deep(.el-input){flex:1}
   .dataset-table .dataset-row{padding:13px;gap:9px}
   .dataset-table .row-arrow,.dataset-table .asset-icon,.search-box>svg{display:none}
   .search-box{height:50px;padding:5px 6px 5px 12px;gap:7px}
@@ -728,14 +741,10 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
 .datasets-header .dc-eyebrow{display:none}
 .catalog-atlas .dataset-entry .quick-look{font-size:13px}
 .catalog-head,.catalog-heading,.quick-look,.open-full{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.catalog-head .dataset-tools{flex-wrap:nowrap}
 .inspector-head .open-full{padding:5px 0}
 .catalog-heading{min-width:0;flex:1 1 240px;gap:16px}
 .catalog-heading .result-note{padding:0 0 0 16px;border:0;border-left:1px solid var(--dc-border-strong);background:transparent;color:var(--dc-text-2);font-size:14px;overflow-wrap:anywhere}
 .catalog-head .explore-link{box-shadow:none;border:0;background:transparent;font-size:13px;padding:9px 0}
-.catalog-head .dataset-tools :deep(.el-input){width:clamp(245px,24vw,420px);height:38px}
-.query-btn,.reset-btn{flex-shrink:0;min-height:38px;padding:0 15px;border-radius:8px;font-size:14px}
-.query-btn{background:var(--dc-primary)}
 .reset-btn,.peek-tools button{border:1px solid var(--dc-border-strong);background:white;color:var(--dc-text)}
 .pane-title>span{font-size:13px;font-weight:600;color:var(--dc-text-2);padding:3px 7px;background:#f2f6fb;border-radius:6px}
 .tree-pane{background:white}
@@ -773,7 +782,7 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
   .catalog-columns{position:sticky;top:0;z-index:1;color:#4b6586;background:#f4f7fb;border-block:1px solid var(--dc-border);font-size:13px;font-weight:600}
   .catalog-columns span{padding:10px 16px}
   .catalog-columns span:last-child{text-align:center}
-  .catalog-atlas:not(.atlas-search) .dataset-row{min-height:74px;padding:12px 16px;gap:10px;background:transparent}
+  .catalog-atlas:not(.atlas-search) .dataset-row{min-height:65px;padding:10px 16px;gap:10px;background:transparent}
   .catalog-atlas:not(.atlas-search) .dataset-entry:hover{background:#f8faff}
   .catalog-atlas:not(.atlas-search) .dataset-entry:has(.selected){background:#eef5ff}
   .catalog-atlas:not(.atlas-search) .row-arrow{display:none}
@@ -785,8 +794,6 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
 }
 @media(max-width:760px){
   .catalog-heading{flex:auto}
-  .catalog-head .dataset-tools{flex:1 1 100%;order:3}
-  .catalog-head .dataset-tools :deep(.el-input){flex:1;min-width:0}
   .catalog-head .explore-link{padding:0}
   .catalog-atlas:not(.atlas-search) .directory-label{padding-left:14px}
   .atlas-search .search-hero{padding:10px}
@@ -802,7 +809,7 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
   .catalog-atlas:not(.atlas-search) .dataset-info b{font-size:14px}
 }
 .last-update{font-variant-numeric:tabular-nums;white-space:nowrap}
-.catalog-atlas .dataset-entry .dataset-info b{font:700 15px/1.4 ui-monospace,monospace;white-space:normal;overflow-wrap:anywhere}
+.catalog-atlas .dataset-entry .dataset-info b{font:600 14.5px/1.4 var(--dc-mono);color:#0f172a;white-space:normal;overflow-wrap:anywhere}
 .catalog-atlas .dataset-entry .dataset-info code{font-weight:400;line-height:1.4;font-family:inherit;font-size:13px;color:#60758e;white-space:normal}
 .catalog-atlas .dataset-entry .dataset-row{padding-right:14px}
 .row-fact{color:#475e78;font-size:13px;overflow-wrap:anywhere;padding:8px 16px}
@@ -813,4 +820,9 @@ onBeforeUnmount(()=>{++pageVersion;++catalogVersion;++detailVersion})
   .row-fact small{color:#647e9e}
   .catalog-atlas:not(.atlas-search) .dataset-entry{padding-bottom:6px}
 }
+.catalog-atlas:not(.atlas-search) .datasets-header{padding:12px 16px 16px}
+.catalog-atlas .dataset-entry:is(:hover,:focus-within) .dataset-info b,
+.catalog-atlas .dataset-row.previewing .dataset-info b{color:#2563eb}
+.catalog-atlas .dataset-entry .dataset-info b{transition:color .15s}
+.catalog-atlas .dataset-entry:is(:hover,:focus-within){background:#eff6ff}
 </style>

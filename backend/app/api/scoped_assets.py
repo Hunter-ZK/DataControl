@@ -74,15 +74,22 @@ def _exact_name(terms, *names):
     return or_(*(func.lower(name) == func.lower(term) for name in names for term in terms))
 
 
-def _page_query(authorized, terms, offset, limit):
+def _page_query(authorized, terms, offset, limit, layer=None):
     """Count, page and preview share one SQL snapshot, including beyond the last page."""
-    hits = _matches(authorized, terms)
-    page = (select(hits).order_by(hits.c.rank, hits.c.asset_id)
+    matches = _matches(authorized, terms)
+    # Count the entire authorized search result before layer filtering and pagination.
+    hits = (select(matches, Dataset.layer_code.label("layer"))
+            .join(Dataset, Dataset.asset_id == matches.c.asset_id).cte("layer_hits"))
+    selected = hits.c.layer == layer if layer else true()
+    layer_counts = [func.count(case((hits.c.layer == code, 1))).label("count_" + code)
+                    for code in LAYER_ORDER]
+    page = (select(hits).where(selected).order_by(hits.c.rank, hits.c.asset_id)
             .offset(offset).limit(limit).cte("hit_page"))
-    totals = select(func.count().label("total")).select_from(hits).subquery()
+    totals = select(func.count(case((selected, 1))).label("total"),
+                    func.count().label("all_hits"), *layer_counts).select_from(hits).subquery()
     count = (select(func.count()).select_from(Column).where(Column.dataset_id == Dataset.asset_id)
              .correlate(Dataset).scalar_subquery())
-    stmt = (select(totals.c.total, Dataset, page.c.by_table, count.label("field_count"))
+    stmt = (select(totals, Dataset, page.c.by_table, count.label("field_count"))
             .select_from(totals).outerjoin(page, true())
             .outerjoin(Dataset, Dataset.asset_id == page.c.asset_id)
             .options(load_only(Dataset.asset_id, Dataset.table_name, Dataset.biz_name,
@@ -151,9 +158,7 @@ def datasets(q: str = Query("", max_length=128), limit: int = Query(50, ge=1, le
         raise HTTPException(422, "一次最多组合 8 个关键词。")
     if catalog:
         authorized = authorized.where(Dataset.catalog_code == catalog)
-    if layer:
-        authorized = authorized.where(Dataset.layer_code == layer)
-    rows = db.execute(_page_query(authorized, terms, offset, limit)).all()
+    rows = db.execute(_page_query(authorized, terms, offset, limit, layer)).all()
     total = rows[0].total
     items = {}
     for row in rows:
@@ -166,7 +171,7 @@ def datasets(q: str = Query("", max_length=128), limit: int = Query(50, ge=1, le
                           "dataUpdatedAt": row.Dataset.data_updated_at,
                           "matchReason": "table" if row.by_table else None}
         if row.field_id is not None:
-            items[key]["previewFields"].append({"columnName": row.column_name, "cnName": row.cn_name,
+            items[key]["previewFields"].append({"assetId": row.field_id, "columnName": row.column_name, "cnName": row.cn_name,
                                                 "dataType": row.data_type})
         if row.matched and len(items[key]["matchedFields"]) < 3:
             items[key]["matchReason"] = "both" if row.by_table else "column"
@@ -174,8 +179,47 @@ def datasets(q: str = Query("", max_length=128), limit: int = Query(50, ge=1, le
                                                 "columnName": row.column_name,
                                                 "cnName": row.cn_name})
     end = offset + len(items)
-    return {"code": "OK", "data": list(items.values()), "total": total,
+    counts = {code: rows[0]._mapping["count_" + code] for code in LAYER_ORDER}
+    counts[""] = rows[0].all_hits
+    return {"code": "OK", "data": list(items.values()), "total": total, "layerCounts": counts,
             "nextOffset": end if end < total else None}
+
+
+@router.get("/datasets/{asset_id}/preview")
+def dataset_preview(asset_id: str, q: str = "", user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Rank a bounded preview on hover. Only visible peers can affect the difference tags."""
+    terms = q.lower().split()
+    if len(q) > 128 or len(set(terms)) > 8:
+        raise HTTPException(422, "请缩短检索条件。")
+    allowed = query(db, user)
+    row = db.scalar(allowed.where(Dataset.asset_id == asset_id).options(joinedload(Dataset.columns)))
+    if not row:
+        raise HTTPException(404, "Asset not found")
+    peers = allowed.where(Dataset.catalog_code == row.catalog_code, Dataset.layer_code == row.layer_code,
+                          Dataset.asset_id != asset_id).with_only_columns(Dataset.asset_id).cte("peers")
+    # Include peers with no columns. Never send their IDs or names to the browser.
+    sizes = db.execute(select(Column.column_name, func.count(func.distinct(peers.c.asset_id)))
+                       .select_from(peers).outerjoin(Column, Column.dataset_id == peers.c.asset_id)
+                       .group_by(Column.column_name)).all()
+    peer_count = db.scalar(select(func.count()).select_from(peers)) or 0
+    support = dict(sizes)
+    cols = sorted(row.columns, key=lambda c: (c.ordinal_no, c.asset_id))
+    _, roles = scoped_detail.usage_for(db, row, cols)
+    ranked = []
+    for c in cols:
+        role = roles.get(c.asset_id, {})
+        kind = role.get("fieldKind", "unknown")
+        match = any(t in c.column_name.lower() or t in (c.cn_name or "").lower() for t in terms)
+        different = support.get(c.column_name, 0) < peer_count
+        score = (50 * bool(role.get("partitionOrder")) + 40 * bool(role.get("isBusinessDate"))
+                 + 35 * (role.get("fieldInfo", {}).get("aggregation") == "weighted")
+                 + 25 * bool(role.get("dimensions")) + 20 * bool(c.code_table_no) + 15 * (kind == "measure"))
+        priority = 0 if match else 1 if different else 2
+        ranked.append(((priority, -score if priority == 2 else 0),
+                       {"assetId": c.asset_id, "columnName": c.column_name, "cnName": c.cn_name,
+                        "dataType": c.data_type, "fieldKind": kind, "reason": ("matched", "diff", "key")[priority]}))
+    ranked.sort(key=lambda pair: pair[0])
+    return {"code": "OK", "data": [item for _, item in ranked[:6]]}
 
 
 @router.get("/datasets/{asset_id}")

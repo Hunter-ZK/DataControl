@@ -1,0 +1,210 @@
+/* Field drawer only. The application shell and its focus trap are Element Plus. */
+.dictionary-backdrop.el-overlay{background:rgb(15 23 42 / 25%);backdrop-filter:blur(1.5px);--el-transition-duration:240ms}
+.dictionary-backdrop .dictionary-sheet{border-left:1px solid #e2e8f0e6;box-shadow:0 25px 50px -12px #0004;transition:transform 240ms cubic-bezier(.22,1,.36,1)}
+.dictionary-sheet .el-drawer__body{padding:0;overflow:hidden}
+.field-profile{height:100%;display:flex;flex-direction:column;background:white;font-size:16px;line-height:1.5;font-family:"Plus Jakarta Sans","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",-apple-system,BlinkMacSystemFont,sans-serif;color:#0f172a;overflow-wrap:anywhere;text-rendering:optimizeLegibility}
+.field-profile :where(.field-heading,.field-body,.field-heading *,.field-body *):not(:where(.field-extras,.field-extras *,.linked-metrics,.linked-metrics *)){margin:0;padding:0;border:0 solid}
+.field-profile :where(.field-heading,.field-body) :where(h2,h3,h4,p,button,input){font-family:inherit;font-weight:inherit;font-size:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;background:transparent}
+.field-profile :where(button:enabled){cursor:pointer}
+.field-profile :where(svg){display:block;vertical-align:middle}
+.field-profile :where(table){text-indent:0;border-color:inherit}
+.field-profile .field-heading{background:linear-gradient(180deg,var(--wash) 0%,white 100%);max-height:48%;overflow-y:auto}
+.field-profile .kind-badge{background:var(--wash);color:var(--ink);border-color:var(--stroke)}
+.field-profile .kind-dot{background:var(--dot)}
+.field-profile .dc-scroll::-webkit-scrollbar{height:6px;width:6px}
+.field-profile .dc-scroll::-webkit-scrollbar-thumb{border-radius:9999px;background:#cbd5e1}
+.field-profile .field-extras{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.field-profile .field-extras .asset-ops{margin-left:auto}
+.field-profile .field-extras .asset-ops button{min-height:28px;padding:4px 10px;border-radius:6px;font-size:12px}
+@media(prefers-reduced-motion:reduce){.dictionary-backdrop .dictionary-sheet{transition:none}}
+/* Locally scoped utilities compiled from the supplied FieldDetailDrawer.tsx with Tailwind CSS v4.3.3 (MIT). */
+.field-profile .pointer-events-none{pointer-events:none}
+.field-profile .absolute{position:absolute}
+.field-profile .relative{position:relative}
+.field-profile .top-1\/2{top:calc(1 / 2 * 100%)}
+.field-profile .right-2{right:0.5rem}
+.field-profile .left-2\.5{left:0.625rem}
+.field-profile .col-span-2{grid-column:span 2 / span 2}
+.field-profile .mt-0\.5{margin-top:0.125rem}
+.field-profile .mt-1{margin-top:0.25rem}
+.field-profile .mt-2{margin-top:0.5rem}
+.field-profile .mt-2\.5{margin-top:0.625rem}
+.field-profile .mt-3{margin-top:0.75rem}
+.field-profile .ml-1\.5{margin-left:0.375rem}
+.field-profile .ml-auto{margin-left:auto}
+.field-profile .flex{display:flex}
+.field-profile .grid{display:grid}
+.field-profile .inline-flex{display:inline-flex}
+.field-profile .h-1\.5{height:0.375rem}
+.field-profile .h-3\.5{height:0.875rem}
+.field-profile .h-4{height:1rem}
+.field-profile .h-4\.5{height:1.125rem}
+.field-profile .h-7{height:1.75rem}
+.field-profile .h-8{height:2rem}
+.field-profile .max-h-\[140px\]{max-height:140px}
+.field-profile .w-1\.5{width:0.375rem}
+.field-profile .w-3\.5{width:0.875rem}
+.field-profile .w-4{width:1rem}
+.field-profile .w-4\.5{width:1.125rem}
+.field-profile .w-8{width:2rem}
+.field-profile .w-\[120px\]{width:120px}
+.field-profile .w-full{width:100%}
+.field-profile .min-w-0{min-width:0px}
+.field-profile .flex-1{flex:1}
+.field-profile .shrink-0{flex-shrink:0}
+.field-profile .border-collapse{border-collapse:collapse}
+.field-profile .-translate-y-1\/2{transform:translateY(-50%)}
+.field-profile .grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}
+.field-profile .grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}
+.field-profile .flex-wrap{flex-wrap:wrap}
+.field-profile .items-center{align-items:center}
+.field-profile .items-start{align-items:flex-start}
+.field-profile .justify-between{justify-content:space-between}
+.field-profile .justify-center{justify-content:center}
+.field-profile .gap-0\.5{gap:0.125rem}
+.field-profile .gap-1{gap:0.25rem}
+.field-profile .gap-1\.5{gap:0.375rem}
+.field-profile .gap-2{gap:0.5rem}
+.field-profile .gap-2\.5{gap:0.625rem}
+.field-profile .gap-3{gap:0.75rem}
+.field-profile :where(.space-y-1\.5 > :not(:last-child)){margin-block-end:0.375rem}
+.field-profile :where(.space-y-2 > :not(:last-child)){margin-block-end:0.5rem}
+.field-profile :where(.space-y-2\.5 > :not(:last-child)){margin-block-end:0.625rem}
+.field-profile :where(.space-y-3 > :not(:last-child)){margin-block-end:0.75rem}
+.field-profile :where(.space-y-5 > :not(:last-child)){margin-block-end:1.25rem}
+.field-profile .gap-x-2\.5{column-gap:0.625rem}
+.field-profile .gap-y-1{row-gap:0.25rem}
+.field-profile :where(.divide-y > :not(:last-child)){border-bottom:1px solid}
+.field-profile :where(.divide-slate-100 > :not(:last-child)){border-color:oklch(96.8% 0.007 247.896)}
+.field-profile .truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.field-profile .overflow-hidden{overflow:hidden}
+.field-profile .overflow-y-auto{overflow-y:auto}
+.field-profile .rounded{border-radius:0.25rem}
+.field-profile .rounded-full{border-radius:9999px}
+.field-profile .rounded-lg{border-radius:0.5rem}
+.field-profile .rounded-md{border-radius:0.375rem}
+.field-profile .rounded-xl{border-radius:0.75rem}
+.field-profile .border{border-style:solid;border-width:1px}
+.field-profile .border-t{border-top-style:solid;border-top-width:1px}
+.field-profile .border-b{border-bottom-style:solid;border-bottom-width:1px}
+.field-profile .border-amber-200{border-color:oklch(92.4% 0.12 95.746)}
+.field-profile .border-amber-200\/80{border-color:color-mix(in oklab, oklch(92.4% 0.12 95.746) 80%, transparent)}
+.field-profile .border-amber-200\/85{border-color:color-mix(in oklab, oklch(92.4% 0.12 95.746) 85%, transparent)}
+.field-profile .border-blue-100{border-color:oklch(93.2% 0.032 255.585)}
+.field-profile .border-blue-200\/80{border-color:color-mix(in oklab, oklch(88.2% 0.059 254.128) 80%, transparent)}
+.field-profile .border-emerald-100{border-color:oklch(95% 0.052 163.051)}
+.field-profile .border-emerald-200{border-color:oklch(90.5% 0.093 164.15)}
+.field-profile .border-emerald-200\/80{border-color:color-mix(in oklab, oklch(90.5% 0.093 164.15) 80%, transparent)}
+.field-profile .border-rose-200{border-color:oklch(89.2% 0.058 10.001)}
+.field-profile .border-slate-100{border-color:oklch(96.8% 0.007 247.896)}
+.field-profile .border-slate-200{border-color:oklch(92.9% 0.013 255.508)}
+.field-profile .border-slate-200\/80{border-color:color-mix(in oklab, oklch(92.9% 0.013 255.508) 80%, transparent)}
+.field-profile .border-slate-200\/90{border-color:color-mix(in oklab, oklch(92.9% 0.013 255.508) 90%, transparent)}
+.field-profile .border-violet-200{border-color:oklch(89.4% 0.057 293.283)}
+.field-profile .border-violet-200\/80{border-color:color-mix(in oklab, oklch(89.4% 0.057 293.283) 80%, transparent)}
+.field-profile .bg-amber-50{background-color:oklch(98.7% 0.022 95.277)}
+.field-profile .bg-amber-50\/45{background-color:color-mix(in oklab, oklch(98.7% 0.022 95.277) 45%, transparent)}
+.field-profile .bg-blue-50{background-color:oklch(97% 0.014 254.604)}
+.field-profile .bg-blue-50\/40{background-color:color-mix(in oklab, oklch(97% 0.014 254.604) 40%, transparent)}
+.field-profile .bg-emerald-50{background-color:oklch(97.9% 0.021 166.113)}
+.field-profile .bg-emerald-50\/35{background-color:color-mix(in oklab, oklch(97.9% 0.021 166.113) 35%, transparent)}
+.field-profile .bg-rose-50{background-color:oklch(96.9% 0.015 12.422)}
+.field-profile .bg-slate-50{background-color:oklch(98.4% 0.003 247.858)}
+.field-profile .bg-slate-50\/50{background-color:color-mix(in oklab, oklch(98.4% 0.003 247.858) 50%, transparent)}
+.field-profile .bg-slate-50\/70{background-color:color-mix(in oklab, oklch(98.4% 0.003 247.858) 70%, transparent)}
+.field-profile .bg-slate-200\/80{background-color:color-mix(in oklab, oklch(92.9% 0.013 255.508) 80%, transparent)}
+.field-profile .bg-violet-50\/30{background-color:color-mix(in oklab, oklch(96.9% 0.016 293.756) 30%, transparent)}
+.field-profile .bg-violet-100\/90{background-color:color-mix(in oklab, oklch(94.3% 0.029 294.588) 90%, transparent)}
+.field-profile .bg-white{background-color:#fff}
+.field-profile .bg-white\/90{background-color:color-mix(in oklab, #fff 90%, transparent)}
+.field-profile .p-0\.5{padding:0.125rem}
+.field-profile .p-3{padding:0.75rem}
+.field-profile .p-4{padding:1rem}
+.field-profile .px-1\.5{padding-inline:0.375rem}
+.field-profile .px-2{padding-inline:0.5rem}
+.field-profile .px-2\.5{padding-inline:0.625rem}
+.field-profile .px-3{padding-inline:0.75rem}
+.field-profile .px-4{padding-inline:1rem}
+.field-profile .px-5{padding-inline:1.25rem}
+.field-profile .py-0\.5{padding-block:0.125rem}
+.field-profile .py-1{padding-block:0.25rem}
+.field-profile .py-1\.5{padding-block:0.375rem}
+.field-profile .py-2{padding-block:0.5rem}
+.field-profile .py-4{padding-block:1rem}
+.field-profile .py-8{padding-block:2rem}
+.field-profile .pt-1{padding-top:0.25rem}
+.field-profile .pt-2{padding-top:0.5rem}
+.field-profile .pr-7{padding-right:1.75rem}
+.field-profile .pl-8{padding-left:2rem}
+.field-profile .text-center{text-align:center}
+.field-profile .text-left{text-align:left}
+.field-profile .font-mono{font-family:"JetBrains Mono","SFMono-Regular",ui-monospace,Menlo,Consolas,monospace}
+.field-profile .text-\[10\.5px\]{font-size:10.5px}
+.field-profile .text-\[11\.5px\]{font-size:11.5px}
+.field-profile .text-\[11px\]{font-size:11px}
+.field-profile .text-\[12\.5px\]{font-size:12.5px}
+.field-profile .text-\[12px\]{font-size:12px}
+.field-profile .text-\[13\.5px\]{font-size:13.5px}
+.field-profile .text-\[13px\]{font-size:13px}
+.field-profile .text-\[17px\]{font-size:17px}
+.field-profile .leading-relaxed{line-height:1.625}
+.field-profile .font-medium{font-weight:500}
+.field-profile .font-normal{font-weight:400}
+.field-profile .font-semibold{font-weight:600}
+.field-profile .tracking-wide{letter-spacing:0.025em}
+.field-profile .break-all{word-break:break-all}
+.field-profile .text-amber-600{color:oklch(66.6% 0.179 58.318)}
+.field-profile .text-amber-700{color:oklch(55.5% 0.163 48.998)}
+.field-profile .text-amber-800{color:oklch(47.3% 0.137 46.201)}
+.field-profile .text-amber-900{color:oklch(41.4% 0.112 45.904)}
+.field-profile .text-amber-950{color:oklch(27.9% 0.077 45.635)}
+.field-profile .text-blue-500{color:oklch(62.3% 0.214 259.815)}
+.field-profile .text-blue-600{color:oklch(54.6% 0.245 262.881)}
+.field-profile .text-blue-700{color:oklch(48.8% 0.243 264.376)}
+.field-profile .text-blue-900{color:oklch(37.9% 0.146 265.522)}
+.field-profile .text-emerald-600{color:oklch(59.6% 0.145 163.225)}
+.field-profile .text-emerald-700{color:oklch(50.8% 0.118 165.612)}
+.field-profile .text-emerald-800{color:oklch(43.2% 0.095 166.913)}
+.field-profile .text-emerald-950{color:oklch(26.2% 0.051 172.552)}
+.field-profile .text-rose-700{color:oklch(51.4% 0.222 16.935)}
+.field-profile .text-slate-300{color:oklch(86.9% 0.022 252.894)}
+.field-profile .text-slate-400{color:oklch(70.4% 0.04 256.788)}
+.field-profile .text-slate-500{color:oklch(55.4% 0.046 257.417)}
+.field-profile .text-slate-600{color:oklch(44.6% 0.043 257.281)}
+.field-profile .text-slate-700{color:oklch(37.2% 0.044 257.287)}
+.field-profile .text-slate-800{color:oklch(27.9% 0.041 260.031)}
+.field-profile .text-slate-900{color:oklch(20.8% 0.042 265.755)}
+.field-profile .text-violet-600{color:oklch(54.1% 0.281 293.009)}
+.field-profile .text-violet-800{color:oklch(43.2% 0.232 292.759)}
+.field-profile .text-violet-950{color:oklch(28.3% 0.141 291.089)}
+.field-profile .italic{font-style:italic}
+.field-profile .tabular-nums{--tw-numeric-spacing:tabular-nums;font-variant-numeric:var(--tw-ordinal,) var(--tw-slashed-zero,) var(--tw-numeric-figure,) var(--tw-numeric-spacing,) var(--tw-numeric-fraction,)}
+.field-profile .placeholder\:font-sans::placeholder{font-family:inherit}
+.field-profile .placeholder\:text-slate-400::placeholder{color:oklch(70.4% 0.04 256.788)}
+@media (hover: hover){
+.field-profile .hover\:bg-slate-50:hover{background-color:oklch(98.4% 0.003 247.858)}
+.field-profile .hover\:bg-slate-50\/75:hover{background-color:color-mix(in srgb, oklch(98.4% 0.003 247.858) 75%, transparent)}
+.field-profile .hover\:bg-slate-100:hover{background-color:oklch(96.8% 0.007 247.896)}
+.field-profile .hover\:bg-violet-50:hover{background-color:oklch(96.9% 0.016 293.756)}
+.field-profile .hover\:bg-white\/80:hover{background-color:color-mix(in srgb, #fff 80%, transparent)}
+.field-profile .hover\:text-blue-800:hover{color:oklch(42.4% 0.199 265.638)}
+.field-profile .hover\:text-slate-600:hover{color:oklch(44.6% 0.043 257.281)}
+.field-profile .hover\:text-slate-700:hover{color:oklch(37.2% 0.044 257.287)}
+.field-profile .hover\:text-slate-900:hover{color:oklch(20.8% 0.042 265.755)}
+.field-profile .hover\:underline:hover{text-decoration-line:underline}
+}
+.field-profile .focus\:border-blue-500:focus{border-color:oklch(62.3% 0.214 259.815)}
+.field-profile .focus\:border-violet-500:focus{border-color:oklch(60.6% 0.25 292.717)}
+.field-profile .focus\:ring-2:focus{box-shadow:0 0 0 2px var(--tw-ring-color)}
+.field-profile .focus\:ring-violet-500\/15:focus{--tw-ring-color:color-mix(in oklab, oklch(60.6% 0.25 292.717) 15%, transparent)}
+.field-profile .focus\:outline-none:focus{--tw-outline-style:none;outline-style:none}
+.field-profile .focus-visible\:outline-2:focus-visible{outline-style:solid;outline-width:2px}
+.field-profile .focus-visible\:outline-blue-600:focus-visible{outline-color:oklch(54.6% 0.245 262.881)}
+.field-profile .focus-visible\:outline-violet-600:focus-visible{outline-color:oklch(54.1% 0.281 293.009)}
+.field-profile .disabled\:opacity-40:disabled{opacity:40%}
+@media (width >= 40rem){
+.field-profile .sm\:col-span-1{grid-column:span 1 / span 1}
+.field-profile .sm\:col-span-2{grid-column:span 2 / span 2}
+.field-profile .sm\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}
+.field-profile .sm\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}
+}

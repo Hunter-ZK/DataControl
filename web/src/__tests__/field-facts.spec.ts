@@ -1,6 +1,5 @@
 import { createApp, h, nextTick } from 'vue'
 import { expect, it } from 'vitest'
-import { ElButton, ElPagination } from 'element-plus'
 import FieldFacts from '@/components/FieldFacts.vue'
 import type { ScopedColumn,ScopedDatasetDetail } from '@/api/client'
 
@@ -16,24 +15,26 @@ it('pages a large dictionary independently of the registered partition list and 
     description:null,status:'ONLINE',columns:[column]}
   const host=document.createElement('div')
   const app=createApp({render:()=>h(FieldFacts,{row,column})})
-  app.component('ElPagination',ElPagination).component('ElButton',ElButton).mount(host)
+  app.mount(host)
   try {
-    expect(host.textContent).toContain('DIM_ORG.org_id')
-    expect(host.querySelectorAll('li code').length).toBe(15)
+    expect(host.textContent).toContain('dim_org.org_id')
+    expect(host.querySelectorAll('tbody tr').length).toBe(15)
     expect(host.textContent).toContain('000000')
     host.querySelector<HTMLButtonElement>('.btn-next')!.click()
     await nextTick()
     expect(host.textContent).toContain('000015')
-    const input=host.querySelector('input')!
+    const input=host.querySelector<HTMLInputElement>('.preview-values input')!
     input.value='002499'
     input.dispatchEvent(new Event('input'))
     await nextTick()
-    expect(host.querySelectorAll('li code').length).toBe(1)
+    expect(host.querySelectorAll('tbody tr').length).toBe(1)
     expect(host.textContent).toContain('机构 2499')
-    host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')[1].click()
+    expect(host.querySelectorAll('.partition-values span')).toHaveLength(2)
+    const part=host.querySelector<HTMLInputElement>('[aria-label=检索已登记分区]')!
+    part.value='B'
+    part.dispatchEvent(new Event('input'))
     await nextTick()
-    expect(host.textContent).toContain('分区清单')
-    expect(host.querySelectorAll('li code').length).toBe(2)
-    expect(host.textContent).not.toContain('导出匹配码值')
+    expect(host.querySelector('.partition-values')?.textContent).toBe('B')
+    expect(host.querySelector('tbody')?.textContent).toContain('002499')
   } finally {app.unmount()}
 })

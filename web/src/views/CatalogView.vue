@@ -51,22 +51,20 @@
           </div>
         </section>
         <section class="dc-card datasets-section">
-          <div class="datasets-header"><div><span class="dc-eyebrow">DATASETS</span><h3>数据集 <em>{{total}}</em></h3></div>
-            <div class="dataset-tools">
-              <el-input v-model="keyword" clearable :prefix-icon="Search" placeholder="检索当前目录下的数据集" @keyup.enter="search" @clear="search"/>
-              <button class="query-btn" @click="search"><Search :size="17"/>查询</button>
-            </div>
-          </div>
-          <LayerSwitch :value="selectedLayer" @change="chooseLayer"/>
+          <CatalogSearch v-model="keyword" :active="!!(selected||selectedLayer)" placeholder="搜索当前目录下的英文表名或中文业务名"
+            @search="search" @reset="selectedLayer='';treeKeyword='';chooseCatalog('')"/>
+          <LayerSwitch :counts="layerCounts" :value="selectedLayer" @change="chooseLayer"/>
           <div v-if="loading" class="dc-empty">正在读取数据集…</div>
           <div v-else-if="!rows.length" class="dc-empty"><Database :size="29"/><p>当前筛选下暂无数据集。可进入下级目录或切换数仓层级。</p></div>
-          <div v-else class="dataset-table">
-            <el-popover v-for="item in rows" :key="item.assetId" :trigger="['hover','focus']" :width="510" :popper-style="{padding:0,maxWidth:'92vw'}" @show="peek(item.assetId)" :show-after="280" :persistent="false">
-              <template #reference><RouterLink :to="`/datasets/${item.assetId}`" class="dataset-row">
+          <div v-else :ref="peekUI.table" class="dataset-table">
+            <div v-for="item in rows" :key="item.assetId" class="dataset-entry">
+              <RouterLink :to="`/datasets/${item.assetId}`" class="dataset-row" @focus="peekUI.enter(item.assetId,$event,true)" @blur="peekUI.leave"
+                @keydown.right.prevent="peekUI.focusPanel" @mousemove="peekUI.cross($event)" @mouseleave="peekUI.leave" @click.capture="peekUI.close"
+                :class="{'previewing':previewId===item.assetId}">
               <div class="dataset-info">
                   <span class="dataset-name">
                     <span v-if="item.layerCode" class="layer-badge" :data-layer="item.layerCode">{{item.layerCode}}</span>
-                    <b>{{item.tableName}}</b>
+                    <b @mouseenter="peekUI.enter(item.assetId,$event)" @mouseleave="peekUI.leave">{{item.tableName}}</b>
                   </span>
                   <code>{{item.bizName}}</code>
                   <small>{{item.catalogCode}} · {{item.workspaceCode || '工作空间未登记'}}</small>
@@ -74,9 +72,18 @@
               <span class="dataset-owner">{{item.techOwner || '未登记负责人'}}</span>
               <span class="dataset-frequency">{{item.updateFreq || '—'}}</span>
               <ChevronRight :size="20" class="row-arrow"/>
-            </RouterLink></template>
-              <DatasetSummary :row="{...item,description:item.bizDefinition,previewFields:preview[item.assetId]}" :catalog="item.catalogCode"/>
-            </el-popover>
+            </RouterLink>
+              <button v-if="inlinePreview" type="button" class="inline-peek" :aria-label="'预览 '+item.tableName"
+                :aria-expanded="previewId===item.assetId" @click="peekUI.toggle(item.assetId)">
+                <component :is="previewId===item.assetId?EyeOff:Eye" :size="15"/>{{previewId===item.assetId?'收起':'预览'}}
+              </button>
+              <Teleport v-if="previewId===item.assetId" to="body" :disabled="inlinePreview">
+                <div :class="inlinePreview?'dataset-inline-preview':'dataset-side-preview'" :style="previewStyle||{}"
+                  @mouseenter="peekUI.keep" @mouseleave="peekUI.leave" @focusin="peekUI.keep" @focusout="peekUI.leave" @click="peekUI.close">
+                  <DatasetSummary :row="{...item,description:item.bizDefinition,previewFields:preview[item.assetId]}" :catalog="item.catalogCode" @open="router.push('/datasets/'+item.assetId)" @field="id=>router.push('/fields/'+id)"/>
+                </div>
+              </Teleport>
+            </div>
           </div>
           <footer v-if="total>pageSize" class="pager">
             <span>第 {{startRow}}–{{endRow}} 条，共 {{total}} 条</span>
@@ -93,6 +100,9 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ArrowUpRight, ChevronRight, Database, FolderClosed, FolderTree, Layers3, Search } from 'lucide-vue-next'
 import type { TreeInstance } from 'element-plus'
 import DatasetSummary from '@/components/DatasetSummary.vue'
+import { useDatasetPreview } from '@/composables/datasetPreview'
+import { Eye, EyeOff } from 'lucide-vue-next'
+import CatalogSearch from '@/components/CatalogSearch.vue'
 import LayerSwitch from '@/components/LayerSwitch.vue'
 import type {ScopedDataset} from '@/api/client'
 import { assetApi, type DatasetBrief } from '@/api/client'
@@ -105,6 +115,7 @@ const catalogs=ref<CatalogEntry[]>([])
 const selected=ref(String(route.query.catalog||''))
 const selectedLayer=ref('')
 const keyword=ref('')
+const layerCounts=ref<Record<string,number>>()
 const rows=ref<DatasetBrief[]>([])
 const total=ref(0),page=ref(1),pageSize=20,loading=ref(false)
 const catalogTree=computed(()=>buildCatalogTree(catalogs.value))
@@ -113,6 +124,8 @@ const activeNode=computed(()=>allCatalogs.value.find(node=>node.code===selected.
 const selectedPath=computed(()=>activeNode.value?.path||[])
 const childNodes=computed(()=>activeNode.value?.children||catalogTree.value)
 const preview=ref<Record<string,ScopedDataset['previewFields']>>({})
+const peekUI=useDatasetPreview(rows,peek)
+const {active:previewId,inline:inlinePreview,position:previewStyle}=peekUI
 async function peek(id:string){
   if(preview.value[id])return
   const seq=requestId
@@ -142,10 +155,11 @@ async function load(){
     const data=await assetApi.tablePage({offset:(page.value-1)*pageSize,limit:pageSize,
       keyword:keyword.value.trim()||undefined,catalog:selected.value||undefined,layer:selectedLayer.value||undefined,status:'ONLINE'})
     if(seq!==requestId)return
+    layerCounts.value=data.layerCounts
     rows.value=data.items
     total.value=data.total
     if(page.value>Math.max(1,Math.ceil(data.total/pageSize))){page.value=1;await load()}
-  }catch{if(seq===requestId){rows.value=[];total.value=0}}
+  }catch{if(seq===requestId){rows.value=[];total.value=0;layerCounts.value=undefined}}
   finally{if(seq===requestId)loading.value=false}
 }
 function chooseCatalog(code:string){
@@ -248,4 +262,7 @@ onMounted(async()=>{try{catalogs.value=await assetApi.catalogs() as CatalogEntry
 .folder-card:nth-child(even){background:linear-gradient(145deg,#eff6ff,#fff)}
 .folder-card:focus-visible{outline:3px solid #72a4fa;outline-offset:2px}
 
+.datasets-section .layer-switch{margin:12px 16px 16px}
+.dataset-table .dataset-row:is(:hover,:focus-visible) .dataset-info b{color:#2563eb}
+.dataset-table .dataset-row:hover{background:#eff6ff}
 </style>

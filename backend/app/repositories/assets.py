@@ -64,6 +64,12 @@ class AssetRepository:
         )
         return list(self.db.scalars(query).all())
 
+    def layer_counts(self, keyword=None, *, catalog=None, status=None):
+        conditions = self._conditions(keyword, catalog, None, status)
+        stmt = select(Dataset.layer_code, func.count()).where(*conditions).group_by(Dataset.layer_code)
+        counts = dict(self.db.execute(stmt).all())
+        return {**counts, "": sum(counts.values())}
+
     def count_datasets(
         self,
         keyword: str | None = None,

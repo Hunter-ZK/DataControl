@@ -128,7 +128,10 @@ def test_authorize_before_count_page_and_field_preview(directory):
                     "assetId": row["assetId"] + "-0", "columnName": "org_region", "cnName": "地区代码"}
         assert ids == [f"visible-{i:03}" for i in range(100)]
     assert client.get(URL, params={"q": "hidden-only"}).json() == {
-        "code": "OK", "data": [], "total": 0, "nextOffset": None}
+        "code": "OK", "data": [], "total": 0, "nextOffset": None,
+        "layerCounts": dict.fromkeys(("", "ODS", "DIM", "DWD", "DWS", "ADS", "OLVER"), 0)}
+    assert client.get(URL + "/hidden-101/preview").status_code == 404
+    assert client.get(URL + "/hidden-111/preview").status_code == 404
     assert client.get(URL + "/hidden-101").status_code == 404
     assert client.get(URL + "/hidden-111").status_code == 404
 

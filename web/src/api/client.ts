@@ -76,6 +76,7 @@ export interface DatasetBrief {
 }
 
 export interface DatasetPage {
+  layerCounts?:Record<string,number>
   total: number
   offset: number
   limit: number
@@ -799,7 +800,7 @@ export interface ScopedDataset {
   layerCode: string
   status: string
   matchReason?: 'table' | 'column' | 'both' | null
-  previewFields?: { columnName:string; cnName?:string|null; dataType?:string|null }[]
+  previewFields?: { assetId?:string; fieldKind?:FieldKind; reason?:'matched'|'diff'|'key'; columnName:string; cnName?:string|null; dataType?:string|null }[]
   matchedFields?: { assetId: string; columnName: string; cnName: string | null }[]
 }
 interface ScopedPage { data: ScopedDataset[]; total?: number; nextOffset?: number | null }
@@ -812,16 +813,17 @@ export interface QueryProfile {
   partitionDayOffset?:number|null; snapshotCycle?:string|null
 }
 export interface ScopedColumn {
-  fieldInfo?:FieldInfo; dimensions?:{table:string;label:string;column:string}[]
+  fieldInfo?:FieldInfo; dimensions?:{datasetId?:string;table:string;label:string;column:string}[]
   fieldKind?:FieldKind; businessRole?:string|null; businessKey?:boolean; isBusinessDate?:boolean
   partitionOrder?:number|null; dateFormat?:string|null; snapshotMeasure?:boolean
   assetId:string; columnName:string; cnName:string|null; dataType:string; description:string|null; ordinalNo:number
   isPrimaryKey?: boolean | null
-  bizDefinition?:string; unit?:string; standardNo?:string; codeTableNo?:string; codeValues?:{value:string;name:string}[]
+  bizDefinition?:string; unit?:string; standardNo?:string; codeTableNo?:string; codeValues?:{value:string;name:string;description?:string}[]
 }
 export interface ScopedFieldEnd {id:string;datasetId:string;table:string;column:string}
 export interface ScopedFieldLink {source:ScopedFieldEnd;target:ScopedFieldEnd;evidence:string;relationType?:'DIRECT'|'DERIVED'|'UNKNOWN'}
 export interface ScopedDatasetDetail extends ScopedDataset {
+  techOwner?:string|null; bizOwner?:string|null; isCommon?:boolean|null
   queryProfile?:QueryProfile
   columns:ScopedColumn[];tags?:{code:string;name:string}[];changes?:Record<string,unknown>[];changesTruncated?:boolean
   fieldLinks?:ScopedFieldLink[];fieldLinksTruncated?:boolean

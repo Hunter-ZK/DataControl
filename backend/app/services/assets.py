@@ -45,14 +45,10 @@ class AssetService:
             layer=layer,
             status=status,
         )
-        total = self.repo.count_datasets(
-            keyword,
-            catalog=catalog,
-            layer=layer,
-            status=status,
-        )
+        counts = self.repo.layer_counts(keyword, catalog=catalog, status=status)
         return {
-            "total": total,
+            "total": counts.get(layer or "", 0),
+            "layerCounts": counts,
             "offset": offset,
             "limit": limit,
             "items": [self._brief(row) for row in rows],

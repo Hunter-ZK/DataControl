@@ -323,6 +323,7 @@ def test_catalog_order_counts_and_sample_rules(demo, monkeypatch):
     fields = {f["columnName"]: f for f in loan["columns"]}
     assert fields["stat_date"]["fieldKind"] == fields["pt_month"]["fieldKind"] == "technical"
     assert fields["org_id"]["dimensions"][0]["table"] == "DIM_ORG"
+    assert fields["org_id"]["dimensions"][0]["datasetId"] == "ref-org"
     db.get(Dataset, "ref-org").status = "OFFLINE"
     db.flush()
     hidden = assets.dataset("demo-loan", user, db)["data"]
@@ -335,3 +336,28 @@ def test_catalog_order_counts_and_sample_rules(demo, monkeypatch):
     assert clean["customer_id"]["fieldInfo"]["aggregation"] == "distinct"
     monkeypatch.delenv("DATACONTROL_DESKTOP_FIXTURE")
     assert not assets.dataset("demo-loan", user, db)["data"]["queryProfile"]["inventory"]
+
+
+def test_catalog_layer_facets_and_authorized_preview(demo, monkeypatch):
+    db, _, _ = demo
+    monkeypatch.setenv("DATACONTROL_DESKTOP_FIXTURE", "1")
+    user = db.get(User, 1)
+    first = assets.datasets("", 1, 0, user, db, catalog="loan")
+    filtered = assets.datasets("", 1, 999, user, db, catalog="loan", layer="DWS")
+    assert first["layerCounts"] == filtered["layerCounts"]
+    assert first["total"] == first["layerCounts"][""] > 1
+    assert filtered["total"] == filtered["layerCounts"]["DWS"] > 0 and not filtered["data"]
+    searched = assets.datasets("green_balance", 1, 0, user, db)
+    assert searched["layerCounts"][""] == searched["total"] < 185
+    assert assets.datasets("", 20, 0, db.get(User, 8), db)["layerCounts"][""] == 0
+    fields = assets.dataset_preview("demo-loan", "", user, db)["data"]
+    assert len(fields) == 6 and len({f["assetId"] for f in fields}) == 6
+    assert [f["columnName"] for f in fields if f["reason"] == "diff"] == [
+        "as_of", "loan_term_band", "pt_month"]
+    hit = assets.dataset_preview("demo-loan", "loan_balance", user, db)["data"][0]
+    assert (hit["columnName"], hit["reason"], hit["fieldKind"]) == ("loan_balance", "matched", "measure")
+    with pytest.raises(HTTPException) as denied:
+        assets.dataset_preview("hidden-111", "", user, db)
+    assert denied.value.status_code == 404
+    with pytest.raises(HTTPException):
+        assets.dataset_preview("demo-loan", "", db.get(User, 8), db)

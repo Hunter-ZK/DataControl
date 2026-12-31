@@ -1,8 +1,9 @@
 <template>
   <div class="asset-ops">
     <button v-if="!scoped || (access.available && !readOnly)" class="asset-ask" @click="execute('ask')"><Sparkles :size="16"/>{{ askLabel }}</button>
-    <button v-for="item in quick" :key="item.id" class="asset-secondary" @click="execute(item.id)">
+    <button v-for="item in secondaryOnly?[]:quick" :key="item.id" class="asset-secondary" @click="execute(item.id)">
       <Heart v-if="item.id==='favorite'" :size="15" :fill="favorited?'currentColor':'none'"/>
+      <GitBranch v-else-if="item.id==='lineage'" :size="14"/>
       <Copy v-else :size="15"/>{{ item.id==='favorite' && favorited ? '已收藏' : item.label }}
     </button>
     <el-dropdown v-if="grouped.length" trigger="click" placement="bottom-end">
@@ -35,7 +36,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Copy, Download, Ellipsis, Heart, Search, Sparkles } from 'lucide-vue-next'
+import { GitBranch, Copy, Download, Ellipsis, Heart, Search, Sparkles } from 'lucide-vue-next'
 import { ElMessage } from 'element-plus'
 import { useCapabilities } from '@/api/portalCapabilities'
 import { activityApi, scopedAssetApi } from '@/api/client'
@@ -47,6 +48,7 @@ import { createCaseDraft, createDdlDraft, createSelectDraft, makeCsv, type Expor
 type Kind = 'TABLE' | 'COLUMN' | 'METRIC' | 'CODE_TABLE' | 'STANDARD' | 'WORD_ROOT' | 'STAT_SYSTEM'
 const props = withDefaults(defineProps<{
   scoped?:boolean
+  secondaryOnly?:boolean
   readOnly?:boolean
   validate?:()=>Promise<boolean>
   kind: Kind
@@ -54,7 +56,7 @@ const props = withDefaults(defineProps<{
   columns?: ExportColumn[]
   columnsComplete?: boolean
 }>(), { columns: () => [], columnsComplete: false })
-const emit=defineEmits<{operation:[op:string]}>()
+const emit=defineEmits<{operation:[op:string];copied:[]}>()
 const {access}=useCapabilities()
 const router = useRouter()
 const route = useRoute()
@@ -89,8 +91,9 @@ const allActions = computed<AssetOperation[]>(() => {
       action('ddl','预览建表 DDL 草案','导出'),action('dictionary','导出字段字典 CSV','导出'),
       action('select','生成全字段查询模板','生成'),action('naming','检查本表字段命名','生成'),action('lineage','查看完整血缘','分析'),
       action('explain','解释这张表','问 Agent'),props.scoped?action('sql','按字段生成 SQL','生成'):action('sql','基于这张表生成 SQL','问 Agent')]
-    case 'COLUMN': return [...common,action('copy','复制字段名','常用'),action('parent','查看所属数据集','常用'),
-      action('lineage','查看字段血缘','分析'),action('sameName','搜索字段名','分析'),action('explain','解释这个字段','问 Agent')]
+    case 'COLUMN': return [...common,action('copy','复制字段名','常用'),
+      action('lineage',props.scoped?'在血缘中追踪':'查看字段血缘',props.scoped?'常用':'分析'),
+      action('parent','查看所属数据集',props.scoped?'分析':'常用'),action('sameName','搜索字段名','分析'),action('explain','解释这个字段','问 Agent')]
     case 'METRIC': return [...common,action('copy','复制指标编码','常用'),
       action('parent','查看来源数据集','分析'),action('metricCsv','导出指标定义 CSV','导出'),action('explain','解释统计口径','问 Agent')]
     case 'CODE_TABLE': return [...common,action('copyValues','复制码值','常用'),
@@ -126,7 +129,7 @@ watch(() => [props.kind,id.value], async () => {
   } catch { if(epoch===favoriteEpoch)favorited.value=false }
 }, {immediate:true})
 async function copyText(text:string) {
-  try { await navigator.clipboard.writeText(text); ElMessage.success('已复制') }
+  try { await navigator.clipboard.writeText(text); emit('copied'); ElMessage.success('已复制') }
   catch { ElMessage.error('复制失败，请检查剪贴板权限') }
 }
 function download(content:string,name:string,mime:string) {
@@ -219,6 +222,7 @@ async function execute(operation:string) {
     }
   }catch(error){ElMessage.warning(error instanceof Error?error.message:'操作失败')}
 }
+defineExpose({execute})
 </script>
 
 <style scoped>

@@ -94,7 +94,7 @@ describe('authorized draft delivery', () => {
     vi.stubGlobal('navigator', { clipboard: { writeText } })
     app = createApp({ render: () => h(ScopedSqlTemplates, {row:asset.value, period: period.value, readOnly:readOnly.value, validate}) })
     app.mount(target)
-    const button = (name: string) => Array.from(target.querySelectorAll('button')).find(b => b.textContent?.trim() === name)!
+    const button = (name: string) => Array.from(target.querySelectorAll('button')).find(b => (b.getAttribute('aria-label') || b.textContent?.trim()) === name)!
     const change = async (label: string, value: string) => {
       const item = target.querySelector<HTMLSelectElement>('select[aria-label="' + label + '"]')!
       item.value = value
@@ -139,7 +139,6 @@ describe('authorized draft delivery', () => {
     const validate = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockRejectedValueOnce(Error('offline'))
     const clicked = vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(() => {})
     const { target, button, writeText, readOnly } = mount(validate)
-    target.querySelector('summary')!.click()
     await vi.waitFor(() => expect(target.querySelector('input[type=checkbox]')).not.toBeNull())
     button('清空').click()
     await nextTick()
@@ -211,6 +210,44 @@ describe('authorized draft delivery', () => {
     expect(target.querySelector('pre')!.textContent).toContain("CAST('2026-02-28' AS DATE)")
   })
 
+  it('distinguishes long names, keeps filtered selections and rejects ambiguous replacement lists',async()=>{
+    const {asset,target,button}=mount(async()=>true)
+    const prefix='reporting_organization_cross_region_credit_balance_converted_to_cny_'
+    asset.value.columns=['current_period','previous_period'].map((suffix,index)=>({
+      ...row.columns[0],assetId:'period'+index,columnName:prefix+suffix,ordinalNo:index+1,
+    }))
+    await nextTick()
+    expect(target.querySelectorAll('.picker .fields label')).toHaveLength(2)
+    button('清空').click()
+    button('显示全名').click()
+    await nextTick()
+    const names=target.querySelectorAll<HTMLElement>('.fields.full .names code')
+    expect(names[1].textContent).toBe(prefix+'previous_period')
+    names[1].click()
+    await nextTick()
+    button('只看已选').click()
+    await nextTick()
+    expect(target.querySelectorAll('.fields label')).toHaveLength(1)
+    const preview=()=>target.querySelector('pre')?.textContent
+    expect(preview()).toContain(prefix+'previous_period')
+    expect(preview()).not.toContain(prefix+'current_period')
+    button('粘贴列').click()
+    await nextTick()
+    const paste=target.querySelector('textarea')!
+    paste.value='余额'
+    paste.dispatchEvent(new Event('input'))
+    await nextTick()
+    expect(button('用清单替换已选').disabled).toBe(true)
+    expect(preview()).toContain(prefix+'previous_period')
+    paste.value=prefix+'current_period'
+    paste.dispatchEvent(new Event('input'))
+    await nextTick()
+    button('用清单替换已选').click()
+    await nextTick()
+    expect(preview()).toContain(prefix+'current_period')
+    expect(preview()).not.toContain(prefix+'previous_period')
+  })
+
   it('paginates wide tables, selects across page boundaries and isolates a literal legacy field',async()=>{
     const {asset,target,button}=mount(async()=>true)
     asset.value.columns=[...asset.value.columns,...Array.from({length:600},(_,i)=>({...row.columns[0],
@@ -219,11 +256,10 @@ describe('authorized draft delivery', () => {
     await nextTick()
     expect(target.textContent).toContain('已排除 1 列')
     expect(target.querySelector('pre')!.textContent).not.toContain('rate%growth')
-    target.querySelector('summary')!.click()
-    await vi.waitFor(()=>expect(target.querySelectorAll('input[type=checkbox]')).toHaveLength(12))
+    await vi.waitFor(()=>expect(target.querySelectorAll('input[type=checkbox]')).toHaveLength(50))
     button('下一页').click()
     await nextTick()
-    const search=target.querySelector<HTMLInputElement>('input[type=search]')!
+    const search=target.querySelector<HTMLInputElement>('input[aria-label=搜索待选字段]')!
     search.value='amount_599, unknown_name, 余额'
     search.dispatchEvent(new Event('input'))
     await nextTick()

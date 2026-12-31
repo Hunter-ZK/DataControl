@@ -65,17 +65,44 @@ a { text-decoration: none; color: inherit; }
 /* Layer labels share their palette with the catalog switch. */
 .dataset-info .dataset-name{display:flex;align-items:baseline;gap:9px;min-width:0}
 .dataset-name b{overflow-wrap:anywhere;min-width:0}
-[data-layer]{--layer-ink:#52637b;--layer-dot:#91a3ba}
-[data-layer="ODS"]{--layer-ink:#475569;--layer-dot:#8392ab}
-[data-layer="DIM"]{--layer-ink:#0e716b;--layer-dot:#14a595}
-[data-layer="DWD"]{--layer-ink:#205bc0;--layer-dot:#4384ee}
-[data-layer="DWS"]{--layer-ink:#5144bc;--layer-dot:#7565e5}
-[data-layer="ADS"]{--layer-ink:#813aad;--layer-dot:#a65bd4}
-[data-layer="OLVER"]{--layer-ink:#98530e;--layer-dot:#e59c38}
+[data-layer]{--layer-dot:#94a3b8;--layer-bg:#f8fafc;--layer-ink:#475569;--layer-border:#e2e8f0}
+[data-layer=ODS]{--layer-dot:#64748b;--layer-bg:#f1f5f9;--layer-ink:#334155;--layer-border:#cbd5e1}
+[data-layer=DIM]{--layer-dot:#0d9488;--layer-bg:#f0fdfa;--layer-ink:#115e59;--layer-border:#99f6e4}
+[data-layer=DWD]{--layer-dot:#2563eb;--layer-bg:#eff6ff;--layer-ink:#1e40af;--layer-border:#bfdbfe}
+[data-layer=DWS]{--layer-dot:#4f46e5;--layer-bg:#eef2ff;--layer-ink:#3730a3;--layer-border:#c7d2fe}
+[data-layer=ADS]{--layer-dot:#b45309;--layer-bg:#fffbeb;--layer-ink:#92400e;--layer-border:#fde68a}
+[data-layer=OLVER]{--layer-dot:#0369a1;--layer-bg:#f0f9ff;--layer-ink:#075985;--layer-border:#bae6fd}
 .dc-page :is(.layer-badge,.dc-chip)[data-layer],.table-summary [data-layer]{
-  display:inline-flex;flex:none;align-items:center;font:700 11px/18px var(--dc-mono);
-  letter-spacing:.04em;color:var(--layer-ink);padding:0 6px;border-radius:5px;
-  border:1px solid color-mix(in srgb,var(--layer-dot) 23%,white);
-  background:color-mix(in srgb,var(--layer-dot) 10%,white)
+  display:inline-flex;align-items:center;gap:5px;flex:none;font:600 11.5px/16px var(--dc-mono);
+  color:var(--layer-ink);padding:2px 7px;border-radius:4px;border:1px solid var(--layer-border);background:var(--layer-bg)
+}
+:is(.dataset-name,.head-tags,.table-summary) [data-layer]::before{
+  content:'';width:6px;height:6px;background:var(--layer-dot);border-radius:50%
 }
 .dataset-info b,.detail-head .heading-copy h1,.table-summary strong,.field-profile .table-name{text-transform:lowercase}
+
+/* Shared field colors in search previews, the dictionary and the drawer. */
+[data-kind]{--ink:#64748b;--wash:#f8fafc;--dot:#94a3b8;--stroke:#e2e8f0}
+[data-kind=dimension]{--ink:#1d4ed8;--wash:#eff6ff;--dot:#2563eb;--stroke:#bfdbfe}
+[data-kind=measure]{--ink:#047857;--wash:#ecfdf5;--dot:#059669;--stroke:#a7f3d0}
+[data-kind=code]{--ink:#6d28d9;--wash:#f5f3ff;--dot:#7c3aed;--stroke:#ddd6fe}
+[data-kind=technical]{--ink:#334155;--wash:#f1f5f9;--dot:#475569;--stroke:#cbd5e1}
+[data-kind=business]{--ink:#92400e;--wash:#fffbeb;--dot:#b45309;--stroke:#fde68a}
+
+.dataset-side-preview,.dataset-inline-preview{border:1px solid #e2e8f0;border-radius:12px;background:white;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.dataset-side-preview{position:fixed;z-index:1900;box-shadow:0 14px 36px -8px #0f172a29}
+.dataset-side-preview .table-summary,.dataset-inline-preview .table-summary{max-height:none;overflow:visible}
+.dataset-inline-preview{grid-column:1/-1;margin:0 12px 12px}
+.dataset-entry .inline-peek{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;margin:4px 12px 8px;border-radius:6px;border:1px solid #dbeafe;color:#1d4ed8;background:#eff6ff;cursor:pointer;font-size:12px;justify-self:start;grid-column:1/-1}
+.dataset-row.previewing .dataset-name b{color:#2563eb}
+
+.dataset-entry .dataset-info>code{width:fit-content;max-width:100%}
+@media(max-width:1099px){
+  .dataset-entry:has(>.inline-peek){position:relative}
+  .dataset-table .dataset-entry:has(>.inline-peek) .dataset-row{padding-right:82px}
+  .dataset-entry>.inline-peek{position:absolute;top:10px;right:0;margin-block:0}
+}
+@media(prefers-reduced-motion:no-preference){
+  .dataset-side-preview{animation:dataset-preview-in .14s ease-out}
+  @keyframes dataset-preview-in{from{opacity:0;transform:translateX(-3px)}to{opacity:1;transform:none}}
+}

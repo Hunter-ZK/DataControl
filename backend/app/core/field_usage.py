@@ -89,7 +89,7 @@ def _dimension_bindings(db, scope, key):
             continue
         for pair in link["pairs"]:
             result.setdefault(pair["left"], []).append(dict(
-                table=catalog.assets[target].table_name, label=catalog.assets[target].biz_name,
+                datasetId=target, table=catalog.assets[target].table_name, label=catalog.assets[target].biz_name,
                 column=catalog.fields[target][pair["right"]].column_name))
     return result
 
