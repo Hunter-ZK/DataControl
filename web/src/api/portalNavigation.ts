@@ -25,6 +25,8 @@ export interface NavigationRequest extends WorkspaceRequest {
   metricPage?: number
   metricView?: MetricView
   metricDays?: MetricDays
+  metricSort?: import('./metricLibrary').ActivitySort
+  metricUsage?: import('./metricLibrary').Usage
   metricSystem?: string
   metricFrequency?: MetricFrequency
   metricTimeBehavior?: TimeBehavior
@@ -53,9 +55,8 @@ export interface NavigationRequest extends WorkspaceRequest {
 const group = (title: string, keys: Section[]) => ({
   title, items: keys.map(key => ({ ...sections[key], key })),
 })
+export const accountItems = ['favorites','profile'] as const
 export const groups = [
-  group('工作空间', ['home','agent','reports']),
-  group('数据资产', ['assets','metrics','overview']),
-  group('码表与制度', ['codes','definitions']),
-  group('个人空间', ['favorites','work','profile']),
+  group('工作空间', ['home','agent','work']),
+  group('数据资产', ['assets','metrics','codes','definitions','overview']),
 ]

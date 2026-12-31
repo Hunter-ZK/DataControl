@@ -1,20 +1,21 @@
 <template>
   <div class="dc-page library">
     <div class="dc-container">
-      <header v-if="!metricId" class="dc-page-head">
-        <div>
-          <h1 class="dc-title">指标库</h1>
-          <p class="dc-subtitle" v-if="discovery">
-            <b>{{ discovery.systems.length }}</b> 个业务体系 · <b>{{ discovery.total }}</b> 项指标 · <b>{{ discovery.withResults }}</b> 项已绑定结果
-          </p>
-          <p class="dc-subtitle" v-else>按业务体系查找指标，核对统计口径与固定报表位置。</p>
-        </div>
+      <template v-if="!metricId">
+        <PortalBanner :icon="ChartNoAxesCombined" title="指标库" eyebrow="METRIC LIBRARY"
+          :stats="[[discovery?.systems.length??'—','业务体系'],[discovery?.total??'—','指标总量'],[discovery?.withResults??'—','已绑定结果']]">
+          <button class="wallgo" @click="dashboard=true"><BarChart3 :size="16"/>指标驾驶舱<ArrowUpRight :size="15"/></button>
+        </PortalBanner>
+        <el-dialog v-if="dashboard" v-model="dashboard" :fullscreen="wide" title="指标驾驶舱" top="4vh" width="min(1320px,96vw)" destroy-on-close>
+          <MetricBoard :period="applied.period" :days="days" :usage="usage" @wide="wide=!wide" @browse="drill" @open="open"/>
+        </el-dialog>
         <nav class="views" aria-label="指标库视图">
           <button v-for="item in views" :key="item.key" :aria-pressed="view===item.key" @click="switchView(item.key)">
             <component :is="item.icon" :size="16"/>{{ item.label }}
           </button>
+          <button v-if="view==='recent'" @click="switchView('rankings')">访问排名</button>
         </nav>
-      </header>
+      </template>
       <form class="toolbar" :class="metricId ? 'detail-tools' : 'dc-card'" role="search" @submit.prevent="submit">
         <button v-if="metricId" type="button" class="dc-back" @click="back"><ArrowLeft :size="16"/>返回指标库</button>
         <div v-else-if="view!=='search'" class="active-date">当前统计日 <b>{{ applied.period }}</b></div>
@@ -134,6 +135,7 @@
             <section class="dc-card side">
               <h3><CalendarDays :size="17"/>当期口径 <span class="dc-chip">v{{ metric.version }}</span></h3>
               <p>{{ metric.definition }}</p>
+              <button class="link" @click="copyDefinition">复制口径</button> <small role="status">{{copyStatus}}</small>
               <dl class="guardrails">
                 <dt>统计日期</dt><dd>{{applied.period}}</dd>
                 <dt>适用期间</dt><dd>{{ validity }}</dd>
@@ -190,6 +192,21 @@
                 </select>
               </div>
             </div>
+            <div class="activity-controls">
+              <span>使用按操作计，访问按用户每天去重</span>
+              <button class="link" @click="switchView('rankings')">访问排名</button>
+              <select v-model="usage" @change="load(0)" aria-label="使用类型">
+                <option :value="undefined">全部使用</option><option value="COPY">复制口径</option>
+                <option value="COMPARE">指标对比</option><option value="LOCATE">定位结果</option>
+              </select>
+              <select :value="days" aria-label="统计时段" @change="changeDays(Number(($event.target as HTMLSelectElement).value) as MetricDays)">
+                <option value="7">近 7 天</option><option value="30">近 30 天</option>
+              </select>
+              <select v-model="sort" aria-label="指标排序" @change="load(0)">
+                <option :value="undefined">默认排序</option><option value="uses">使用从高到低</option><option value="usesAsc">使用从低到高</option>
+                <option value="views">访问从高到低</option><option value="viewsAsc">访问从低到高</option>
+              </select>
+            </div>
             <div class="applied" v-if="filtered">
               <span v-if="applied.systemCode || applied.topic">{{ [systemName, applied.topic].filter(Boolean).join(' / ') || '业务筛选' }}</span>
               <span v-if="applied.q">关键词 · {{ applied.q }}</span>
@@ -197,8 +214,11 @@
             </div>
             <template v-if="page.data.length">
               <div class="rows">
-                <div class="row-layout legend" aria-hidden="true"><span>对比</span><div class="grid">
+                <div class="row-layout legend"><span>对比</span><div class="grid">
                   <span>指标 / 业务归属</span><span>统计特征</span><span>结果粒度</span><span>固定报表位置</span>
+                  <span class="activity-pair">
+                    <button v-for="key in (['uses','views'] as const)" :key="key" @click="order(key)">{{key==='uses'?'使用':'访问'}}{{sort===key?'↓':sort===key+'Asc'?'↑':'↕'}}</button>
+                  </span>
                 </div></div>
                 <div class="row-layout candidate" v-for="{row,result} in searchRows" :key="row.id" :class="{chosen:picked(row)}">
                   <label class="choice" :title="picked(row)?'从对照中移除':selected.length===3?'每次最多选三项':'加入指标对照'">
@@ -224,6 +244,7 @@
                       <small v-else-if="row.results.length>1">共 {{ row.results.length }} 个位置</small>
                       <small v-else>口径 v{{ row.version }}</small>
                     </span>
+                    <span class="activity-pair"><b><em>使用 </em>{{row.uses??'—'}}</b><b><em>访问 </em>{{row.views??'—'}}</b></span>
                     <ChevronRight class="arrow" :size="16"/>
                     <span class="scope-note">
                       <span :title="row.definition">{{ row.definition }}</span>
@@ -256,9 +277,13 @@
 </template>
 
 <script setup lang="ts">
+import {ChartNoAxesCombined,BarChart3} from 'lucide-vue-next'
+import MetricBoard from './MetricBoard.vue'
+import type {ActivitySort,Usage} from '@/api/metricLibrary'
+import PortalBanner from "./PortalBanner.vue"
 import CorrectionForm from '@/components/CorrectionForm.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Columns3, ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, ChevronRight, FileSpreadsheet, FunctionSquare, History, ListOrdered, Search, X } from 'lucide-vue-next'
+import { Columns3, ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, ChevronRight, FileSpreadsheet, FunctionSquare, History, Search, X } from 'lucide-vue-next'
 import AssetIcon from './AssetIcon.vue'
 import MetricActivity from './MetricActivity.vue'
 import MetricDirectory from './MetricDirectory.vue'
@@ -289,10 +314,39 @@ function monthEnd() {
 const views = [
   {key:'search',label:'指标检索',icon:Search},
   {key:'cases',label:'复用案例',icon:BookOpen},
-  {key:'rankings',label:'访问排名',icon:ListOrdered},
   {key:'recent',label:'最近访问',icon:History},
 ] as const
 const initial = props.initial
+const dashboard=ref(false),wide=ref(false),copyStatus=ref('')
+const sort=ref<ActivitySort|undefined>(initial.metricSort)
+const usage=ref<Usage|undefined>(initial.metricUsage)
+function order(key:'uses'|'views'){
+  sort.value=sort.value===key?(key==='uses'?'usesAsc':'viewsAsc'):sort.value===key+'Asc'?undefined:key
+  void load(0)
+}
+function drill(query:MetricQuery){
+  dashboard.value=false
+  const {days:windowDays,usage:action,sort:order,...filters}=query
+  days.value=windowDays||7
+  usage.value=action
+  sort.value=order
+  view.value='search'
+  search.value=''
+  period.value=query.period
+  applied.value=filters
+  void load(0)
+}
+function track(row:Metric,action:Usage){
+  void metricApi.recordUsage(row.id,applied.value.period,row.versionId,action).catch(()=>{})
+}
+async function copyDefinition(){
+  const row=metric.value
+  if(!row)return
+  try{
+    await navigator.clipboard.writeText(row.definition)
+    if(metric.value===row){copyStatus.value='已复制';track(row,'COPY')}
+  }catch{copyStatus.value='请选中口径文字手动复制'}
+}
 const view = ref<MetricView>(initial.metricView || 'search')
 const days = ref<MetricDays>(initial.metricDays || 7)
 const discovery = ref<MetricDiscovery>()
@@ -345,7 +399,7 @@ function clearSelection(){
 }
 function compare(){
   if(dirty.value || !selected.value.length)return
-  void load(offset.value,false,true)
+  void load(offset.value,false,true,undefined,true)
 }
 const results = ref<HTMLElement>(), profile = ref<HTMLElement>()
 const topics = computed(() => page.value?.topics || [])
@@ -383,7 +437,7 @@ function context(): NavigationRequest {
   const {period,q,topic,kind,systemCode,frequency,hasResult,timeBehavior} = applied.value
   return {period,q,topic,metricKind:kind,metricSystem:systemCode,metricPage:1+offset.value/limit,
     metricFrequency:frequency,metricTimeBehavior:timeBehavior,metricHasResult:hasResult,
-    metricView:view.value,metricDays:days.value}
+    metricView:view.value,metricDays:days.value,metricSort:sort.value,metricUsage:usage.value}
 }
 function open(id:string) {
   emit('remember', {...context(), metricId, listFocus: id})
@@ -393,6 +447,7 @@ function back() {
   emit('navigate','metrics',{...context(), listFocus: metricId})
 }
 function locate(row:MetricResult, field=false) {
+  if(metric.value)track(metric.value,'LOCATE')
   emit('navigate','assets',{assetId:row.datasetId, fieldId:field ? row.columnId : undefined, period:applied.value.period})
 }
 function report(row:MetricRef) {
@@ -486,7 +541,7 @@ async function discover(signal:AbortSignal) {
 
 let active: AbortController | undefined
 let restore = initial.listFocus
-async function load(start=offset.value, focus=false, compareNow=false, candidates?:CaseDetails['candidates']) {
+async function load(start=offset.value, focus=false, compareNow=false, candidates?:CaseDetails['candidates'],recordComparison=false) {
   active?.abort()
   active = new AbortController()
   const signal = active.signal
@@ -499,6 +554,7 @@ async function load(start=offset.value, focus=false, compareNow=false, candidate
   offset.value = start
   try {
     if (metricId) {
+      copyStatus.value=""
       const current = await metricApi.detail(metricId, applied.value.period, signal)
       if (signal.aborted) return
       metric.value = current
@@ -508,7 +564,7 @@ async function load(start=offset.value, focus=false, compareNow=false, candidate
       // search, focus change and comparison. Comparing must never count as a visit.
       const [directory,found,checked] = await Promise.all([
         discover(signal),
-        view.value==='search' ? metricApi.list(applied.value,start,limit,signal) : undefined,
+        view.value==='search' ? metricApi.list({...applied.value,days:days.value,sort:sort.value,usage:usage.value},start,limit,signal) : undefined,
         Promise.all(anchors.map(m=>metricApi.detail(m.id,applied.value.period,signal))),
       ])
       if (signal.aborted) return
@@ -516,6 +572,7 @@ async function load(start=offset.value, focus=false, compareNow=false, candidate
       if(checked.some((m,i)=>m.id!==anchors[i].id || m.versionId!==anchors[i].versionId ||
           m.validFrom>day || (m.validTo && m.validTo<=day) ||
           found?.data.some(r=>r.id===m.id && r.versionId!==m.versionId)))return stale()
+      if(recordComparison && checked.length>1)checked.forEach(r=>track(r,'COMPARE'))
       selected.value=checked
       comparing.value=compareNow && checked.length>=1
       if (found && !found.data.length && start > 0) return void load(0,focus,compareNow)
@@ -557,6 +614,16 @@ onBeforeUnmount(() => active?.abort())
 </script>
 
 <style scoped>
+.library .views{width:fit-content;margin:0 0 14px}
+.activity-controls,.activity-pair{display:flex;align-items:center;gap:6px}
+.activity-controls{flex-wrap:wrap;justify-content:flex-end;color:#5e7390;font-size:12px;padding:10px 0}
+.activity-controls span{margin-right:auto}
+.activity-controls select{border:1px solid #d7e2f3;border-radius:6px;color:#31587a;padding:6px;background:white}
+.library .activity-pair{display:grid;grid-template-columns:1fr 1fr;text-align:center;font-variant-numeric:tabular-nums;color:#245eb6}
+.activity-pair button{color:inherit;font:inherit}
+.activity-pair em{display:none;font-style:normal}
+@media(max-width:1000px){.activity-pair em{display:inline}.library .activity-pair{grid-column:1/-1}}
+
 .library{overflow-wrap:anywhere}
 .dc-container{container:metrics / inline-size}
 .dc-page-head{align-items:center;flex-wrap:wrap;gap:15px}
@@ -648,7 +715,7 @@ input,.query,.primary{font:inherit;font-size:14px;min-width:0;border-radius:8px;
 .choice{display:grid;place-items:center;cursor:pointer;height:100%}
 .choice input{width:16px;height:16px;padding:0;cursor:pointer;accent-color:var(--dc-primary)}
 .choice input:disabled{cursor:not-allowed}
-.grid{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1.16fr) minmax(0,1.3fr) minmax(0,1fr) 16px;gap:12px;align-items:center;width:100%;text-align:left}
+.grid{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1.16fr) minmax(0,1.3fr) minmax(0,1fr) 116px 16px;gap:12px;align-items:center;width:100%;text-align:left}
 .legend{font-size:13px;line-height:1.55;font-weight:650;color:#4a6484;background:#eff5ff;padding:11px 15px}
 .metric-row{font-size:14px;padding-left:8px;scroll-margin-top:155px}
 .legend .grid{padding-left:8px}

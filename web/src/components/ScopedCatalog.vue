@@ -37,17 +37,20 @@
   <div v-else-if="full && opening" class="dc-empty" role="status">正在读取资产详情…</div>
   <div v-else class="dc-page catalog-atlas" :class="{'atlas-search':searchView,'inspecting': searchView && !!activeId}">
     <div class="dc-container">
-      <header class="dc-page-head catalog-head">
+      <PortalBanner v-if="!searchView" :icon="FolderTree" title="数据集目录" eyebrow="BUSINESS DATA CATALOG"
+        :stats="[[catalogs.length,'业务目录'],[busy?'—':total??'—',applied||layer||selectedName?'匹配数据集':'授权数据集']]">
+        <button class="wallgo" @click="switchView"><Search :size="16"/>跨类型检索</button>
+      </PortalBanner>
+      <header v-else class="dc-page-head catalog-head">
         <div class="catalog-heading">
-          <h1 v-if="searchView" class="dc-title">表与字段检索</h1>
-          <h1 v-else class="dc-title" aria-label="数据集目录">数据集目录</h1>
+          <h1 class="dc-title">表与字段检索</h1>
           <span v-if="!busy && total!==undefined" class="result-note" aria-live="polite">
             {{applied ? '“'+applied+'”匹配' : '当前范围共有'}} {{total}} 张授权表
           </span>
         </div>
         <button class="explore-link" @click="switchView">
           <Search :size="16"/>
-          {{searchView ? '返回全局检索' : '跨类型检索'}} <ArrowUpRight :size="15"/>
+          返回全局检索 <ArrowUpRight :size="15"/>
         </button>
       </header>
       <section v-if="searchView" class="search-hero">
@@ -183,6 +186,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import PortalBanner from "./PortalBanner.vue"
 import DatasetSummary from './DatasetSummary.vue'
 import { useDatasetPreview } from '@/composables/datasetPreview'
 import { Eye, EyeOff } from 'lucide-vue-next'

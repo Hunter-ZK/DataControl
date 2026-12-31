@@ -30,8 +30,15 @@ def seed_demo(db):
 
         old = publish("codes", "DC-AREA", "地区代码", "机构与客户地区分类的演练编码。",
                       values=values([("A01", "演练东区"), ("A02", "演练西部"), ("A00", "未分类")]))
+        areas = values(CODES["DC-AREA"])
+        for branch in ("A01", "A02"):
+            for city in range(1, 4):
+                key = f"{branch}-{city:02d}"
+                areas.append(dict(value=key, name=f"演练市 {key}", parentValue=branch))
+                areas.extend(dict(value=f"{key}-{n:03d}", name=f"演练区 {key}-{n:03d}", parentValue=key)
+                             for n in range(1, 13))
         publish("codes", "DC-AREA", "地区代码", "待核定地区需单列，不能并入其他地区。", previous=old,
-                reason="调整西区名称，以待核定地区替换未分类。", values=values(CODES["DC-AREA"]))
+                reason="调整西区名称，以待核定地区替换未分类，补充市、区两级编码。", values=areas)
         publish("codes", "DC-CURRENCY", "币种代码", "标记原币币种，跨币种汇总前需折算。",
                 values=values(CODES["DC-CURRENCY"]))
         publish("standards", "DC-ORG_REGION", "机构所在地", "报送机构经营所在地，不能直接代替客户所在地。",

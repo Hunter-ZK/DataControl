@@ -61,6 +61,9 @@ async function main() {
     await expect(preview).toBeHidden()
     await start.locator('.overview-panel').getByRole('button',{name:'当前可见范围详情'}).click()
     await expect(start.getByRole('heading',{name:'数据概览',exact:true})).toBeVisible()
+    await expect(start.locator('.board .tiles strong').first()).toHaveText('185')
+    await start.locator('.board .sect').getByRole('button',{name:'字段',exact:true}).click()
+    await expect(start.locator('.board')).toContainText('按字段数量')
     const figures=start.getByRole('region',{name:'当前存量与期间变化'})
     await expect(figures.getByRole('article').locator('strong')).toHaveText(/^185\s*张$/)
     // Use the seeded month instead of depending on the CI runner's clock.
@@ -218,7 +221,8 @@ async function main() {
     await start.getByRole('menuitem',{name:'导出字段字典 CSV',exact:true}).click()
     const dictionaryCsv=fs.readFileSync(await (await download).path(),'utf-8')
     for(const label of ['green_balance','业务用途','指标','分区顺序'])expect(dictionaryCsv).toContain(label)
-    await start.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'个人中心'}).click()
+    await start.getByRole('button',{name:'用户菜单'}).click()
+    await start.getByRole('menuitem',{name:'个人中心',exact:true}).click()
     await expect(start.locator('.saved')).toContainText('DWS_GREEN_MONTHLY')
     await start.locator('.saved button').filter({hasText:'DWS_GREEN_MONTHLY'}).click()
     await expect(start.locator('.detail-head h1')).toHaveText('DWS_GREEN_MONTHLY')
@@ -241,7 +245,8 @@ async function main() {
     async function checkDetailReturn(query, quickView){
       await query.fill('DWS_GREEN_MONTHLY')
       await query.press('Enter')
-      await expect(start.getByText(/匹配 1 张授权表/)).toBeVisible()
+      if(quickView)await expect(start.getByText(/匹配 1 张授权表/)).toBeVisible()
+      else await expect(start.locator('.banner-metrics').filter({hasText:'匹配数据集'}).locator('strong')).toHaveText('1')
       await expect(table).toBeVisible()
       if(quickView){
         await table.hover()
@@ -309,7 +314,7 @@ async function main() {
       async function find(q,n) {
         await search.fill(q)
         await search.press('Enter')
-        await expect(page.getByText('匹配 '+n+' 张授权表',{exact:false})).toBeVisible()
+        await expect(page.locator('.banner-metrics').filter({hasText:'匹配数据集'}).locator('strong')).toHaveText(String(n))
       }
       await find('hidden-only',count)
       if(role==='reader') {
@@ -367,6 +372,13 @@ async function main() {
           }
         }
         await nav('指标库')
+        await button('指标驾驶舱').click()
+        const board=page.getByRole('dialog',{name:'指标驾驶舱'})
+        await expect(board.getByRole('heading',{name:'使用频次趋势'})).toBeVisible()
+        await board.getByRole('button',{name:'近 30 天'}).click()
+        await expect(board.locator('.plot button')).toHaveCount(30)
+        await page.keyboard.press('Escape')
+        await expect(board).toBeHidden()
         const metricTabs=page.getByRole('navigation',{name:'指标库视图'})
         await metricTabs.getByRole('button',{name:'复用案例'}).click()
         const examples=page.getByRole('region',{name:'指标复用案例库'})
@@ -442,7 +454,8 @@ async function main() {
         await expect(page.getByText('可直接复用',{exact:true})).toBeVisible()
         await capture('agent-metrics')
         console.log('Published metadata, fixed cell, dependency, rejection, authorized jumps and Agent metric reuse OK')
-        await nav('报送专题')
+        await nav('首页')
+        await page.locator('.recent-panel').getByRole('button',{name:'全部表项'}).click()
         await page.getByLabel('统计日期').fill('2026-11-30')
         await page.getByPlaceholder('表项、报表、制度或字段').fill('地区贷款余额')
         await page.getByRole('button',{name:'查询表项'}).click()

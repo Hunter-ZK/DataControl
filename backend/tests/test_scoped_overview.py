@@ -23,6 +23,8 @@ def test_dashboard_rollups_match_drilldown_and_business_scope(demo):  # noqa: F8
     result = overview(START, END, reader, db)["data"]
     groups = result["catalogs"]
     assert sum(x["tables"] for x in groups) == sum(x["total"] for x in result["layers"]) == info["readerDatasets"]
+    for key in ("tables", "fields"):
+        assert sum(cell[key] for cell in result["matrix"]) == sum(group[key] for group in groups)
     assert sum(x["active"] for x in groups) == result["total"] > 10
     assert all(not x["pending"] and x["missing"] == 0 for x in groups)
     assert any(x["name"] == "地区贷款" for x in groups)

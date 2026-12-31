@@ -60,14 +60,27 @@ export function parseCodes(text:string):CodeValue[] {
     if(!line.trim()) continue
     const cells=line.split('\t').map(cell=>cell.trim())
     if(!values.length && ['码值','编码','代码'].includes(cells[0]) && ['含义','名称','码义'].includes(cells[1])) continue
-    const [value,name]=cells
-    if(cells.length!==2||!value||!name) throw new Error('第 '+(i+1)+' 行需提供以制表符分隔的码值和含义。')
+    const [value,name,parentValue]=cells
+    if((cells.length<2||cells.length>3)||!value||!name) throw new Error('第 '+(i+1)+' 行需提供以制表符分隔的码值和含义。')
     if(keys.has(value)) throw new Error('第 '+(i+1)+' 行码值重复。')
     if(value.length>64||name.length>160) throw new Error('第 '+(i+1)+' 行超长，码值上限 64 字，含义上限 160 字。')
     keys.add(value)
-    values.push({value,name})
+    values.push(parentValue ? {value,name,parentValue} : {value,name})
   }
-  if(!values.length||values.length>2000) throw new Error('请提供 1 至 2,000 行码值及含义。')
+  if(!values.length||values.length>20000) throw new Error('请提供 1 至 20,000 行码值及含义。')
+  const parents=new Map(values.map(row=>[row.value,row.parentValue]))
+  const checked=new Set<string>()
+  for(const row of values){
+    const path=new Set<string>()
+    let key:string|null|undefined=row.value
+    while(key&&!checked.has(key)){
+      if(!keys.has(key)) throw new Error('请核对第三列父级码值及制表符，未找到 '+key)
+      if(path.has(key)) throw new Error('码值 '+key+' 存在循环引用。')
+      path.add(key)
+      key=parents.get(key)
+    }
+    path.forEach(k=>checked.add(k))
+  }
   return values
 }
 export function facts(s:ReferenceSpec):Record<string,string>{

@@ -41,6 +41,8 @@ export interface MetricRef {
 }
 interface RelatedMetric { id: string; code: string; name: string }
 export interface Metric extends RelatedMetric {
+  uses?: number
+  views?: number
   systemCode?: string
   systemName?: string
   departmentName?: string
@@ -70,7 +72,12 @@ export interface Metric extends RelatedMetric {
   underReview: boolean
   blockedReasons: string[]
 }
+export type Usage = 'COPY'|'COMPARE'|'LOCATE'
+export type ActivitySort = 'uses'|'usesAsc'|'views'|'viewsAsc'
 export interface MetricQuery {
+  days?: MetricDays
+  usage?: Usage
+  sort?: ActivitySort
   period: string
   q?: string
   kind?: MetricKind
@@ -98,6 +105,8 @@ export interface MetricSummary extends RelatedMetric {
   lastViewedAt: string | null
 }
 export interface MetricDiscovery {
+  activity?: {day:string;uses:number;views:number}[]
+  kinds?: Partial<Record<MetricKind,number>>
   systems: MetricSystem[]
   total: number
   withResults: number
@@ -143,10 +152,12 @@ export function resultKey(cell: FixedCell) {
 const portal = '/scoped/metrics'
 const path = (id: string) => portal + '/' + encodeURIComponent(id)
 export const metricApi = {
-  discovery: async (period: string, days: MetricDays, systemCode: string | undefined, signal: AbortSignal) =>
-    (await http.get<{data: MetricDiscovery}>(portal + '/discovery', {params:{period, days, systemCode}, signal})).data.data,
+  discovery: async (period: string, days: MetricDays, systemCode: string | undefined, signal: AbortSignal, usage?: Usage) =>
+    (await http.get<{data: MetricDiscovery}>(portal + '/discovery', {params:{period, days, systemCode, usage}, signal})).data.data,
   history: async (id: string, period: string, signal: AbortSignal) =>
     (await http.get<{data: MetricVersion[]}>(path(id) + '/history', {params:{period}, signal})).data.data,
+  recordUsage: async (id:string,period:string,versionId:string,action:Usage) =>
+    http.post(path(id) + '/usage',{period,versionId,action}),
   recordView: async (id: string, period: string, versionId: string, signal: AbortSignal) =>
     http.post(path(id) + '/views', {period, versionId}, {signal}),
   list: async (filter: MetricQuery, offset: number, limit: number, signal: AbortSignal) =>

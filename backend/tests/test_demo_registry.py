@@ -27,7 +27,10 @@ def test_registry_drill(factory, monkeypatch):  # noqa: F811
             return api.detail(row["id"], kind, day, reader, db)["data"]
 
         assert read("codes", "DC-AREA", september)["version"] == 1
-        assert read("codes", "DC-AREA")["version"] == 2
+        area = read("codes", "DC-AREA")
+        assert area["version"] == 2
+        parents = {v["value"]: v.get("parentValue") for v in area["spec"]["values"]}
+        assert parents[parents["A01-01-001"]] == "A01"
         assert read("standards", "DC-GREEN_BALANCE", september)["bindings"]["different"] > 0
         assert read("standards", "DC-GREEN_BALANCE")["bindings"]["total"] > 0
         assert {r["number"] for r in read("definitions", "FIN-REGION")["reports"]} == {"第1条", "第2条"}

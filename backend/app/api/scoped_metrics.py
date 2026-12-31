@@ -36,6 +36,13 @@ class Visit(Input):
     versionId: ID
 
 
+Usage = Literal["COPY", "COMPARE", "LOCATE", ""]
+
+
+class Use(Visit):
+    action: Literal["COPY", "COMPARE", "LOCATE"]
+
+
 class Draft(Input):
     departmentId: ID
     spec: MetricSpec
@@ -58,18 +65,33 @@ def browse(period: date, actor: Actor, db: DB, q: Search = "", topic: Search = "
            kind: Literal["BASE", "DERIVED", "COMPOSITE", ""] = "", offset: Offset = 0, limit: Limit = 30,
            systemCode: Search = "", frequency: Literal["DAY", "MONTH", "QUARTER", "YEAR", ""] = "",
            timeBehavior: Literal["SNAPSHOT", "FLOW", "AVERAGE", "RATIO", ""] = "",
-           hasResult: Literal["yes", "no", ""] = "",
+           days: int | None = None, sort: Literal["uses", "views", "usesAsc", "viewsAsc", ""] = "",
+           usage: Usage = "", hasResult: Literal["yes", "no", ""] = "",
            datasetId: ID | None = None, columnId: ID | None = None, reportVersionId: ID | None = None):
-    return registry.project(db, actor, membership(db, actor), period, q=q, topic=topic, kind=kind,
+    if days not in (None, 7, 30):
+        raise HTTPException(422, "统计仅支持近 7 天或 30 天。")
+    return registry.project(db, actor, membership(db, actor), period, days=days or (7 if sort or usage else None),
+                            sort=sort, usage=usage, q=q, topic=topic, kind=kind,
                             offset=offset, limit=limit, dataset_id=datasetId, column_id=columnId, report_id=reportVersionId,
                             system=systemCode, behavior=timeBehavior, frequency=frequency, has_result=hasResult)
 
 
 @router.get("/discovery")
-def discovery(period: date, actor: Actor, db: DB, days: int = 7, systemCode: Search = ""):
+def discovery(period: date, actor: Actor, db: DB, days: int = 7, systemCode: Search = "", usage: Usage = ""):
     if days not in (7, 30):
         raise HTTPException(422, "访问统计仅支持近 7 天或 30 天。")
-    return envelope(metric_discovery.discover(db, actor, membership(db, actor), period, days, systemCode))
+    return envelope(metric_discovery.discover(db, actor, membership(db, actor), period, days, systemCode, usage))
+
+
+@router.post("/{metric_id}/usage")
+def record_usage(metric_id: ID, body: Use, actor: Actor, db: DB):
+    member = membership(db, actor)
+    _, current = metric_discovery._selected(db, actor, member, body.period, metric_id)
+    if current != body.versionId:
+        registry.conflict("该期口径已变更，请刷新。")
+    audit(db, actor, "metric_use_" + body.action, metric_id, member.tenant_id)
+    commit(db)
+    return envelope({"recorded": True})
 
 
 @router.post("/{metric_id}/views")

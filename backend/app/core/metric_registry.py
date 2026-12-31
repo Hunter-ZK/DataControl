@@ -288,7 +288,8 @@ def _eligible_versions(db, actor, tenant, scope, day):
 
 
 def project(db, actor, member, day: date, *, q="", topic="", kind="", offset=0, limit=30,
-            metric_id=None, dataset_id=None, column_id=None, report_id=None, system="", frequency="", behavior="", has_result="", agent_scope=None):
+            metric_id=None, dataset_id=None, column_id=None, report_id=None, system="", frequency="", behavior="", has_result="", agent_scope=None,
+            days=None, sort="", usage=""):
     """Page visible identities first. Pull their fixed cells, references and dependencies in batches."""
     allowed = permissions.readable_departments(actor.id, member.tenant_id)
     if agent_scope is not None:
@@ -347,6 +348,9 @@ def project(db, actor, member, day: date, *, q="", topic="", kind="", offset=0, 
     # Fetch one extra identity to detect the last page. Do not hydrate the sentinel.
     # Exact-code searches and single-identity reads need no second scan of grants,
     # dated report coordinates and approved versions for an identical count.
+    if days:
+        from backend.app.core import auth_sessions, metric_activity
+        source = metric_activity.ordered(source, member.tenant_id, auth_sessions.now().date(), days, usage, sort)
     rows = list(db.execute(source.order_by(*ordering, Version.name, Metric.code, Metric.id)
                            .offset(offset).limit(limit + 1)))
     if len(rows) > limit or (offset and not rows):
@@ -354,7 +358,12 @@ def project(db, actor, member, day: date, *, q="", topic="", kind="", offset=0, 
         rows = rows[:limit]
     else:
         total = offset + len(rows)
-    data = _hydrate(db, actor, member.tenant_id, rows, day, eligible=eligible, scope=agent_scope)
+    records = [r[:-2] for r in rows] if days else rows
+    data = _hydrate(db, actor, member.tenant_id, records, day, eligible=eligible, scope=agent_scope)
+    if days:
+        activity = {r[0].id: (r[-2], r[-1]) for r in rows}
+        for item in data:
+            item["uses"], item["views"] = activity[item["id"]]
     if terms:
         for item in data:
             item["matchReasons"] = _matches(item, terms)

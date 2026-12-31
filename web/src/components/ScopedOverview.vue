@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PortalBanner from "./PortalBanner.vue"
 import type { NavigationRequest, Section } from '@/api/portalNavigation'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ArrowUpRight, CalendarDays, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-vue-next'
@@ -6,9 +7,13 @@ import { calendarRange, chartBuckets, fetchOverview, pageSize,
   type AssetOverview, type ChangeKind, type OverviewRange, type OverviewSelection } from '@/api/assetOverview'
 import { usePageRecheck } from '@/composables/usePageRecheck'
 
+import InventoryBoard from './InventoryBoard.vue'
+import {BarChart3,Maximize,Minimize} from 'lucide-vue-next'
 import InventoryHistory from './InventoryHistory.vue'
 
-const props=defineProps<{initialRange?:OverviewSelection}>()
+const wide=ref(false)
+
+const props=defineProps<{metricsEnabled?:boolean;initialRange?:OverviewSelection}>()
 const emit=defineEmits<{catalog:[code:string];asset:[id:string];range:[range:OverviewSelection];navigate:[section:Section,request:NavigationRequest]}>()
 const presets=[{key:7,label:'近 7 天'},{key:30,label:'近 30 天'},{key:'month',label:'本月'},{key:'last',label:'上月'}] as const
 const types={active:'有动态',added:'新增',changed:'变更',missing:'缺首次登记凭证'} as const
@@ -122,15 +127,13 @@ usePageRecheck(()=>{if(!historical.value){report.value=undefined;return load()}}
 </script>
 
 <template>
-  <div class="dc-page"><div class="dc-container manager" :aria-busy="loading">
-    <header class="dc-page-head">
-      <div>
-        <h1 class="dc-title">数据概览</h1>
-        <p v-if="historical" class="dc-subtitle">按变更发生时的业务目录核对期初、期末存量，追溯字段差异和潜在影响。</p>
-        <p v-else class="dc-subtitle">查看当前授权的在线表，以及这些表在所选期间的元数据登记与修订。</p>
-      </div>
-      <button class="link" @click="emit('catalog',historical?'':range.catalog || '')">进入数据集目录 <ArrowUpRight :size="16"/></button>
-    </header>
+  <div class="dc-page" :class="{wide}"><div class="dc-container manager" :aria-busy="loading">
+    <PortalBanner :icon="BarChart3" title="数据概览" eyebrow="DATA OVERVIEW">
+      <button class="wallgo" @click="emit('catalog',historical?'':range.catalog || '')">进入数据集目录 <ArrowUpRight :size="16"/></button>
+      <button class="wallgo" @click="wide=!wide"><component :is="wide?Minimize:Maximize" :size="16"/>{{wide?'退出大屏':'大屏'}}</button>
+    </PortalBanner>
+    <InventoryBoard v-if="!historical && report?.matrix" :report="report" :metrics-enabled="metricsEnabled"
+      @navigate="(page,request)=>emit('navigate',page,request)"/>
     <nav class="overview-modes" aria-label="概览口径">
       <button :aria-pressed="!historical" @click="switchMode(false)">当前资产动态</button>
       <button :aria-pressed="historical" @click="switchMode(true)">历史快照与影响</button>
@@ -275,10 +278,12 @@ usePageRecheck(()=>{if(!historical.value){report.value=undefined;return load()}}
   </div></div>
 </template>
 <style scoped>
+.wide{position:fixed;inset:0;z-index:1100;overflow:auto;background:#f4f7fc}
+.wide .manager{max-width:none;padding:18px}
 .overview-modes{display:flex;gap:6px;margin:0 0 14px}
 .manager .overview-modes button[aria-pressed=true]{background:#e5eeff;color:#144ea2;border-color:#adc8fa;font-weight:650}
 .manager{font-size:14px;font-variant-numeric:tabular-nums}
-.manager button,.manager input,.manager select{font:inherit;color:inherit;border:1px solid var(--dc-border);background:white;padding:7px 12px;border-radius:8px;min-height:36px}
+.manager button:not(.wallgo),.manager input,.manager select{font:inherit;color:inherit;border:1px solid var(--dc-border);background:white;padding:7px 12px;border-radius:8px;min-height:36px}
 .manager button{cursor:pointer;display:inline-flex;align-items:center;gap:5px}
 .manager :is(button,select):disabled{cursor:default;color:var(--dc-text-3)}
 .manager button:not(:disabled):hover{color:var(--dc-primary-strong);border-color:#92b3ff;background:#f0f6ff}

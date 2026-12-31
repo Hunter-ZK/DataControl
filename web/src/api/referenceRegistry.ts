@@ -67,8 +67,9 @@ export interface RegistryRequest extends NavigationRequest {
   registryFieldOffset?:number
 }
 export function codeChanges(previous:CodeValue[], current:CodeValue[]){
-  const before=new Map(previous.map(v=>[v.value,v.name]))
-  const after=new Map(current.map(v=>[v.value,v.name]))
+  const label=(v:CodeValue)=>v.parentValue?v.name+' · 父级 '+v.parentValue:v.name
+  const before=new Map(previous.map(v=>[v.value,label(v)]))
+  const after=new Map(current.map(v=>[v.value,label(v)]))
   return [...new Set([...before.keys(),...after.keys()])]
     .filter(key=>before.get(key)!==after.get(key))
     .map(value=>({value,from:before.get(value),to:after.get(value),

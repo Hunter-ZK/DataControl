@@ -10,7 +10,9 @@ it('validates a two-column codebook while keeping case and zero prefixes',()=>{
   ])
   expect(()=>parseCodes('01\t甲\n01\t乙')).toThrow('重复')
   expect(()=>parseCodes('abc\tdef\textra')).toThrow('制表符')
-  expect(()=>parseCodes('')).toThrow('2,000')
+  expect(()=>parseCodes('')).toThrow('20,000')
+  expect(parseCodes('01\t省\n02\t市\t01')[1].parentValue).toBe('01')
+  expect(()=>parseCodes('01\t省\t02\n02\t市\t01')).toThrow('循环')
 })
 
 it('copies clause coordinates into a revision without modifying the released definition',()=>{

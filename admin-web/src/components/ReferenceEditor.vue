@@ -26,7 +26,7 @@
       </div>
       <template v-if="!spec.retirement && spec.kind==='codes'">
         <h3>正式码值</h3>
-        <p>可从 Excel 粘贴“码值”和“含义”两列，保留前导零。每行一个值，以制表符分隔，最多 2,000 行。修订时请提交整份码表。</p>
+        <p>可从 Excel 粘贴“码值”和“含义”两列，多级码表可加第三列“父级码值”，根节点留空。保留前导零，以制表符分隔，最多 20,000 行。修订时请提交整份码表。</p>
         <label>码值与含义<textarea v-model="input" class="codes" rows="9" required :placeholder="'001\t短期\n002\t中长期'" @keydown.tab.exact="insertTab"/></label>
         <p>{{preview}}</p>
       </template>
@@ -76,7 +76,7 @@ const business={
   definitions:{example:'金融统计、专项调查',scope:'填报机构、报送频度与适用报表',title:'填报要求',hint:'报送对象、统计时点、汇总边界及修订要求'},
 }[props.kind]
 const validation=ref('')
-const input=ref(spec.values.map(v=>v.value+'\t'+v.name).join('\n'))
+const input=ref(spec.values.map(v=>v.value+'\t'+v.name+(v.parentValue?'\t'+v.parentValue:'')).join('\n'))
 const preview=computed(()=>{
   if(!input.value.trim())return ''
   try{return '已识别 '+parseCodes(input.value).length+' 个码值。'}catch(e){return (e as Error).message}

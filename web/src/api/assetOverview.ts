@@ -12,6 +12,7 @@ interface TableActivity {
   registered:string|null; firstChange:string|null; changes:number; lastDate:string|null; lastType:string|null
 }
 export interface AssetOverview {
+  matrix?:{catalog:string;layer:string;tables:number;fields:number}[]
   catalogs:CatalogActivity[]
   layers:{code:string;total:number}[]
   trend:{day:string;added:number;changed:number}[]

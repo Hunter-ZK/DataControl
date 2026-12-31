@@ -2,6 +2,15 @@
 
 DataControl is a self-contained data-asset service portal and DataAgent product. The repository owns the Vue product UI, FastAPI Portal, unified search, relationship analysis and the embedded DataAgent subsystem under `agent/`.
 
+## 2026-12-31 · 门户 V4 验收
+
+关闭旧服务后运行 `Start-Windows.cmd` 或 `Start-Mac.command`，沿用现有样本和审批进度。以下检查使用有相应权限的演练身份。
+
+1. 首页搜索 `绿色贷款`，回车打开跨类型检索，关闭后仍在首页。打开数据集目录，检查分层、字段详情、血缘和常用 SQL。我的收藏与个人中心在右上角用户菜单，报送查询可从首页的全部表项进入。
+2. 指标库默认直接检索。在统计日 `2026-09-30` 搜索 `GREEN_BALANCE`，打开后复制口径并返回。从横幅进入指标驾驶舱，切换近 7 天与 30 天，按业务或类型下钻。统计日决定可见版本，活动窗口以当前 UTC 日为准。访问按每人每指标每天去重，使用按成功复制口径、参与对比和点击定位结果分别计数。使用记录从更新后积累，不回填历史。
+3. 数据概览切换数据集与字段，点击矩阵单元格核对业务目录和数仓层级。期间变化、历史快照与影响仍在下方。
+4. 在新建演练样本中，打开码表的正式版本库，以 `2026-11-30` 查看 `DC-AREA`，搜索 `A01-01-001` 并定位到三级节点。已有样本不会被改写。需要独立样本时可在启动前将 `DC_DEMO_HOME` 指向新的空目录。管理端支持按制表符粘贴码值、含义和可选的父级码值，根节点的父级留空。
+
 ## 2026-12-30 · 版本、复用案例、历史快照与字段用途
 
 [本轮操作与验收](docs/v2/business-governance.md) · 新建演练样本请运行 Refresh，保留原审批进度请运行 Start。正式版本库支持按适用日核对标准、码表和制度。指标案例会复查当期表样和候选版本。历史快照按业务还原资产进出与修订。可从 `DWS_LOAN_MONTHLY` 验收字段分类、日期和分区自动带入 MaxCompute 草案。

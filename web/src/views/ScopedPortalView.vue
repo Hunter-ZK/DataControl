@@ -6,12 +6,19 @@
   </div>
   <AppShell v-else :portal="activeSection" :dataset-open="!!request.assetId" @return-to-list="returnToList" :period="currentPeriod" :identity="user" :initial="(user.displayName || user.username || 'U').slice(0,1)"
     :desktop="desktop" :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate">
+    <el-dialog v-if="searchPopup" :model-value="true" @close="searchPopup=undefined" width="min(1060px,94vw)" top="6vh" destroy-on-close aria-label="全局检索">
+      <div style="max-height:74vh;overflow:auto">
+        <DiscoverySearch :initial="searchPopup" :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate"/>
+      </div>
+    </el-dialog>
     <el-alert v-if="notice" :title="notice" type="info" @close="notice=''"/>
     <template v-if="page==='home'">
       <ScopedHome :key="navId" :period="request.period" :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate"/>
       <div class="dc-container follow-up">
         <MyCorrections v-if="user.correctionsEnabled" reminders/>
-        <ReportWorkspace mode="home" :initial="request" @navigate="navigate"/>
+        <details><summary>报送工作记录</summary>
+          <ReportWorkspace mode="home" :initial="request" @navigate="navigate"/>
+        </details>
       </div>
     </template>
     <DiscoverySearch v-else-if="page==='search' && !request.assetId && !request.tableResults" :key="navId"
@@ -33,7 +40,7 @@
         :metrics-enabled="user.metricsEnabled!==false" @navigate="navigate" :run-id="request.runId" :dataset-id="request.datasetId" :initial-query="request.q"/>
       <div v-else class="dc-page dc-container"><p class="dc-empty">当前环境尚未开放智能问数。</p></div>
     </template>
-    <OverviewView v-else-if="page==='overview'" :key="navId" scoped-portal :initial-range="request.overviewRange" @navigate="navigate"
+    <OverviewView :metrics-enabled="user.metricsEnabled!==false" v-else-if="page==='overview'" :key="navId" scoped-portal :initial-range="request.overviewRange" @navigate="navigate"
       @range="(value: NavigationRequest['overviewRange'])=>rememberList({...request,overviewRange:value})" @catalog="code=>navigate('assets',{catalog:code})"
       @asset="(id:string)=>navigate('assets',{assetId:id,detailTab:'changes'})"/>
     <template v-else-if="page==='profile'">
@@ -90,6 +97,7 @@ const {refresh,access,state}=provideCapabilities()
 const workTab=ref(false)
 const activeSection=computed<Section>(()=>page.value==='agent'||page.value==='work'
   ? workTab.value?'work':'agent' : page.value)
+const searchPopup=ref<NavigationRequest>()
 const notice=ref('')
 const router=useRouter(), route=useRoute()
 const user=ref<{id:number;metricsEnabled?:boolean;correctionsEnabled?:boolean;displayName?:string; username?:string;mustChangePassword:boolean}>()
@@ -156,6 +164,7 @@ function restoreView(){
   const state=window.history.state||{}
   const key=state.dcNav || newKey()
   if(!state.dcNav)window.history.replaceState({...state,dcNav:key},'')
+  searchPopup.value=undefined
   navId.value=key
   workTab.value=page.value==='work'
   const saved=state.dcDetail
@@ -182,6 +191,11 @@ async function navigate(next:Section, context:NavigationRequest={}){
       return
     }
   }
+  if(next==='search' && !context.tableResults && !context.assetId){
+    searchPopup.value={...context}
+    return
+  }
+  searchPopup.value=undefined
   const id=newKey()
   if(context.assetId) {
     const returnTo=request.value.assetId?'table':(page.value==='profile'||page.value==='favorites')?page.value:

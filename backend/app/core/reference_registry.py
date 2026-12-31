@@ -26,6 +26,7 @@ class TextModel(BaseModel):
 
 
 class Entry(TextModel):
+    parentValue: str | None = Field(default=None, min_length=1, max_length=64)
     value: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=160)
 
@@ -56,7 +57,7 @@ class ReferenceSpec(TextModel):
     dataType: str = Field(default="", max_length=64)
     unit: str = Field(default="", max_length=32)
     codeTable: str = Field(default="", max_length=64)
-    values: list[Entry] = Field(default_factory=list, max_length=2000)
+    values: list[Entry] = Field(default_factory=list, max_length=20000)
     clauses: list[Clause] = Field(default_factory=list, max_length=200)
 
     @model_validator(mode="after")
@@ -76,6 +77,16 @@ class ReferenceSpec(TextModel):
             if (not self.values or self.clauses or len(self.values) != len({v.value for v in self.values})
                     or any(re.search(r"[\r\n\t]", v.value + v.name) for v in self.values)):
                 raise ValueError("码值需非空、唯一且不可跨行")
+            parents = {v.value: v.parentValue for v in self.values}
+            checked = set()
+            for key in parents:
+                path = set()
+                while key is not None and key not in checked:
+                    if key not in parents or key in path:
+                        raise ValueError("父级码值必须存在且不能形成循环")
+                    path.add(key)
+                    key = parents[key]
+                checked.update(path)
         if self.kind == "definitions":
             if not self.clauses or self.values or len({c.number for c in self.clauses}) != len(self.clauses):
                 raise ValueError("请填写制度条款，条号不可重复")
@@ -89,6 +100,9 @@ class ReferenceSpec(TextModel):
 
 def assign(row, spec):
     data = spec.model_dump(mode="json")
+    for item in data["values"]:
+        if item.get("parentValue") is None:
+            item.pop("parentValue", None)
     clean(data)
     row.name, row.domain = spec.name, spec.domain
     row.valid_from, row.valid_to, row.retirement = spec.validFrom, spec.validTo, spec.retirement

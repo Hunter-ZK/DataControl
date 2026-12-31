@@ -1,16 +1,13 @@
 <template>
   <div class="dc-page dc-container references" :class="mode">
-    <header class="dc-page-head">
-      <div>
-        <span class="dc-eyebrow">{{ labels.section }}</span>
-        <h1 class="dc-title">{{ labels.title }}</h1>
-        <p class="dc-subtitle">{{ labels.hint }}</p>
-      </div>
+    <PortalBanner :title="labels.title" :icon="policies?BookOpenCheck:ListTree"
+      :eyebrow="policies?'STATISTICAL SYSTEMS':mode==='codes'?'CODE DICTIONARY':'DATA STANDARDS'"
+      :stats="initial.registry?[]:[[catalog?.total??'—',policies?'制度条目':'目录条目']]">
       <div class="versions" role="group" aria-label="查阅范围">
         <button type="button" :aria-pressed="!initial.registry" @click="switchScope(false)">{{policies?'报送引用':'字段引用'}}</button>
         <button type="button" :aria-pressed="!!initial.registry" @click="switchScope(true)">正式版本库</button>
       </div>
-    </header>
+    </PortalBanner>
     <RegistryBrowser v-if="initial.registry" :kind="mode" :initial="initial"
       @navigate="(page,target)=>emit('navigate',page,target)" @remember="value=>emit('remember',value)"/>
     <template v-else>
@@ -162,6 +159,7 @@
 </template>
 
 <script setup lang="ts">
+import PortalBanner from "./PortalBanner.vue"
 import CorrectionForm from '@/components/CorrectionForm.vue'
 import RegistryBrowser from './references/RegistryBrowser.vue'
 import type {RegistryRequest} from '@/api/referenceRegistry'

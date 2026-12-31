@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {computed,ref} from 'vue'
+import CodeTree from './CodeTree.vue'
 import type {CodeValue} from '@/api/assetReferences'
 
 const props=defineProps<{items:CodeValue[]; query:string; official?:boolean}>()
@@ -23,9 +24,7 @@ const checks=computed(()=>tokens.value.slice(0,50).map(input=>({
           aria-label="筛选码值" maxlength="128" placeholder="按代码或含义筛选">
       </template>
     </header>
-    <div v-if="matches.length" class="value-list">
-      <div v-for="row in matches" :key="row.value"><code>{{row.value}}</code><span>{{row.name}}</span></div>
-    </div>
+    <CodeTree v-if="matches.length" :items="items" :query="query" @clear="emit('update','')"/>
     <p v-else-if="items.length">没有匹配的码值。<button @click="emit('update','')">查看所有码值</button></p>
     <p v-else>暂无获授权的码值明细。可在上方临时核对 Excel 码表，或在下方查看字段引用。</p>
     <details v-if="items.length" class="bulk">
@@ -52,13 +51,10 @@ const checks=computed(()=>tokens.value.slice(0,50).map(input=>({
 h3,p{margin:0}
 h3{font-size:15px;color:var(--dc-text)}
 .values,textarea,input{color:var(--dc-text-2);font-size:13px}
-header,.value-list>div,li{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,li{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 header{margin-bottom:12px}
 header span{margin-right:auto}
 input,textarea{outline-offset:2px;border:1px solid var(--dc-border-strong);border-radius:7px;max-width:100%;padding:8px 10px;background:white;font-family:inherit}
-.value-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px;max-height:330px;overflow:auto}
-.value-list>div{border:1px solid #e0eaf9;padding:11px 13px;font-size:14px;background:#f7faff;border-radius:7px;color:var(--dc-text)}
-.value-list code{font-size:15px;color:var(--dc-primary-strong);font-weight:700}
 button,summary{cursor:pointer;color:var(--dc-primary-strong);font:inherit;border:0;background:transparent}
 .bulk{border-bottom:1px solid var(--dc-border);padding:12px 0}
 .bulk p{margin:8px 0}

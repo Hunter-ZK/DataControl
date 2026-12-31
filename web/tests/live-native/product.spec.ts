@@ -38,7 +38,7 @@ test('independent correction of a published report invalidates the prior answer 
   page.setDefaultTimeout(15000)
   const click=(name:string)=>button(page,name).click()
   await login(page)
-  await click('报送专题')
+  await page.locator('.recent-panel').getByRole('button',{name:'全部表项'}).click()
   await page.getByLabel('统计日期').fill('2026-11-30')
   await click('查询表项')
   await click('查看 M01 · LOAN')

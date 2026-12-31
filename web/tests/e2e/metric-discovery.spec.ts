@@ -72,7 +72,7 @@ test('首页指标库快捷入口沿用首页统计日，目录名称作为搜�
   await page.clock.setFixedTime(new Date('2026-10-15T12:00:00Z'))
   const state=await setup(page,true)
   const period=state.discovery[0].get('period')!
-  await expect(page.locator('.hero-links .hot')).toContainText('试试搜索')
+  await expect(page.locator('.hero-links .hot')).toContainText('常用检索')
   await expect(page.locator('.hero-links .hot')).toContainText('信贷业务')
   await page.getByRole('region',{name:'核心功能'}).getByRole('button',{name:/指标库/}).click()
   await expect(open(page)).toBeVisible()
@@ -116,7 +116,7 @@ test('体系与主题分层筛选，跨字段搜索及粒度筛选在返回详�
   await expect(page.getByText(/没有匹配的已发布指标/)).toBeVisible()
   await action(page,'清除筛选').click()
   await expect(open(page)).toBeVisible()
-  expect(Object.fromEntries(state.queries.at(-1)!)).toEqual({period:'2026-09-30',limit:'20',offset:'0'})
+  expect(Object.fromEntries(state.queries.at(-1)!)).toEqual({period:'2026-09-30',limit:'20',offset:'0',days:'7'})
   await page.getByLabel('搜索指标').fill('一 二 三 四 五 六 七 八 九')
   await expect(action(page,'查询指标')).toBeDisabled()
 })

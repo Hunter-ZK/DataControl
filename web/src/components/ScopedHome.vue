@@ -2,22 +2,32 @@
   <div class="dc-page atlas-home">
     <div class="dc-container">
       <section class="atlas-hero">
-        <div class="hero-lead"><h1>查找数据资产，核对报送口径</h1></div>
-        <WorkspaceArt/>
+        <div class="hero-lead"><span class="dc-eyebrow">✦ DATA INTELLIGENCE WORKSPACE</span><h1>数据资产工作台</h1></div>
+        <div class="hero-art" aria-hidden="true">
+          <div class="orbital-ring orbital-ring-a"></div><div class="orbital-ring orbital-ring-b"></div>
+          <div class="data-node data-node-main"><Database :size="30"/><b>DATA</b></div>
+          <div class="data-node data-node-up"><ChartNoAxesCombined :size="20"/><span>METRIC</span></div>
+          <div class="data-node data-node-down"><Sparkles :size="21"/><span>AI AGENT</span></div>
+          <span class="signal signal-a"></span><span class="signal signal-b"></span>
+        </div>
         <div class="hero-content">
           <form class="hero-search" role="search" @submit.prevent="submitSearch">
             <Search :size="20" aria-hidden="true"/>
             <input v-model="keyword" @input="suggest" @keydown.esc="clearResults" maxlength="128"
-              placeholder="搜表与字段、指标、报表项、码表或制度"
+              placeholder="搜索数据集、字段、指标、码值或统计制度"
               aria-label="数据资产检索与 DataAgent 统一入口"/>
             <kbd aria-hidden="true">{{shortcut}}</kbd>
             <button type="submit" class="search-primary">检索资产 <ArrowRight :size="16"/></button>
           </form>
+          <div class="search-mode">
+            <button class="mode-active" @click="submitSearch"><Search :size="14"/>查找资产</button>
+            <button v-if="agent.available" @click="navigate('agent',{q:keyword.trim(),period})"><Sparkles :size="14"/>向 Data Agent 提问</button>
+          </div>
           <div class="hero-links">
-            <div v-if="hot.length" class="hot"><span>试试搜索</span>
+            <div v-if="hot.length" class="hot"><span>常用检索</span>
               <button v-for="term in hot" :key="term" @click="quick(term)">{{term}}</button>
             </div>
-            <button v-if="agent.available && keyword.trim()" class="ask" @click="navigate('agent',{q:keyword.trim(),period})"><Sparkles :size="15"/>向 DataAgent 提问</button>
+
           </div>
           <section v-if="pendingPreview" class="search-suggestions"
             aria-label="资产检索结果" aria-live="polite">
@@ -48,13 +58,13 @@
           <span class="cap-icon cap-purple"><ChartNoAxesCombined :size="23"/></span>
           <span><b>{{metricsEnabled===false?'统计制度':'指标库'}}</b><small>{{metricsEnabled===false?'查找制度依据与适用表项':'查口径，判断能否复用'}}</small></span><ChevronRight :size="19"/>
         </button>
-        <button class="capability" @click="navigate('reports',{period})">
-          <span class="cap-icon cap-report"><Table2 :size="23"/></span>
-          <span><b>报送专题</b><small>定位报表与单元格</small></span><ChevronRight :size="18"/>
-        </button>
         <button class="capability" @click="navigate('codes')">
           <span class="cap-icon cap-cyan"><BookOpenCheck :size="23"/></span>
           <span><b>码表</b><small>查编码、含义与引用字段</small></span><ChevronRight :size="19"/>
+        </button>
+        <button class="capability cap-agent" @click="navigate(agent.available?'agent':'overview',{period})">
+          <span class="cap-icon cap-violet"><Sparkles :size="23"/></span>
+          <span><b>{{agent.available?'Data Agent':'数据概览'}}</b><small>{{agent.available?'提问与分析':'浏览资产分布'}}</small></span><ChevronRight :size="18"/>
         </button>
       </section>
       <div class="workspace-grid">
@@ -159,7 +169,7 @@ import { reportApi, today, type Report, type ReportPage } from '@/api/scopedRepo
 import { metricApi, type MetricDiscovery } from '@/api/metricLibrary'
 import type { NavigationRequest as Request, Section } from '@/api/portalNavigation'
 import PortalAttention from './PortalAttention.vue'
-import WorkspaceArt from './WorkspaceArt.vue'
+import {Database} from 'lucide-vue-next'
 import AssetIcon from '@/components/AssetIcon.vue'
 
 const props=defineProps<{metricsEnabled?:boolean;period?:string}>()
@@ -378,4 +388,71 @@ onBeforeUnmount(()=>{++chatEpoch;home.abort();clearResults()})
 @media(max-width:1180px){.workspace-grid{grid-template-columns:minmax(0,1.2fr) minmax(315px,1fr)}.row-meta{display:none}.quick-capabilities{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.capability>svg{display:none}.capability{padding:12px;gap:8px}.capability small{font-size:12px}.cap-icon{min-width:36px;width:36px;height:38px}}
 @media(max-width:950px){.workspace-grid{grid-template-columns:minmax(0,1fr)}.quick-capabilities{grid-template-columns:repeat(2,minmax(0,1fr))}.capability{min-height:78px}}
 @media(max-width:720px){.hero-search kbd,.row-meta{display:none}.mini-stats{grid-template-columns:repeat(4,minmax(0,1fr))}.mini-stats strong{font-size:18px}.mini-stats span{font-size:12px}.capability{align-items:center;flex-direction:row;min-height:66px;padding:10px}.recent-panel,.overview-panel,.chat-panel{padding:15px}.hero-lead h1{font-size:21px}.hero-search{gap:8px}.hot{margin-top:8px}.hero-links{gap:0}.atlas-hero:after{display:none}.workspace-grid,.quick-capabilities,.metric-start,.chat-panel{margin-top:12px}.workspace-grid,.workspace-side{gap:12px}.business-links h3{border:0}}
+</style>
+
+<style scoped>
+.atlas-home .atlas-hero{position:relative;overflow:visible;isolation:isolate;padding:39px 45px 28px;border-radius:22px;background:linear-gradient(119deg,#14376d 0%,#1e50a7 54%,#3278e2 100%);border:1px solid #2464bc;box-shadow:0 22px 50px rgba(27,78,156,.2)}
+.atlas-home .atlas-hero:before{content:'';position:absolute;inset:0;z-index:-1;opacity:.32;border-radius:22px;background-image:linear-gradient(rgba(255,255,255,.09) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.09) 1px,transparent 1px);background-size:29px 29px;mask-image:linear-gradient(to left,#000,transparent 72%)}
+.atlas-home .atlas-hero:after{content:'';position:absolute;right:-35px;top:-100px;width:480px;height:380px;z-index:-1;background:radial-gradient(circle,rgba(126,195,255,.3),transparent 68%);pointer-events:none}
+.atlas-home .hero-lead{position:relative;z-index:2;max-width:860px}
+.atlas-home .hero-lead .dc-eyebrow{color:#b5d9ff;font-size:13px;letter-spacing:.14em}
+.atlas-home .hero-lead h1{font-size:39px;line-height:1.32;color:#fff;margin:11px 0 11px;letter-spacing:-.035em;text-shadow:0 2px 12px rgba(0,0,0,.06)}
+.atlas-home .hero-lead h1 em{font-style:normal;color:#bce7ff}
+.atlas-home .hero-lead p{font-size:15px;color:#d4e7ff;line-height:1.85;max-width:660px}
+.atlas-home .hero-content{max-width:880px;position:relative;z-index:2;margin-top:28px}
+.atlas-home .hero-search{min-height:65px;padding:8px 9px 8px 17px;background:#fff;border-radius:13px;border:2px solid rgba(255,255,255,.85);box-shadow:0 14px 30px rgba(7,34,86,.21)}
+.atlas-home .hero-search input{font-size:16px;color:#1c3559}
+.atlas-home .search-primary{height:45px;font-size:14px;padding:0 21px;border-radius:9px;background:linear-gradient(110deg,#2866eb,#4e8ef6)}
+.atlas-home .search-mode{margin:13px 0 0}
+.atlas-home .search-mode button{color:#e1edff;font-size:13px;padding:7px 12px}
+.atlas-home .search-mode .mode-active{background:rgba(255,255,255,.22);color:#fff}
+.atlas-home .search-mode button:hover{background:rgba(255,255,255,.14);color:white}
+.atlas-home .search-mode>span{color:#c4ddfa}
+.atlas-home .atlas-hero .hot{margin-top:17px}
+.atlas-home .atlas-hero .hot span{color:#c2d8f5;font-size:13px}
+.atlas-home .atlas-hero .hot button{background:rgba(255,255,255,.13);color:#e8f3ff;border:1px solid rgba(255,255,255,.23);font-size:13px;padding:6px 12px}
+.atlas-home .atlas-hero .hot button:hover{background:rgba(255,255,255,.24);color:#fff}
+.atlas-home .hero-art{position:absolute;right:30px;top:12px;width:255px;height:255px;pointer-events:none;opacity:.9}
+.atlas-home .orbital-ring{position:absolute;border:1px dashed rgba(197,227,255,.37);border-radius:50%;inset:18px}
+.atlas-home .orbital-ring-b{inset:52px;border-style:solid;border-color:rgba(174,218,255,.23)}
+.atlas-home .data-node{position:absolute;display:flex;gap:4px;align-items:center;justify-content:center;flex-direction:column;color:#fff;border:1px solid rgba(230,247,255,.32);background:rgba(255,255,255,.12);backdrop-filter:blur(12px);box-shadow:0 10px 22px rgba(1,27,90,.22)}
+.atlas-home .data-node-main{top:87px;left:88px;width:82px;height:82px;border-radius:23px;background:rgba(112,197,255,.22)}
+.atlas-home .data-node-main b{font-size:12px;letter-spacing:.1em}
+.atlas-home .data-node-up,.atlas-home .data-node-down{width:76px;height:68px;border-radius:16px}
+.atlas-home .data-node-up{top:24px;right:11px}.data-node-down{bottom:22px;left:0}
+.atlas-home .data-node span{font-size:10px;letter-spacing:.08em;font-weight:760}
+.atlas-home .signal{position:absolute;width:8px;height:8px;border-radius:50%;background:#7bdcff;box-shadow:0 0 0 8px rgba(123,220,255,.11)}
+.atlas-home .signal-a{top:50px;left:40px}.signal-b{bottom:35px;right:38px}
+.atlas-home .quick-capabilities{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px;margin-top:19px}
+.atlas-home .capability{display:flex;align-items:center;gap:13px;min-width:0;min-height:117px;padding:18px 15px;background:linear-gradient(150deg,#fff,#f8fbff);border:1px solid #cfe0f6;border-radius:16px;box-shadow:0 8px 21px rgba(38,82,154,.09);transition:transform .18s,border-color .18s,box-shadow .18s}
+.atlas-home .capability:hover{transform:translateY(-3px);border-color:#95b9f6;box-shadow:0 14px 33px rgba(32,84,166,.16)}
+.atlas-home .capability>span:nth-child(2){display:grid;gap:5px;flex:1;min-width:0}
+.atlas-home .capability b{font-size:17px;color:#1b365d;font-weight:770}
+.atlas-home .capability small{font-size:13px;color:#627895;line-height:1.55}
+.atlas-home .capability>svg{color:#9badc4;flex:none}
+.atlas-home .cap-icon{width:53px;height:53px;min-width:53px;display:grid;place-items:center;border-radius:15px;border:1px solid rgba(35,98,185,.10);box-shadow:inset 0 1px white,0 8px 19px rgba(48,100,179,.1)}
+.atlas-home .cap-blue{background:linear-gradient(145deg,#deebff,#edf5ff);color:#2866ed}
+.atlas-home .cap-purple{background:linear-gradient(145deg,#eee7ff,#f6f0ff);color:#7955da}
+.atlas-home .cap-cyan{background:linear-gradient(145deg,#d9f6ff,#eafcff);color:#1689b5}
+.atlas-home .cap-violet{background:linear-gradient(145deg,#e5e9ff,#f2edff);color:#7255db}
+.atlas-home .cap-agent{background:linear-gradient(125deg,#eef2ff,#fff)}
+.atlas-home .atlas-hero{padding:30px 40px 27px;overflow:hidden}
+.atlas-home .atlas-hero:after{right:0;top:-60px}
+.atlas-home .hero-content{width:calc(100% - 250px);margin-top:20px}
+.atlas-home .hero-lead h1{font-size:31px;margin:8px 0 0;color:white}
+.atlas-home .hero-lead .dc-eyebrow{font-size:12px}
+.atlas-home .hero-art{top:50%;right:4%;transform:translateY(-50%)}
+.atlas-home .hero-art .data-node-main svg{width:30px;height:30px}
+.atlas-home .hero-art .data-node-up svg,.atlas-home .hero-art .data-node-down svg{width:21px;height:21px}
+.atlas-home .atlas-hero .hero-search{max-width:none;width:100%;margin:0;min-height:62px;height:auto;gap:12px}
+.atlas-home .hero-search input[type=search]{font-size:15px;height:40px}
+.atlas-home .hero-search button.search-primary{background:linear-gradient(110deg,#2866eb,#4e8ef6);color:white;white-space:nowrap;padding:0 18px}
+.atlas-home .hero-search button.search-primary:hover{background:#1f59d8}
+.atlas-home .atlas-hero .search-mode{margin-top:11px}
+.atlas-home .atlas-hero .hot{margin-top:12px}
+.atlas-home .quick-capabilities{margin:20px 0 0;position:relative}
+.atlas-home .cap-icon svg{height:26px;width:26px}
+.atlas-home .capability{min-height:106px;cursor:pointer}.atlas-home .capability:hover b{color:#1c5ccc}
+@media(max-width:1200px){.atlas-home .quick-capabilities{grid-template-columns:repeat(2,minmax(0,1fr))}.atlas-home .hero-art{display:none}.atlas-home .hero-content{width:100%}}
+@media(max-width:720px){.atlas-home .atlas-hero{padding:18px 14px}.atlas-home .hero-lead h1{font-size:23px}.atlas-home .capability{padding:10px;gap:6px;min-height:74px}.atlas-home .cap-icon{min-width:34px;width:34px;height:34px}.atlas-home .capability b{font-size:14px}.atlas-home .capability small,.atlas-home .capability>svg{display:none}.atlas-home .hero-search button.search-primary{padding:0 8px}}
 </style>

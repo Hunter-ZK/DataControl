@@ -45,7 +45,8 @@ async function setup(page: Page) {
   })
   await page.goto('/scoped/assets')
   const click = (name:string) => page.getByRole('button',{name,exact:true}).click()
-  await click('报送专题')
+  await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'首页'}).click()
+  await page.locator('.recent-panel').getByRole('button',{name:'全部表项'}).click()
   return {click,requests,revoke:() => {revoke=true} }
 }
 test('switch periods, compare, check source, report a discrepancy and follow up', async ({ page }) => {

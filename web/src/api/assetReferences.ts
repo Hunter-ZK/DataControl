@@ -8,7 +8,7 @@ export type PolicyView = 'clause' | 'topic'
 export type Attribute = 'label' | 'type' | 'unit' | 'codeTable' | 'standard'
 export type Focus = {attribute:Attribute; variant:string}
 export type ReferenceProfile = Partial<Record<Attribute | 'definition',{count:number; items:{value:string;fields:number}[]}>>
-export type CodeValue = {value:string; name:string}
+export type CodeValue = {value:string; name:string; parentValue?:string|null}
 interface DirectoryOptions {
   sort?: ReferenceSort
   reusedOnly?: boolean

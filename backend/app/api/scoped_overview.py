@@ -90,6 +90,7 @@ def overview(start: Annotated[date, Query(alias="from")], end: Annotated[date, Q
     if start > end:
         raise HTTPException(422, "开始日期不能晚于结束日期。")
     folders, layers, trend, rows = {}, Counter(), {}, []
+    matrix = {}
     latest = None
     # A single ordered stream avoids fetching full dictionary histories into memory.
     with db.execute(_statement(query(db, user))) as result:
@@ -103,6 +104,10 @@ def overview(start: Annotated[date, Query(alias="from")], end: Annotated[date, Q
             added = created if created and start <= created <= end else None
             group["tables"] += 1
             group["fields"] += record.fields or 0
+            cell = matrix.setdefault((code, record.layer_code), dict(
+                catalog=code, layer=record.layer_code, tables=0, fields=0))
+            cell["tables"] += 1
+            cell["fields"] += record.fields or 0
             group["added"] += int(added is not None)
             group["changed"] += int(first is not None)
             group["active"] += int(last is not None)
@@ -126,6 +131,7 @@ def overview(start: Annotated[date, Query(alias="from")], end: Annotated[date, Q
         raise HTTPException(404, "该业务目录不可用。")
     rows.sort(key=lambda r: (-(r["lastDate"] or date.min).toordinal(), r["assetId"]))
     return {"code": "OK", "data": {
+        "matrix": list(matrix.values()),
         "catalogs": sorted(folders.values(), key=lambda g: (-g["active"], -g["tables"], g["code"])),
         "layers": [{"code": k, "total": n} for k, n in sorted(layers.items())],
         "trend": [trend[d] for d in sorted(trend)], "lastKnown": latest,

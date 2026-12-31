@@ -42,6 +42,7 @@ beforeEach(()=>{
     return {total:data.length,data,topics:[],nextOffset:null}
   })
   vi.spyOn(metricApi,'detail').mockImplementation(async id=>examples.find(m=>m.id===id)!)
+  vi.spyOn(metricApi,'recordUsage').mockResolvedValue({} as never)
   vi.spyOn(metricApi,'recordView').mockResolvedValue({} as never)
 })
 afterEach(()=>{
@@ -129,6 +130,8 @@ describe('指标选用',()=>{
     await library()
     await pair()
     await vi.waitFor(()=>expect(compare()).toBeTruthy())
+    expect(metricApi.recordUsage).toHaveBeenCalledTimes(2)
+    expect(metricApi.recordUsage).toHaveBeenCalledWith(end.id,day,end.versionId,'COMPARE')
     await assess()
     await vi.waitFor(()=>expect(outcomes()?.textContent).toContain('需要复核'))
     expect(outcomes()?.textContent).toContain('平均值不能替代时点值')

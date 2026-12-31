@@ -1,6 +1,6 @@
 import {it,expect} from 'vitest'
 import {attentionItems,outcomes} from '@/api/portalActivity'
-import {groups} from '@/api/portalNavigation'
+import {accountItems,groups} from '@/api/portalNavigation'
 import type {WorkSummary} from '@/api/scopedWork'
 import type {Issue,IssueReminder} from '@/api/scopedReports'
 
@@ -24,7 +24,9 @@ it('已说明和已更正的回执可以打开原工单，但不在提醒中泄�
   expect(JSON.stringify(cases)).not.toContain('private')
 })
 it('工作入口和收藏有稳定且唯一的导航位置',()=>{
-  const keys=groups.flatMap(group=>group.items.map(item=>item.key))
+  const sidebar=groups.flatMap(group=>group.items.map(item=>item.key))
+  expect(sidebar).toEqual(['home','agent','work','assets','metrics','codes','definitions','overview'])
+  const keys=[...sidebar,...accountItems]
   expect(new Set(keys).size).toBe(keys.length)
   expect(keys).toEqual(expect.arrayContaining(['work','favorites','profile','agent']))
 })

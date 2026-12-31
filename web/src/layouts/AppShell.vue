@@ -96,7 +96,10 @@
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item v-if="portal" disabled>{{identityTitle}}</el-dropdown-item>
-                <el-dropdown-item @click="portal ? navigate('profile') : router.push('/profile')">个人中心</el-dropdown-item>
+                <template v-if="portal">
+                  <el-dropdown-item v-for="key in accountItems" :key="key" @click="navigate(key)">{{sections[key].label}}</el-dropdown-item>
+                </template>
+                <el-dropdown-item v-else @click="router.push('/profile')">个人中心</el-dropdown-item>
                 <el-dropdown-item v-if="portal && desktop" @click="switchAccount">切换身份</el-dropdown-item>
                 <el-dropdown-item @click="logout">退出登录</el-dropdown-item>
               </el-dropdown-menu>
@@ -167,12 +170,12 @@ import { reportApi, today } from '@/api/scopedReports'
 import PortalAttention from '@/components/PortalAttention.vue'
 import { usePageRecheck } from '@/composables/usePageRecheck'
 import { useCapabilities } from '@/api/portalCapabilities'
-import { groups as allGroups, sections, type NavigationRequest, type Section } from '@/api/portalNavigation'
+import { accountItems, groups as allGroups, sections, type NavigationRequest, type Section } from '@/api/portalNavigation'
 
 const props=defineProps<{datasetOpen?:boolean;portal?:Section; period?:string; metricsEnabled?:boolean; initial?:string; desktop?: boolean;identity?:{username?:string;displayName?:string}}>()
 const {access,state,refresh}=useCapabilities()
 const groups=computed(()=>allGroups.map(g=>({...g,items:g.items.filter(i=>i.key!=='metrics'||props.metricsEnabled!==false)})))
-const sectionName=computed(()=>props.portal==='search'?'数据资产':allGroups.find(g=>g.items.some(i=>i.key===props.portal))?.title)
+const sectionName=computed(()=>props.portal==='search'?'数据资产':allGroups.find(g=>g.items.some(i=>i.key===props.portal))?.title || '工作空间')
 const locked=(key:Section)=>key==='agent'?!(access.value.available||access.value.work):key==='work'?!access.value.work:false
 const lockText=computed(()=>state.value==='checking'?'核验中':state.value==='error'?'待核验':'未开放')
 const lockHint=computed(()=>state.value==='checking'?'正在核对当前工作权限。':state.value==='error'?'暂时无法确认权限。':'带锁功能未对当前账号开放。')

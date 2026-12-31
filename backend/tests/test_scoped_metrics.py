@@ -159,6 +159,7 @@ def test_business_directory_search_and_visibility(users, factory):
     url = URL + "/discovery?period=" + SEP
     data = ok(users["reader"].get(url))
     assert data["total"] == 2 and data["withResults"] == 1
+    assert sum(data["kinds"].values()) == data["total"]
     assert data["systems"][0]["topics"] == [{"name": "金融统计", "count": 1}]
     assert not data["rankings"] and not data["recent"]
     assert ok(users["hidden"].get(url))["systems"] == []
@@ -316,3 +317,26 @@ def test_admin_previous_published_version_respects_scope_and_version(users):
     assert older["versionId"] == first["versionId"]
     assert not ok(client.get(ADMIN, params=params | {"beforeVersion": first["version"]}))
     assert users["hidden_admin"].get(ADMIN, params=params).status_code == 404
+
+
+def test_usage_window_sort_and_scope(users):
+    publish(users, spec("AAAA", results=[]))
+    row = publish(users, spec("ZZZZ", name="资本余额"))
+    url = URL + "/" + row["id"]
+    payload = dict(period=SEP, versionId=row["versionId"])
+    action = dict(**payload, action="COPY")
+    c = users["reader"]
+    for who in ("hidden", "other"):
+        assert users[who].post(url + "/usage", json=action).status_code == 404
+    assert c.post(url + "/usage", json=action | {"versionId": "wrong"}).status_code == 409
+    assert c.post(url + "/usage", json=action | {"action": "INVALID"}).status_code == 422
+    for _ in range(2):
+        ok(c.post(url + "/usage", json=action))
+        ok(c.post(url + "/views", json=payload))
+    first, = read(users, days=7, sort="uses", limit=1)
+    assert (first["code"], first["uses"], first["views"]) == ("ZZZZ", 2, 1)
+    assert read(users, days=30, sort="viewsAsc")[0]["code"] == "AAAA"
+    assert sum(r["uses"] for r in read(users, days=7, usage="COMPARE")) == 0
+    for who, total in (("other", 0), ("hidden", 0), ("reader", 2)):
+        points = ok(users[who].get(URL + "/discovery?period=" + SEP))["activity"]
+        assert len(points) == 7 and sum(p["uses"] for p in points) == total

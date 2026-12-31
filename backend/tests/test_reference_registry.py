@@ -158,3 +158,14 @@ def test_source_picker_only_shows_valid_authorized_coordinates(directory):
     item, = ok(get("definitions", q="M01/LOAN"))
     assert (item["reportCode"], item["itemCode"], item["version"]) == ("M01", "LOAN", 2)
     assert "datasetId" not in item and "definition" not in item
+
+
+def test_multilevel_codes_round_trip(directory):
+    c, _ = directory
+    values = [dict(value="01", name="甲"), dict(value="02", name="乙", parentValue="01"),
+              dict(value="03", name="丙", parentValue="02")]
+    for parent in ("04", "01", "03"):
+        invalid = [values[0] | dict(parentValue=parent), *values[1:]]
+        assert create(c, BASE | dict(values=invalid)).status_code == 422
+    row = publish(c, BASE | dict(values=values))
+    assert ok(read(c, row))["spec"]["values"] == values

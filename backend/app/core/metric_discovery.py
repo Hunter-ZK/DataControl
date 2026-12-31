@@ -6,7 +6,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from backend.app.core import auth_sessions, metric_registry as registry, scoped_permissions as permissions
+from backend.app.core import auth_sessions, metric_activity, metric_registry as registry, scoped_permissions as permissions
 from backend.app.core.metric_contract import MetricSpec
 from backend.app.db.metric_models import (
     MetricIdentity as Metric, MetricVersion as Version, MetricVisit as Visit, ResultBinding as Binding,
@@ -87,7 +87,7 @@ def _board(db, rows, first, today, user_id=None):
             for r in db.execute(query.order_by(Metric.code, Metric.id).limit(10))]
 
 
-def discover(db, actor, member, day, days, system):
+def discover(db, actor, member, day, days, system, usage=""):
     allowed, rows = _current(actor, member, day)
     attached = registry.searchable_bindings(db, actor, member.tenant_id, allowed, day)
     linked = Version.id.in_(attached.with_only_columns(Binding.version_id))
@@ -102,9 +102,12 @@ def discover(db, actor, member, day, days, system):
         tree["count"] += count
         total += count
         connected += bound
+    kinds = dict(db.execute(rows.with_only_columns(Version.kind, func.count(Version.id))
+                            .group_by(Version.kind)).all())
     if system:
         rows = rows.where(Version.system_code == system)
     today = auth_sessions.now().date()
     first = today - timedelta(days=days - 1)
-    return dict(systems=list(systems.values()), total=total, withResults=connected, days=days,
+    return dict(kinds=kinds, systems=list(systems.values()), total=total, withResults=connected, days=days,
+                activity=metric_activity.trend(db, rows, member.tenant_id, first, today, usage),
                 rankings=_board(db, rows, first, today), recent=_board(db, rows, first, today, actor.id))
