@@ -63,9 +63,14 @@
           <div v-else class="dataset-table">
             <el-popover v-for="item in rows" :key="item.assetId" :trigger="['hover','focus']" :width="510" :popper-style="{padding:0,maxWidth:'92vw'}" @show="peek(item.assetId)" :show-after="280" :persistent="false">
               <template #reference><RouterLink :to="`/datasets/${item.assetId}`" class="dataset-row">
-              <AssetIcon type="TABLE" :size="23"/>
-              <div class="dataset-info"><b>{{item.tableName}}</b><code>{{item.bizName}}</code><small>{{item.catalogCode}} · {{item.workspaceCode || '工作空间未登记'}}</small></div>
-              <span class="layer-badge" :data-layer="item.layerCode">{{item.layerCode}}</span>
+              <div class="dataset-info">
+                  <span class="dataset-name">
+                    <span v-if="item.layerCode" class="layer-badge" :data-layer="item.layerCode">{{item.layerCode}}</span>
+                    <b>{{item.tableName}}</b>
+                  </span>
+                  <code>{{item.bizName}}</code>
+                  <small>{{item.catalogCode}} · {{item.workspaceCode || '工作空间未登记'}}</small>
+              </div>
               <span class="dataset-owner">{{item.techOwner || '未登记负责人'}}</span>
               <span class="dataset-frequency">{{item.updateFreq || '—'}}</span>
               <ChevronRight :size="20" class="row-arrow"/>
@@ -90,7 +95,6 @@ import type { TreeInstance } from 'element-plus'
 import DatasetSummary from '@/components/DatasetSummary.vue'
 import LayerSwitch from '@/components/LayerSwitch.vue'
 import type {ScopedDataset} from '@/api/client'
-import AssetIcon from '@/components/AssetIcon.vue'
 import { assetApi, type DatasetBrief } from '@/api/client'
 import { buildCatalogTree, flattenCatalogs, type CatalogEntry, type CatalogNode } from '@/utils/catalogTree'
 
@@ -216,17 +220,12 @@ onMounted(async()=>{try{catalogs.value=await assetApi.catalogs() as CatalogEntry
 .dataset-tools{display:flex;align-items:center;gap:8px;min-width:0}
 .dataset-tools :deep(.el-input){width:290px}
 .query-btn{display:flex;align-items:center;gap:7px;padding:9px 14px;border:0;border-radius:9px;background:#2869ea;color:white;font-size:13px;font-weight:700;cursor:pointer}
-.layer-tabs{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:11px 20px;background:#f3f8ff;border-top:1px solid #e2ebf9;border-bottom:1px solid #e2ebf9}
-.layer-tabs button{border:0;background:transparent;border-radius:7px;padding:8px 14px;color:#597492;font-size:13px;cursor:pointer;font-weight:660}
-.layer-tabs button:hover,.layer-tabs button.active{background:white;color:#2163d4;box-shadow:0 2px 8px rgba(30,83,151,.12)}
-.layer-tabs>span{margin-left:auto;color:#8b9eb6;font-size:12px}
 .dataset-row{display:flex;align-items:center;gap:15px;padding:18px 20px;border-bottom:1px solid #edf2fa;transition:background .12s}
 .dataset-row:hover{background:#f7fbff}
 .dataset-info{display:grid;gap:4px;flex:1;min-width:0}
 .dataset-info b{font-size:15px;color:#263f63;font-weight:740}
 .dataset-info code{font:13px var(--dc-mono);color:#6a81a1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dataset-info small{font-size:12px;color:#8b9ab1}
-.layer-badge{font-size:12px;font-weight:790;background:#e8f2ff;color:#2868d3;padding:5px 9px;border-radius:6px}
 .dataset-owner,.dataset-frequency{font-size:12px;color:#6d819d;min-width:80px}
 .row-arrow{color:#a1b5ce}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;color:#7d91ac;font-size:12px}
@@ -237,7 +236,7 @@ onMounted(async()=>{try{catalogs.value=await assetApi.catalogs() as CatalogEntry
 .dc-empty>svg{color:#82a5d9}
 @media(max-width:1280px){.folder-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.catalog-workspace{grid-template-columns:255px minmax(0,1fr)}.dataset-owner,.dataset-frequency{display:none}}
 @media(max-width:850px){.catalog-workspace{grid-template-columns:1fr}.tree-pane{position:static;min-height:0}.tree-scroll{max-height:240px}.folder-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.catalog-banner{padding:20px}.banner-metrics{display:none}}
-@media(max-width:580px){.catalog-banner{gap:12px}.banner-mark{width:46px;height:46px}.catalog-banner h2{font-size:17px}.catalog-banner p{font-size:12px}.folder-grid{grid-template-columns:1fr}.directory-heading{flex-direction:column;align-items:flex-start}.datasets-header{align-items:stretch;flex-direction:column}.dataset-tools{width:100%}.dataset-tools :deep(.el-input){flex:1;width:auto}.layer-tabs>span{width:100%;margin:5px 0}.dataset-row{gap:9px;padding:13px}.dataset-info b{font-size:14px}.dataset-info small{display:none}.pager{flex-direction:column;align-items:flex-start}.explore-link{font-size:12px}}
+@media(max-width:580px){.catalog-banner{gap:12px}.banner-mark{width:46px;height:46px}.catalog-banner h2{font-size:17px}.catalog-banner p{font-size:12px}.folder-grid{grid-template-columns:1fr}.directory-heading{flex-direction:column;align-items:flex-start}.datasets-header{align-items:stretch;flex-direction:column}.dataset-tools{width:100%}.dataset-tools :deep(.el-input){flex:1;width:auto}.dataset-row{gap:9px;padding:13px}.dataset-info b{font-size:14px}.dataset-info small{display:none}.pager{flex-direction:column;align-items:flex-start}.explore-link{font-size:12px}}
 
 /* Atlas 2.1 — enhanced intra-panel readability */
 
@@ -246,8 +245,6 @@ onMounted(async()=>{try{catalogs.value=await assetApi.catalogs() as CatalogEntry
 .dataset-row:nth-child(even) .dataset-info code{color:#526f97}
 .dataset-row:hover{background:#e5f0ff}
 .dataset-row:focus-visible{outline:3px solid #72a4fa;outline-offset:-3px}
-.layer-tabs{border-bottom:2px solid #cfdef5}
-.layer-tabs button.active{box-shadow:inset 0 -2px #2d70e9,0 2px 8px #1b55911a}
 .folder-card:nth-child(even){background:linear-gradient(145deg,#eff6ff,#fff)}
 .folder-card:focus-visible{outline:3px solid #72a4fa;outline-offset:2px}
 

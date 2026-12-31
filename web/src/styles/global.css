@@ -62,20 +62,20 @@ a { text-decoration: none; color: inherit; }
 .dc-chip { font-variant-numeric: tabular-nums; }
 .el-button:not(.el-button--small,.is-link,.is-text) { min-height: 36px; }
 
-/* Layer labels always carry text. Only the selected segment uses a surface. */
+/* Layer labels share their palette with the catalog switch. */
+.dataset-info .dataset-name{display:flex;align-items:baseline;gap:9px;min-width:0}
+.dataset-name b{overflow-wrap:anywhere;min-width:0}
 [data-layer]{--layer-ink:#52637b;--layer-dot:#91a3ba}
-[data-layer="ODS"]{--layer-ink:#4b647d;--layer-dot:#849bb3}
-[data-layer="DIM"]{--layer-ink:#286f74;--layer-dot:#57a4a4}
-[data-layer="DWD"]{--layer-ink:#3162a1;--layer-dot:#6797d7}
-[data-layer="DWS"]{--layer-ink:#555399;--layer-dot:#8885cb}
-[data-layer="ADS"]{--layer-ink:#70518a;--layer-dot:#a989bd}
-[data-layer="OLVER"]{--layer-ink:#855d43;--layer-dot:#be9970}
+[data-layer="ODS"]{--layer-ink:#475569;--layer-dot:#8392ab}
+[data-layer="DIM"]{--layer-ink:#0e716b;--layer-dot:#14a595}
+[data-layer="DWD"]{--layer-ink:#205bc0;--layer-dot:#4384ee}
+[data-layer="DWS"]{--layer-ink:#5144bc;--layer-dot:#7565e5}
+[data-layer="ADS"]{--layer-ink:#813aad;--layer-dot:#a65bd4}
+[data-layer="OLVER"]{--layer-ink:#98530e;--layer-dot:#e59c38}
 .dc-page :is(.layer-badge,.dc-chip)[data-layer],.table-summary [data-layer]{
-  display:inline-flex;align-items:center;gap:6px;font:600 12px/1.5 var(--dc-mono);
-  letter-spacing:.03em;color:var(--layer-ink);padding:3px 7px;border:0;border-radius:5px;
-  background:linear-gradient(100deg,color-mix(in srgb,var(--layer-dot) 14%,white),color-mix(in srgb,var(--layer-dot) 6%,white))
-}
-:is(.layer-badge,.dc-chip)[data-layer]::before,.table-summary [data-layer]::before{
-  content:"";width:6px;height:6px;border-radius:50%;background:var(--layer-dot)
+  display:inline-flex;flex:none;align-items:center;font:700 11px/18px var(--dc-mono);
+  letter-spacing:.04em;color:var(--layer-ink);padding:0 6px;border-radius:5px;
+  border:1px solid color-mix(in srgb,var(--layer-dot) 23%,white);
+  background:color-mix(in srgb,var(--layer-dot) 10%,white)
 }
 .dataset-info b,.detail-head .heading-copy h1,.table-summary strong,.field-profile .table-name{text-transform:lowercase}

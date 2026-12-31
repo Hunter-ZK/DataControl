@@ -109,6 +109,32 @@ describe('authorized draft delivery', () => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
+  it('preserves exact preview text through highlighting, copy and SQL file download', async () => {
+    const {target,button,writeText} = mount(async()=>true)
+    const sql = target.querySelector('pre')!.textContent!
+    expect(target.querySelector('pre .keyword')?.textContent).toBe('SELECT')
+    expect(sql).toContain('2026-10-31')
+    const create = vi.fn((_blob:Blob) => 'blob:preview')
+    vi.stubGlobal('URL', {createObjectURL:create,revokeObjectURL:vi.fn()})
+    const click = vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{})
+    button('复制 SQL').click()
+    await vi.waitFor(()=>expect(writeText).toHaveBeenCalledWith(sql))
+    vi.useFakeTimers()
+    try {
+      button('下载 SQL').click()
+      await vi.advanceTimersByTimeAsync(1100)
+      expect(click).toHaveBeenCalledOnce()
+    } finally { vi.useRealTimers() }
+    const blob = create.mock.calls[0][0]
+    const reader = new FileReader()
+    const output = new Promise((resolve,reject)=>{
+      reader.onload=()=>resolve(reader.result)
+      reader.onerror=()=>reject(reader.error)
+      reader.readAsText(blob)
+    })
+    expect(await output).toBe(sql)
+  })
+
   it('rechecks each action, blocks both unauthorized outputs and hides historical SQL', async () => {
     const validate = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockRejectedValueOnce(Error('offline'))
     const clicked = vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(() => {})
